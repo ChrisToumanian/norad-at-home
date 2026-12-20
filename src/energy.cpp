@@ -1,29 +1,15 @@
 #include "instruments.hpp"
 #include <picojson.h>
-#ifdef __APPLE__
-#include <arpa/inet.h>
-#else
 #include <ws2tcpip.h>
-#endif
 
 namespace hud {
 bool validPlug(const wstring& ip){
-#ifdef __APPLE__
-    in_addr addr{};
-    auto input=mac::utf8(ip);
-    if(inet_pton(AF_INET,input.c_str(),&addr)!=1)return false;
-    auto a=ntohl(addr.s_addr);
-    char output[INET_ADDRSTRLEN]{};
-    return (a>>24==10 || a>>20==0xac1 || a>>16==0xc0a8) &&
-           inet_ntop(AF_INET,&addr,output,sizeof(output)) && input==output;
-#else
     IN_ADDR addr{};
     if(ip.find(L'\0')!=wstring::npos || InetPtonW(AF_INET,ip.c_str(),&addr)!=1)return false;
     auto& a=addr.S_un.S_un_b;
     if(a.s_b1!=10 && !(a.s_b1==172 && a.s_b2>=16 && a.s_b2<=31) && !(a.s_b1==192 && a.s_b2==168))return false;
     wchar_t canonical[16]{};
     return InetNtopW(AF_INET,&addr,canonical,16) && ip==canonical;
-#endif
 }
 static bool plausible(double w){return w>=0 && w<=50000;}
 double shellyWatts(const string& json){
@@ -99,19 +85,12 @@ void EnergyMeter::update(Series& out,const Config& c,Tick utc,double cpu,double 
 
 Instrument powerPlants(const Place& p,size_t capacity){
     Instrument v;
-#ifdef __APPLE__
-    if(!p.valid())return v;
-    auto blob=mac::resource(7);
-    auto bytes=reinterpret_cast<const BYTE*>(blob.data());
-    size_t size=blob.size();
-#else
     auto module=GetModuleHandleW(nullptr);
     auto res=FindResourceW(module,MAKEINTRESOURCEW(7),RT_RCDATA);
     if(!res || !p.valid())return v;
     auto bytes=static_cast<const unsigned char*>(LockResource(LoadResource(module,res)));
     if(!bytes)return v;
     size_t size=SizeofResource(module,res);
-#endif
     constexpr const wchar_t* fuels[]{L"Solar",L"Wind",L"Hydro",L"Gas",L"Nuclear",L"Coal",L"Oil",
                                     L"Biomass",L"Geothermal",L"Waste",L"Storage"};
     for(size_t i=0;i+14<=size;){

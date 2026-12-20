@@ -208,14 +208,10 @@ const vector<Skin>& skins(){
         vector<Skin> items(1);
         auto builtin=[&](int id,const wchar_t* name,const wchar_t* key){
             Skin item;
-#ifdef __APPLE__
-            parseSkin(string(mac::resource(id)),item);
-#else
             if(auto res=FindResourceW(nullptr,MAKEINTRESOURCEW(id),RT_RCDATA)){
                 auto data=static_cast<const char*>(LockResource(LoadResource(nullptr,res)));
                 if(data)parseSkin(string(data,SizeofResource(nullptr,res)),item);
             }
-#endif
             item.name=name;item.key=key;
             items.push_back(std::move(item));
         };
@@ -227,11 +223,6 @@ const vector<Skin>& skins(){
         builtin(13,L"Amp",L"Amp.json");
         builtin(14,L"Jet",L"Jet.json");
         const size_t included=items.size();
-#ifdef __APPLE__
-        vector<bool> overridden(included);
-        for(auto& [name,bytes]:mac::userSkins()){
-            auto n=bytes.size();
-#else
         const auto path=settingsPath(false);
         const auto folder=path.substr(0,path.find_last_of(L"\\/")+1)+L"Skins";
         auto attrs=GetFileAttributesW(folder.c_str());
@@ -250,7 +241,6 @@ const vector<Skin>& skins(){
             if(!f)continue;
             string bytes(file.nFileSizeLow,'\0');
             size_t n=fread(bytes.data(),1,bytes.size(),f);fclose(f);
-#endif
             Skin custom;
             if(n!=bytes.size() || !parseSkin(bytes,custom))continue;
             size_t legacy=legacySkin(name);
@@ -280,12 +270,8 @@ const vector<Skin>& skins(){
             if(std::any_of(items.begin(),items.end(),[&](const Skin& s){return !_wcsicmp(s.name.c_str(),custom.name.c_str());}))continue;
             custom.key=name;
             items.push_back(std::move(custom));
-#ifdef __APPLE__
-        }
-#else
         }while(FindNextFileW(search,&file));
         FindClose(search);
-#endif
         return items;
     }();
     return list;

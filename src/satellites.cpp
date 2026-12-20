@@ -29,17 +29,6 @@ struct Orbit {
 
 template<typename T> bool number(Field field,T& n){
     if(field.empty())return false;
-#ifdef __APPLE__
-    // libc++ on older macOS releases has integer-only from_chars.
-    if constexpr(std::is_floating_point_v<T>){
-        if(field.size()>64)return false;
-        char buffer[65]{};
-        std::memcpy(buffer,field.data(),field.size());
-        char* end=nullptr;
-        n=strtod(buffer,&end);
-        return end==buffer+field.size() && std::isfinite(n);
-    }else
-#endif
     {
         auto end=field.data()+field.size();
         auto result=std::from_chars(field.data(),end,n);
@@ -153,9 +142,6 @@ std::string readFile(const wstring& path,size_t limit){
     return data;
 }
 bool writeFile(const wstring& path,const std::string& data){
-#ifdef __APPLE__
-    return mac::writeFile(path,data);
-#else
     auto temp=path+format(L".%lu.tmp",GetCurrentProcessId());
     FILE* f=_wfopen(temp.c_str(),L"wb");
     if(!f)return false;
@@ -163,7 +149,6 @@ bool writeFile(const wstring& path,const std::string& data){
     if(!fclose(f) && written==data.size() && MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING))return true;
     DeleteFileW(temp.c_str());
     return false;
-#endif
 }
 }
 
@@ -480,16 +465,10 @@ SatelliteSky OrbitCatalog::poll(const Place& place,const wstring& path,bool hide
     const auto retryPath=path+L".retry";
     if(!a.loaded && !path.empty()){
         a.loaded=true;
-#ifdef __APPLE__
-        struct stat attrs{};
-        if(!stat(mac::path(path).c_str(),&attrs)){
-            Tick stamp=unixBase+attrs.st_mtime;
-#else
         WIN32_FILE_ATTRIBUTE_DATA attrs{};
         if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&attrs)){
             const auto& ft=attrs.ftLastWriteTime;
             Tick stamp=((Tick(ft.dwHighDateTime)<<32)|ft.dwLowDateTime)/10000000;
-#endif
             if(stamp<=utc && utc-stamp<=expiry && load(readFile(path,maxBytes))){
                 a.fetched=stamp;
                 a.retry=stamp+interval;

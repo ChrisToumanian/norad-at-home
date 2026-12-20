@@ -5,9 +5,7 @@
 namespace Gdiplus { class Graphics; }
 
 namespace hud {
-#ifndef __APPLE__
 constexpr UINT exitSaverMsg=WM_APP+28;
-#endif
 
 // Only the final pixels and their animated accents cross threads.
 struct SaverImage {
@@ -18,10 +16,8 @@ struct SaverImage {
     vector<uint32_t> pixels,patch;
     MotionLayer motion;
     vector<RECT> previous;
-#ifndef __APPLE__
     void animate(HDC dc,const RECT& display,Tick now);
     void present(HDC dc,const RECT& display,Tick now);
-#endif
 };
 
 // Keep layout history, cached maps and GDI handles with the renderer.
@@ -55,7 +51,6 @@ void drawFeature(Gdiplus::Graphics& g,Surface& atlas,MapLayer& map,const Model& 
 void drawOrbitals(Gdiplus::Graphics& g,Surface& surface,const Model& model,const Config& c,
                   unsigned station,float width,float height);
 
-#ifndef __APPLE__
 class SaverRenderer;
 constexpr UINT widgetMapReady=WM_APP+30;
 struct WidgetMap {
@@ -88,5 +83,4 @@ struct ScreenSaver {
     void presentNext();
     static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp);
 };
-#endif
 }

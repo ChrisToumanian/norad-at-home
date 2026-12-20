@@ -1,12 +1,8 @@
 #include "screensaver.hpp"
 #include "instruments.hpp"
 #include "phosphor.hpp"
-#ifdef __APPLE__
-#include "quartz.hpp"
-#else
 #include <objidl.h>
 #include <gdiplus.h>
-#endif
 #include "aero.hpp"
 #include "amp.hpp"
 #include <cmath>
@@ -716,7 +712,6 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
     return true;
 }
 
-#ifndef __APPLE__
 namespace {
 constexpr UINT frameReadyMsg=WM_APP+29;
 constexpr UINT_PTR motionTimer=1;
@@ -1055,5 +1050,4 @@ LRESULT CALLBACK ScreenSaver::proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     if(!s->leaving){s->leaving=true;PostMessageW(s->owner,exitSaverMsg,0,0);}
     return 0;
 }
-#endif
 } // namespace hud

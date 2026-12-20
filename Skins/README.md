@@ -1,6 +1,6 @@
 # NORAD@home skins
 
-Choose **Settings → Widget → Skin** on Windows or **Appearance → Skin** on Mac to switch between seven built-in designs.
+Choose **Settings → Widget → Skin** to switch between seven built-in designs.
 
 [**Default**](Default.json) keeps the original desktop layout. All seven files let you set the primary color and [style the full-screen clocks and background](../SKINS.md#screen-saver-clocks-and-background). Select a skin to apply its primary color. **Choose color** saves an override and **Reset** restores the skin color.
 
@@ -30,6 +30,6 @@ In the ZIP, edit the matching file in the Skins folder beside the app. Restart b
 
 1. Save [Evangelion.json](Evangelion.json) under a new filename in a `Skins` folder next to your executable.
 2. Change the `name` inside the file. The name must be unique.
-3. Edit a block, quit the app and launch it again. Choose the new name in **Settings → Widget → Skin** on Windows or **Appearance → Skin** on Mac.
+3. Edit a block, quit the app and launch it again. Choose the new name in **Settings → Widget → Skin**.
 
 Try moving the flight grid's `TRACK` compass or changing the Moon's rise and set markers. [The authoring guide](../SKINS.md) covers layouts, fields, artwork, animation and file limits.

@@ -1,12 +1,7 @@
 #include "full-map.hpp"
 #include "phosphor.hpp"
-#ifdef __APPLE__
-#include "quartz.hpp"
-#include <dispatch/dispatch.h>
-#else
 #include <objidl.h>
 #include <gdiplus.h>
-#endif
 #include "map-symbols.hpp"
 #include "counter.hpp"
 #include "aero.hpp"
@@ -171,7 +166,6 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     if(config.place.lat!=c.place.lat || config.place.lon!=c.place.lon){
         radius=0;
         stationNotes.clear();aprsStart=0;comments.clear();
-#ifndef __APPLE__
         if(windowed && config.place.valid()){
             // A pan changes the map origin, not the route a vessel sailed.
             // Reproject the stored fixes once, before matching track IDs.
@@ -198,7 +192,6 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
                 [](const Target& t){return t.trail.empty();}),targets.end());
             focus=SIZE_MAX;
         }else
-#endif
         targets.clear();
         featured=previousType=Count;fade=1;
         stations.clear();skyChart={};passesAt=chartAt=0;routes.clear();globe={};globeActive=false;
@@ -223,14 +216,12 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
            point.miles<0 || point.miles>12438 || point.name.empty())return;
         double angle=point.bearing*deg;
         auto x=point.miles*std::sin(angle),y=point.miles*std::cos(angle);
-#ifndef __APPLE__
         if(windowed && !point.trackId){
             // Stationary names may repeat. An absolute coordinate keeps
             // their keys stable even as the display origin moves.
             auto [lat,lon]=coordinatesAtOffset(c.place,x,y);
             point.lat=lat;point.lon=lon;
         }
-#endif
         auto& destination=id==Orbitals?orbitals:targets;
         destination.push_back({id,std::move(point),x,y,heading});
         auto& t=destination.back();
@@ -1504,10 +1495,8 @@ struct Plot {
             for(auto& t:points){
                 float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
                 if(!view.inFrame(t)){
-#ifndef __APPLE__
                     if(picks && std::abs(x-cx)<3*cx && std::abs(y-cy)<3*cy)
                         picks->neighbors.push_back({x-cx,y-cy,float(t.plotted.heading),t.type,t.item.responder,t.item.unmeasuredFire,t.item.glyph});
-#endif
                     continue;
                 }
                 if(picks)picks->marks.push_back({x+view.left,y+view.top,float(t.plotted.heading),t.key(),t.item.responder,t.item.unmeasuredFire,t.item.glyph});
@@ -1885,21 +1874,17 @@ struct Plot {
         }
         return source;
     }
-#ifndef __APPLE__
 #include "map-inspector.inc"
-#endif
     void side(Tick now){
         auto state=g.Save();
         g.TranslateTransform(width+view.sideGap*u,0);
         g.ScaleTransform(u,u);
         float w=view.sideWidth,h=height/u;
-#ifndef __APPLE__
         if(view.windowed){
             inspector(now,w,h);
             g.Restore(state);
             return;
         }
-#endif
         if(amp){
             deck::casework(g,-4,0,w+6,h);
             deck::well(g,-2,22,w+2,h-25,Color(4,5,9));
@@ -2043,7 +2028,6 @@ struct Plot {
             contacts();
             if(view.windowed)commentCards(now);
         }
-#ifndef __APPLE__
         if(view.windowed && picks){
             // Keep clean strips under the fixed readouts. A drag can then
             // move only the geography without an extra full-frame copy.
@@ -2056,7 +2040,6 @@ struct Plot {
                 std::copy_n(pixels+size_t(view.top+y)*view.width+view.left,w,picks->underlay.data()+size_t(i)*w);
             }
         }
-#endif
         if(view.featured!=Planets && view.featured!=Juno)surround();
         g.Restore(saved);
         if(view.windowed){side(now);return;}
@@ -2094,7 +2077,6 @@ struct Plot {
 };
 }
 
-#ifndef __APPLE__
 // The map worker prepares a wider, lower resolution projection only
 // when the camera changes. A whole viewport of travel in each direction
 // costs at most about 7 MiB, and never triggers extra network requests.
@@ -2139,7 +2121,6 @@ void MapPicks::Mark::highlight(HDC dc,float x,float y,float size,bool scope)cons
     Plot::marker(g,scope,unmeasuredFire?Fires:key.type,x,y,heading,
                  responder || unmeasuredFire?Gdiplus::Color(255,61,51):Gdiplus::Color(250,250,250),size,glyph);
 }
-#endif
 
 void drawOrbitals(Gdiplus::Graphics& g,Surface& surface,const Model& model,const Config& c,
                   unsigned station,float width,float height){
@@ -2270,11 +2251,6 @@ static void terrain(const FullMapView& view,vector<uint32_t>& pixels){
             }
         }
     } job{view,pixels};
-#ifdef __APPLE__
-    // Each worker claims a distinct band. Wait for all bands before publishing the map.
-    dispatch_apply_f(bands,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),&job,
-                     [](void* context,size_t){static_cast<Job*>(context)->run();});
-#else
     auto work=CreateThreadpoolWork([](PTP_CALLBACK_INSTANCE,void* state,PTP_WORK){
         static_cast<Job*>(state)->run();
     },&job,nullptr);
@@ -2284,7 +2260,6 @@ static void terrain(const FullMapView& view,vector<uint32_t>& pixels){
         WaitForThreadpoolWorkCallbacks(work,FALSE);
         CloseThreadpoolWork(work);
     }
-#endif
 }
 
 // Project one scale ahead on a worker. A job owns its input and bitmap,
@@ -2391,10 +2366,8 @@ void FullMapView::prepareTerrain(bool aheadOnly){
 void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
     if(picks){
         picks->marks.clear();
-#ifndef __APPLE__
         picks->inspector={};picks->scrollTrack={};picks->scrollThumb={};
         picks->maxScroll=picks->scrollPage=0;
-#endif
         picks->plot={left,top,left+mapWidth,top+mapHeight};
     }
     auto before=featured;
@@ -2406,9 +2379,7 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
     if(!isScene(featured)){
         prepareRoutes();
         prepareTerrain(false);
-#ifndef __APPLE__
         if(windowed && picks)prepareVicinity(*picks);
-#endif
     }
     pixels.resize(size_t(width)*height);
     std::copy(header.begin(),header.end(),pixels.begin());

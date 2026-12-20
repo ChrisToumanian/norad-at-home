@@ -1,6 +1,6 @@
 # NORAD@home
 
-NORAD@home is a **free, open-source OSINT tool** for Windows and Mac. Our mission is to make live data feeds about our world easy for anyone to explore, from the aircraft overhead to the spacecraft talking to Earth.
+NORAD@home is a **free, open-source OSINT tool** for Windows. Our mission is to make live data feeds about our world easy for anyone to explore, from the aircraft overhead to the spacecraft talking to Earth.
 
 Open-source intelligence (OSINT) starts with a question you can investigate using public information. Which ship is passing the harbor? How far away was that earthquake? Which spacecraft is NASA tracking right now? NORAD@home brings those public feeds together in one lightweight desktop widget.
 
@@ -8,9 +8,9 @@ Choose a location and the readings you care about. Each feed has its own update 
 
 **NORAD@home is an independent ZIPFX project.** It has no affiliation with or endorsement from the North American Aerospace Defense Command (NORAD).
 
-**[Download for Windows](https://www.zipfx.net/downloads/norad-at-home.zip)** · **[Download for Mac](https://www.zipfx.net/downloads/norad-at-home-mac.zip)** · [Preview NORAD@home](https://www.zipfx.net/norad-at-home.html)
+**[Download for Windows](https://www.zipfx.net/downloads/norad-at-home.zip)** · [Preview NORAD@home](https://www.zipfx.net/norad-at-home.html)
 
-Windows 10 and 11 x64 · macOS 13 or later on Apple silicon and Intel. See the [Mac setup guide](macos/README.md) for first launch, Settings and supported readings.
+Windows 10 and 11 x64.
 
 [Quick start](#start-here) · [Windowed map](#windowed-map-on-windows) · [Skins](#choose-a-skin) · [Screensaver](#screensaver) · [Infrastructure](#infrastructure) · [Stations and stars](#space-stations-and-star-chart) · [Planets](#planets) · [Juno dashboard](#juno-dashboard) · [Deep Space Network](#deep-space-network) · [Run at startup](#run-at-startup) · [Temperatures and fans](#temperatures-and-fans) · [Network adapter](#network-adapter) · [Now playing](#now-playing) · [Flight grid](#flight-grid) · [Marine traffic](#marine-traffic) · [Satellite grid](#satellite-grid) · [Nearby launches](#nearby-launches) · [System info](#system-info) · [Language and units](#language-and-temperature-units) · [Readings](#readings) · [Weather](#weather) · [Build from source](#build-from-source) · [Troubleshooting](#troubleshooting) · [Sources and credits](#sources-and-credits)
 
@@ -22,9 +22,9 @@ Windows 10 and 11 x64 · macOS 13 or later on Apple silicon and Intel. See the [
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.25.0 for Windows and Mac](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.25.0)** adds offline park boundaries, railways, highways and shipping lanes. Turn on **Parks** under **Environment**, or enable **Trains**, **Highway traffic** or **Marine traffic** under **Traffic** to see the corresponding routes. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.25.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.25.0)** adds offline park boundaries, railways, highways and shipping lanes. Turn on **Parks** under **Environment**, or enable **Trains**, **Highway traffic** or **Marine traffic** under **Traffic** to see the corresponding routes. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
 
-The [Mac app](macos/README.md) shows the new layers in the desktop widget and in-app screen saver. Windows also offers an interactive map with [scrollable object details](MAP-DETAILS.md) and a **Readings** view.
+Explore the new layers in the desktop widget, screen saver or interactive map with [scrollable object details](MAP-DETAILS.md) and a **Readings** view.
 
 ## Windowed map on Windows
 
@@ -142,9 +142,7 @@ The next two examples use **2×2** in **Settings → Widget**. This Traffic exam
 
 ## Upgrading
 
-**Mac** — Quit from **N@**, then replace the app in Applications. Your settings and custom skins stay in your Application Support folder.
-
-**Windows** — Quit the previous version from its tray icon. Back up your edited files in the `Skins` folder. Extract the new ZIP into the same folder or replace just the EXE if you only use the widget. Keep the previous files until you’ve confirmed your settings.
+Quit the previous version from its tray icon. Back up your edited files in the `Skins` folder. Extract the new ZIP into the same folder or replace just the EXE if you only use the widget. Keep the previous files until you’ve confirmed your settings.
 
 - Your green terminal skin selection carries over to **Techtronic**. If you edited that skin, transfer your changes to [Techtronic.json](Skins/Techtronic.json) after extracting the ZIP.
 - When no new profile exists, the widget imports the former `EvangelionHUD.json` settings. It also copies existing weather, satellite and energy files to their new names without replacing newer files.
@@ -152,14 +150,6 @@ The next two examples use **2×2** in **Settings → Widget**. This Traffic exam
 - For an existing Git checkout, run `git remote set-url origin https://github.com/ChrisToumanian/norad-at-home.git` to update the remote.
 
 ## Start here
-
-### Mac
-
-Move **NORAD@home.app** to Applications. Open it and choose **N@ → Settings…** in the menu bar. Select **General → Full size map** to keep the map on screen, or **Readings** to choose what rotates. **N@ → Start screen saver** launches the full-screen view inside the app.
-
-This release uses an ad hoc signature and has no Apple notarization. If macOS blocks the download, review [Apple’s guidance](https://support.apple.com/en-us/102445) or [build from source](macos/README.md#build-and-verify). See the [Mac guide](macos/README.md) for differences in hardware support and settings. The tray and system screen saver instructions below apply to Windows.
-
-### Windows
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
@@ -169,7 +159,6 @@ The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Wind
 | --- | --- |
 | `norad-at-home.zip` | `c8ac7e88ebc23d14131b98131a87ddbe862c2257e23cdd971676b5d838cc39bd` |
 | `norad-at-home.exe` and `NORAD@home.scr` | `aa227e0db7f8e329f6e7af499dcde68d6937912dacf90d1b850bdbcfedc47c0a` |
-| `norad-at-home-mac.zip` | `c75069c652afc3c39ba062c06aca5deb18a6bf595847f34925e2e9add34e8e08` |
 
 1. Extract the ZIP into a folder you can write to. Keep the two programs and the `Skins` folder together. If you downloaded source code, [build it first](#build-from-source).
 2. Double-click the executable to open the map. Choose **Readings** in the sidebar to explore the widget panels in the same window.
@@ -204,7 +193,7 @@ Choose **Hold layout** to keep the summary visible while the list scrolls. Turn 
 
 ### Choose a skin
 
-In **Settings → Widget → Skin** on Windows or **Appearance → Skin** on Mac, choose **Default**, **Evangelion**, **Polar**, **Techtronic**, **Frutiger Aero**, **Amp** or **Jet**. The choice applies to the desktop and screensaver and saves automatically. Your readings, locks and feed settings carry over. Selecting a skin applies its primary color. Use **Choose color** for a saved override or **Reset** to restore the skin’s color.
+In **Settings → Widget → Skin**, choose **Default**, **Evangelion**, **Polar**, **Techtronic**, **Frutiger Aero**, **Amp** or **Jet**. The choice applies to the desktop and screensaver and saves automatically. Your readings, locks and feed settings carry over. Selecting a skin applies its primary color. Use **Choose color** for a saved override or **Reset** to restore the skin’s color.
 
 **[Jet](Skins/Jet.json)** takes its cues from compact air traffic and radio displays. White outlines group the readings, blue lines trace the coast and turquoise marks the selected contact. Aircraft labels show altitude and ground speed when the feed provides them and space allows.
 
@@ -599,8 +588,6 @@ The desktop and screen saver share the same saved settings and editable skins. W
 Preferences are saved in `norad-at-home.json` beside the executable after a change. If the folder is read-only, the fallback is `%LOCALAPPDATA%\norad-at-home.json`. To move your settings, copy the JSON file with the executable. To reset them, quit and move the current and former settings files out of both locations. To uninstall, turn off **Run at startup**, quit and remove the executable, its preferences, the weather and satellite caches, and the optional energy totals described in the [Energy guide](INSTRUMENTS.md#infrastructure).
 
 ## Build from source
-
-For macOS, follow the [Mac build and verification steps](macos/README.md#build-and-verify). The following commands build the Windows version.
 
 Use PowerShell and a **64-bit MinGW-w64 GCC toolchain with POSIX threads**. The build was tested with GCC 12.2. Put the toolchain's `bin` folder on `PATH` so that `gcc`, `g++`, `windres` and `objdump` are available. Run these commands in the project root.
 

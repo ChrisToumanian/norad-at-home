@@ -54,12 +54,9 @@ struct MapPicks {
         MapKey key;
         bool responder=false,unmeasuredFire=false;
         Glyph glyph=Glyph::Generic;
-#ifndef __APPLE__
         void highlight(HDC dc,float x,float y,float size,bool scope) const;
-#endif
     };
     vector<Mark> marks;
-#ifndef __APPLE__
     // Clean rows beneath the stationary map legend, plus a bounded atlas
     // beyond the visible crop. Only the manual map needs a drag preview.
     struct Neighbor {float x,y,heading; Metric type; bool responder=false,unmeasuredFire=false; Glyph glyph=Glyph::Generic;};
@@ -72,7 +69,6 @@ struct MapPicks {
     float unit=1;
     int band=0;
     void drawNeighbors(vector<uint32_t>& pixels,double scale) const;
-#endif
     RECT plot{};
     const Mark* nearest(float x,float y,float tolerance) const;
 };
@@ -123,10 +119,8 @@ struct FullMapView {
     Tick pollutionAt=0;
     std::array<Metric,3> upcoming{Count,Count,Count},priorQueue{Count,Count,Count};
     MapLayer base;
-#ifndef __APPLE__
     std::shared_ptr<const MapLayer> vicinity;
     void prepareVicinity(MapPicks& picks);
-#endif
     // One camera for the entire station stop, independent of live marker updates.
     struct Globe {
         struct Vector {double x,y,z;};

@@ -128,16 +128,12 @@ void decode(string_view data,int x,int y,int n,const Config& c,Index& parks,size
 Instrument nearby(const Config& c){
     Instrument result;result.kind=Instrument::Map;
     if(!c.place.valid())return result;
-#ifdef __APPLE__
-    auto data=mac::resource(19);
-#else
     auto module=GetModuleHandleW(nullptr);
     auto res=FindResourceW(module,MAKEINTRESOURCEW(19),RT_RCDATA);
     if(!res)return result;
     auto bytes=static_cast<const char*>(LockResource(LoadResource(module,res)));
     if(!bytes)return result;
     string_view data(bytes,SizeofResource(module,res));
-#endif
     if(data.substr(0,4)!="PRK1")return result;
     data.remove_prefix(4);
     const double reach=c.browsingMap?std::clamp(c.windowRadius*1.65,175.,2000.):175.;

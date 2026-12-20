@@ -1,14 +1,9 @@
 #include "instruments.hpp"
 #include "screensaver.hpp"
 #include "phosphor.hpp"
-#ifdef __APPLE__
-#include <type_traits>
-#include "quartz.hpp"
-#else
 #include <objidl.h>
 #include <type_traits>
 #include <gdiplus.h>
-#endif
 #include "map-symbols.hpp"
 #include "counter.hpp"
 #include "aero.hpp"
@@ -154,21 +149,6 @@ void MotionLayer::restore(uint32_t* pixels,int width){
     saved.clear();
 }
 
-#ifdef __APPLE__
-Surface::~Surface()=default;
-bool Surface::resize(Grid next){
-    if(next.cell<=0 || next.columns<1 || next.columns>maxGrid || next.rows<1 || next.rows>maxGrid)return false;
-    if(size!=next.cell || grid.columns!=next.columns || grid.height()!=next.height()){
-        motion.clear();
-        titles.clear();
-        backing.resize(size_t(next.width())*next.height());
-        pixels=backing.data();
-    }
-    grid=next;
-    size=next.cell;
-    return true;
-}
-#else
 Surface::~Surface(){
     if(dc){SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);}
 }
@@ -193,7 +173,6 @@ bool Surface::resize(Grid next){
     bitmap=dib;pixels=static_cast<uint32_t*>(bits);size=next.cell;
     return true;
 }
-#endif
 
 namespace {
 const Color red(255,65,39);
@@ -320,11 +299,7 @@ struct Painter {
             box(10,y,12,2.65f,hot);
             box(24,y,12,2.65f,hot);
         }
-#ifdef __APPLE__
-        constexpr auto systemTag=L"hud@macOS";
-#else
         constexpr auto systemTag=L"hud@windows";
-#endif
         if(skin)type(systemTag,43,14,101,16,ink(Skin::Paper),Skin::Title);
         else label(systemTag,44,15,100,14,hot,false,mono);
         label(info.architecture,137,15,41,11.5f,ice,true,mono);

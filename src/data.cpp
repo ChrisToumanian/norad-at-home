@@ -1,8 +1,6 @@
 #include "instruments.hpp"
-#ifndef __APPLE__
 #include <shlobj.h>
 #include <winhttp.h>
-#endif
 #include <picojson.h>
 
 namespace hud {
@@ -13,10 +11,8 @@ static constexpr int modeIds[]{0,1,15,11,6,7,2,4,14,16};
 static_assert(std::size(modeIds)==ModeCount);
 // The original window stored expansion bits by category index. Keep
 // those file positions stable even when categories are merged or reordered.
-#ifndef __APPLE__
 static constexpr int sidebarBits[]{0,1,2,3,4,5,6,7,10,11};
 static_assert(std::size(sidebarBits)==ModeCount);
-#endif
 static Mode savedMode(int id){
     switch(id){
     case 3:case 13:return AllMode;      // Retired Local and Global. Keep saved switches.
@@ -53,7 +49,6 @@ static wstring str(const Json& obj,const char* key){
 static Place location(const Json& obj){
     return {str(obj,"name"), num(obj,"latitude",999),num(obj,"longitude",999),str(obj,"region")};
 }
-#ifndef __APPLE__
 wstring settingsPath(bool fallback){
     if(fallback) {
         wchar_t folder[MAX_PATH]{};
@@ -93,8 +88,6 @@ wstring restorePreferences(const wstring& portable,const wstring& local,Config& 
     c.color=c.skinPrimary();
     return portable;
 }
-#endif
-#ifndef __APPLE__
 // A reader may briefly hold the previous settings file open after a save.
 // Retry only sharing conflicts and keep the last good file on disk.
 static bool retryFileAccess(DWORD error,unsigned attempt){
@@ -103,13 +96,10 @@ static bool retryFileAccess(DWORD error,unsigned attempt){
     Sleep(5u<<attempt);
     return true;
 }
-#endif
 static bool loadObject(const wstring& path,Json& obj){
     FILE* f=_wfopen(path.c_str(),L"rb");
-#ifndef __APPLE__
     for(unsigned i=0;!f && retryFileAccess(GetLastError(),i);++i)
         f=_wfopen(path.c_str(),L"rb");
-#endif
     if(!f)return false;
     // Allow settings saved by v1.5.0 with ten fully populated mode selections.
     string bytes(65536,'\0');
@@ -122,9 +112,6 @@ static bool loadObject(const wstring& path,Json& obj){
 static bool saveObject(const wstring& path,const picojson::object& obj){
     if(path.empty())return false;
     auto encoded=Json(obj).serialize(true);
-#ifdef __APPLE__
-    return mac::writeFile(path,encoded);
-#else
     auto tmp=path+format(L".%lu.tmp",GetCurrentProcessId());
     HANDLE f=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f==INVALID_HANDLE_VALUE)return false;
@@ -136,7 +123,6 @@ static bool saveObject(const wstring& path,const picojson::object& obj){
         if(!retryFileAccess(GetLastError(),i))break;
     }
     DeleteFileW(tmp.c_str());return false;
-#endif
 }
 
 void EnergyMeter::load(const wstring& file){
@@ -214,7 +200,6 @@ bool loadConfig(const wstring& path, Config& c){
     c.switchSeconds=match==std::end(switchIntervals)?defaultSwitchSeconds:*match;
     c.monitor=str(obj,"monitor");
     flag("shuffle",c.shuffle);flag("animate",c.animate);
-#ifndef __APPLE__
     c.windowed=true;c.windowMaximized=false;
     flag("windowed",c.windowed);flag("windowMaximized",c.windowMaximized);
     c.windowDensity=integer("windowDensity",defaultDensity,10,maxDensity);
@@ -228,7 +213,6 @@ bool loadConfig(const wstring& path, Config& c){
     if(groups&(1u<<9))c.windowGroups|=(1u<<TrafficMode)|(1u<<EnvironmentMode); // Local maps
     c.windowWidth=integer("windowWidth",1400,810,16384);
     c.windowHeight=integer("windowHeight",866,520,16384);
-#endif
     c.fullMap=obj.get("fullMap").is<bool>() && obj.get("fullMap").get<bool>();
     c.mapHighlights=integer("mapHighlights",int(mapHighlightLimit),1,int(mapFeedLimit));
     flag("nowPlaying",c.nowPlaying);
@@ -347,7 +331,6 @@ bool saveConfig(const wstring& path,const Config& c){
     obj["switchSeconds"]=Json(double(c.switchSeconds));
     obj["monitor"]=Json(utf8(c.monitor));obj["shuffle"]=Json(c.shuffle);
     obj["animate"]=Json(c.animate);obj["fullMap"]=Json(c.fullMap);
-#ifndef __APPLE__
     obj["windowed"]=Json(c.windowed);obj["windowMaximized"]=Json(c.windowMaximized);
     obj["windowDensity"]=Json(double(c.windowDensity));
     obj["windowDisplay"]=Json(utf8(c.windowDisplay));
@@ -356,7 +339,6 @@ bool saveConfig(const wstring& path,const Config& c){
     for(int i=0;i<ModeCount;++i)if(c.windowGroups&(1u<<i))groups|=1u<<sidebarBits[i];
     obj["windowGroups"]=Json(double(groups));
     obj["windowWidth"]=Json(double(c.windowWidth));obj["windowHeight"]=Json(double(c.windowHeight));
-#endif
     obj["mapHighlights"]=Json(double(c.mapStopLimit()));
     obj["nowPlaying"]=Json(c.nowPlaying);
     obj["launches"]=Json(c.launches);obj["spaceXOnly"]=Json(c.spaceXOnly);
@@ -507,11 +489,6 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
     const bool orbit=!wcscmp(host,L"celestrak.org");
     const bool marine=!wcscmp(host,L"ais.openwaters.io");
     const size_t limit=cap?cap:orbit?8*1024*1024:marine?4*1024*1024:schedule?3*1024*1024:retrySeconds?1024*1024:262144;
-#ifdef __APPLE__
-    auto data=mac::download(host,path,limit,schedule,retrySeconds);
-    if(!data.empty())recordReceipt(host,path,data.size());
-    return data;
-#else
     using Handle=std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
     Handle session(WinHttpOpen(L"norad-at-home/1.11 (https://github.com/ChrisToumanian/norad-at-home)",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0),WinHttpCloseHandle);
     if(!session)return {};
@@ -556,7 +533,6 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
         data.append(block,n);
     }
     return {};
-#endif
 }
 string downloadLookup(const wchar_t* host,const wstring& path,unsigned& retry){
     return download(host,path,false,&retry,1024*1024);

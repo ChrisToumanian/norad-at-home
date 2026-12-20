@@ -1,12 +1,10 @@
 #include "hud.hpp"
-#ifndef __APPLE__
 #include <winioctl.h>
 #include <wbemidl.h>
 #include <tlhelp32.h>
 #include <cstring>
 #include <cwctype>
 #include <set>
-#endif
 
 namespace hud {
 // These are display warnings. Discard missing fields and driver sentinels.
@@ -43,7 +41,6 @@ vector<Sensor> Cooling::visible(size_t step) const {
 }
 
 
-#ifndef __APPLE__
 namespace {
 template<class T> T function(HMODULE module,const char* name){
     auto address=GetProcAddress(module,name);
@@ -336,5 +333,4 @@ Cooling CoolingReader::poll(unsigned mask,Tick now){
     }else a.driveDue=0;
     return a.snapshot;
 }
-#endif
 } // namespace hud

@@ -1,6 +1,6 @@
 # Make a NORAD@home skin
 
-Choose **Settings → Widget → Skin** on Windows or **Appearance → Skin** on Mac. Windows Map and Readings use their own neutral theme. All seven designs are built into the executable. **Default** keeps the original HUD. **Evangelion** is the working example of a JSON skin, with original vector graphics and typography inspired by [sudoStef’s reference compilation](https://www.youtube.com/watch?v=k0oQr7ZVtBQ).
+Choose **Settings → Widget → Skin**. Windows Map and Readings use their own neutral theme. All seven designs are built into the executable. **Default** keeps the original HUD. **Evangelion** is the working example of a JSON skin, with original vector graphics and typography inspired by [sudoStef’s reference compilation](https://www.youtube.com/watch?v=k0oQr7ZVtBQ).
 
 ![Sample desktop with two full-width maps and two split instruments](docs/evangelion.png)
 

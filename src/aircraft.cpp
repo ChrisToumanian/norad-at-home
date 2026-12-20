@@ -7,20 +7,12 @@ namespace hud {
 Tick flightAllowance(const wstring& ledger,Tick utc,unsigned retrySeconds){
     struct Times {Tick next=0,blocked=0;};
     constexpr Tick refill=200,capacity=16;
-#ifdef __APPLE__
-    int file=open(mac::path(ledger).c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
-    if(file<0)return 60;
-    if(flock(file,LOCK_EX|LOCK_NB)){close(file);return 60;}
-    Times times{};
-    if(pread(file,&times,sizeof(times),0)!=sizeof(times))times={};
-#else
     HANDLE file=CreateFileW(ledger.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,
                             OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(file==INVALID_HANDLE_VALUE)return 60;
     Times times{};
     DWORD n=0;
     if(!ReadFile(file,&times,sizeof(times),&n,nullptr) || (n && n!=sizeof(times)))times={};
-#endif
     if(times.next>utc+capacity*refill)times.next=utc+capacity*refill;
     if(times.blocked>utc+7*86400)times.blocked=0;
     Tick ready=std::max(times.blocked,std::max(times.next,(capacity-1)*refill)-(capacity-1)*refill);
@@ -28,18 +20,10 @@ Tick flightAllowance(const wstring& ledger,Tick utc,unsigned retrySeconds){
     if(retrySeconds || !wait){
         if(retrySeconds)times.blocked=std::max(times.blocked,utc+retrySeconds);
         else times.next=std::max(utc,times.next)+refill;
-#ifdef __APPLE__
-        if(pwrite(file,&times,sizeof(times),0)!=sizeof(times))wait=60;
-#else
         if(SetFilePointer(file,0,nullptr,FILE_BEGIN)==INVALID_SET_FILE_POINTER ||
            !WriteFile(file,&times,sizeof(times),&n,nullptr) || n!=sizeof(times))wait=60;
-#endif
     }
-#ifdef __APPLE__
-    close(file);
-#else
     CloseHandle(file);
-#endif
     return wait;
 }
 

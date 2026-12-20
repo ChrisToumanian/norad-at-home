@@ -1,7 +1,5 @@
 #include "instruments.hpp"
-#ifndef __APPLE__
 #include <mmsystem.h>
-#endif
 #include <mutex>
 
 namespace hud {
@@ -259,11 +257,7 @@ void sound(int kind){
         }
         return out;
     }();
-#ifdef __APPLE__
-    mac::play(&tones[kind],sizeof(Wave));
-#else
     PlaySoundW(reinterpret_cast<LPCWSTR>(&tones[kind]),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT|SND_NOSTOP);
-#endif
 }
 #include "receipts.inc"
 void Instruments::show(Model& m,Metric id,Tick tick){
