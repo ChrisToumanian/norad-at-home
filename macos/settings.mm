@@ -230,7 +230,7 @@ bool fileSource(hud::Metric metric){
                on:login==SMAppServiceStatusEnabled || login==SMAppServiceStatusRequiresApproval];
     [self toggle:system y:40 title:L"Sound effects" key:Tones on:c->tones];
     [self toggle:system y:78 title:L"Show public IP" key:PublicIp on:c->publicIp];
-    section(page,"bolt",[self tr:L"Energy"],333,316);
+    section(page,"bolt",[self tr:L"Infrastructure"],333,316);
     auto energy=card(page,333,342,315,119);
     caption(energy,@"Electricity rate",14,13,150,true);
     caption(energy,@"USD per kWh  ·  power.csv",14,39,277).textColor=NSColor.secondaryLabelColor;

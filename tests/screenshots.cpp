@@ -306,7 +306,7 @@ bool captureWideRow(){
     return captureHud(m,c,L"docs/row-mixed.png");
 }
 bool captureEnergy(){
-    Config c;c.selectMode(EnergyMode);c.place={L"Los Angeles",34.052,-118.243};
+    Config c;c.selectMode(InfrastructureMode);c.place={L"Los Angeles",34.052,-118.243};
     auto utc=parseLaunchTime(L"2026-12-16T20:10:00Z");
     auto cards=getViews(PowerGrid,c,utc,[](const wchar_t*,const wstring& path)->string{
         if(path.find(L"fuelsource.csv")!=wstring::npos)
@@ -505,15 +505,17 @@ int render(){
     Settings s;
     s.open(nullptr,config,false);
     if(!s.window)return 1;
-    bool ok=capture(s,L"docs/appearance.png");
-    s.tab=1;s.build();
+    bool ok=capture(s,L"docs/general.png");
+    s.tab=Settings::WidgetPage;s.build();
+    ok&=capture(s,L"docs/appearance.png");
+    s.tab=Settings::ReadingsPage;s.build();
     config.locks.set(Audio);
     ok&=capture(s,L"docs/readings.png");
     config.locks.reset();
     s.scrollReadings(s.categoryOffsets.at(5));
     ok&=capture(s,L"docs/instrument-settings.png");
     auto original=config;
-    config.selectMode(EnergyMode);s.build();s.scrollReadings(s.categoryOffsets.back());
+    config.selectMode(InfrastructureMode);s.build();s.scrollReadings(s.categoryOffsets.back());
     ok&=capture(s,L"docs/energy-settings.png");
     config.selectMode(TrafficMode);s.build();s.scrollReadings(s.categoryOffsets.at(3));
     ok&=capture(s,L"docs/traffic-mode.png");
@@ -521,21 +523,21 @@ int render(){
     auto report=forecast(config.place);
     if(!report.error.empty())return 2;
     GetLocalTime(&s.forecastTime);
-    s.tab=2;s.build();
+    s.tab=Settings::LocationPage;s.build();
     ok&=capture(s,L"docs/weather.png");
     s.launchStatus=L"Checking the launch schedule…";
-    s.tab=3;s.build();
+    s.tab=Settings::LaunchPage;s.build();
     ok&=capture(s,L"docs/launches.png");
     s.aircraftStatus=L"Updates when the flight grid is visible.";
-    s.tab=4;s.build();
+    s.tab=Settings::AircraftPage;s.build();
     ok&=capture(s,L"docs/aircraft.png");
     config.hideStarlink=true;
     config.hideNorad=true;
     s.satelliteStatus=L"Updates when the satellite grid is visible.";
-    s.tab=5;s.build();
+    s.tab=Settings::SatellitePage;s.build();
     ok&=capture(s,L"docs/satellite-settings.png");
     s.marineStatus=L"Updates when marine traffic is visible.";
-    s.tab=6;s.build();
+    s.tab=Settings::MarinePage;s.build();
     ok&=capture(s,L"docs/marine-settings.png");
     ok&=captureMarine();
     ok&=captureTrafficAndRadio();

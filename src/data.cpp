@@ -9,10 +9,17 @@ namespace hud {
 using std::string;
 using Json=picojson::value;
 // Keep persisted IDs independent of category order, including the old themed presets.
-static constexpr int modeIds[]{0,1,15,11,6,7,2,4,13,3,14,16};
+static constexpr int modeIds[]{0,1,15,11,6,7,2,4,14,16};
 static_assert(std::size(modeIds)==ModeCount);
+// The original window stored expansion bits by category index. Keep
+// those file positions stable even when categories are merged or reordered.
+#ifndef __APPLE__
+static constexpr int sidebarBits[]{0,1,2,3,4,5,6,7,10,11};
+static_assert(std::size(sidebarBits)==ModeCount);
+#endif
 static Mode savedMode(int id){
     switch(id){
+    case 3:case 13:return AllMode;      // Retired Local and Global. Keep saved switches.
     case 5:case 8:return TrafficMode;   // Marine, Aviation
     case 9:return EnvironmentMode;      // Weather
     case 10:return SpaceMode;           // Astronomy
@@ -208,13 +215,17 @@ bool loadConfig(const wstring& path, Config& c){
     c.monitor=str(obj,"monitor");
     flag("shuffle",c.shuffle);flag("animate",c.animate);
 #ifndef __APPLE__
-    c.windowed=c.windowMaximized=false;
+    c.windowed=true;c.windowMaximized=false;
     flag("windowed",c.windowed);flag("windowMaximized",c.windowMaximized);
     c.windowDensity=integer("windowDensity",defaultDensity,10,maxDensity);
     c.windowDisplay=str(obj,"windowDisplay");
     c.windowLeft=integer("windowLeft",0,-32768,32768);
     c.windowTop=integer("windowTop",0,-32768,32768);
-    c.windowGroups=integer("windowGroups",0,0,(1<<ModeCount)-1);
+    auto groups=unsigned(integer("windowGroups",0,0,0xfff));
+    c.windowGroups=0;
+    for(int i=0;i<ModeCount;++i)if(groups&(1u<<sidebarBits[i]))c.windowGroups|=1u<<i;
+    if(groups&(1u<<8))c.windowGroups|=(1u<<NetworkMode)|(1u<<InfrastructureMode); // Global maps
+    if(groups&(1u<<9))c.windowGroups|=(1u<<TrafficMode)|(1u<<EnvironmentMode); // Local maps
     c.windowWidth=integer("windowWidth",1400,810,16384);
     c.windowHeight=integer("windowHeight",866,520,16384);
 #endif
@@ -234,7 +245,8 @@ bool loadConfig(const wstring& path, Config& c){
     flag("hideStationary",c.hideStationary);
     flag("eventPriority",c.priority);flag("instrumentTones",c.tones);
     flag("useUtc",c.useUtc);
-    c.mode=savedMode(integer("operationMode",0,0,16));
+    const int modeId=integer("operationMode",0,0,16);
+    c.mode=savedMode(modeId);
     double rate=num(obj,"energyRate",0);
     if(rate>0 && rate<=1000)c.energyRate=rate;
     auto plug=str(obj,"plugIp");
@@ -243,7 +255,7 @@ bool loadConfig(const wstring& path, Config& c){
     c.radioBands=integer("radioBands",7,1,7);
     if(obj.get("instruments").is<picojson::object>()){
         const auto& flags=obj.get("instruments");
-        if(c.mode!=AllMode || !c.mask)
+        if(c.mode!=AllMode || modeId==3 || modeId==13 || !c.mask)
             for(int i=PcPower;i<=SolarPotential;++i)c.enabled.reset(i);
         // Older Traffic and Auto presets gain the maps. Saved per-reading
         // flags below still take precedence over these initial values.
@@ -274,13 +286,23 @@ bool loadConfig(const wstring& path, Config& c){
                           c.enabled[AirQuality] && (c.mask || c.mode==EnvironmentMode));
         // Move existing presets with their categories, but keep custom switches.
         if(!flags.get("PC power").is<bool>() &&
-           (c.mode==NetworkMode || c.mode==GlobalMode || c.mode==HardwareMode)){
+           (c.mode==NetworkMode || modeId==13 || c.mode==HardwareMode)){
             Config old;old.selectMode(c.mode);
-            old.enabled.set(Outages,c.mode==GlobalMode);
-            for(auto id:{PowerGrid,Renewables})old.enabled.set(id,c.mode==GlobalMode);
+            // Recognize the exact pre-Energy presets, including the former
+            // Global group. A customized selection stays untouched.
+            if(modeId==13){
+                old.setAllReadings(false);
+                for(auto id:{TotalQuakes,TotalPlanes,TotalSats,Cables,Water})old.setReading(id,true);
+            }
+            if(c.mode==NetworkMode)old.setReading(Cables,false);
+            old.enabled.set(Outages,modeId==13);
+            for(auto id:{PowerGrid,Renewables})old.enabled.set(id,modeId==13);
             for(auto id:{CpuWatts,GpuWatts,BatteryLife,Ups})old.enabled.set(id,c.mode==HardwareMode);
-            if(c.mask==old.mask && c.enabled==old.enabled && !c.launches && !c.graph && !c.meter && !c.nowPlaying)
-                c.selectMode(c.mode);
+            if(c.mask==old.mask && c.enabled==old.enabled && !c.launches && !c.graph && !c.meter && !c.nowPlaying){
+                if(modeId==13){
+                    for(auto id:{Outages,PowerGrid,Renewables})c.setReading(id,false);
+                }else c.selectMode(c.mode);
+            }
         }
     }
     // v1.5.0 stored the active switches at the top level alongside extra
@@ -325,7 +347,9 @@ bool saveConfig(const wstring& path,const Config& c){
     obj["windowDensity"]=Json(double(c.windowDensity));
     obj["windowDisplay"]=Json(utf8(c.windowDisplay));
     obj["windowLeft"]=Json(double(c.windowLeft));obj["windowTop"]=Json(double(c.windowTop));
-    obj["windowGroups"]=Json(double(c.windowGroups));
+    unsigned groups=0;
+    for(int i=0;i<ModeCount;++i)if(c.windowGroups&(1u<<i))groups|=1u<<sidebarBits[i];
+    obj["windowGroups"]=Json(double(groups));
     obj["windowWidth"]=Json(double(c.windowWidth));obj["windowHeight"]=Json(double(c.windowHeight));
 #endif
     obj["mapHighlights"]=Json(double(c.mapStopLimit()));

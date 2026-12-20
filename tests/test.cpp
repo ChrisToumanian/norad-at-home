@@ -1255,7 +1255,25 @@ static int testSaver(){
 static int testMapWindow(){
     MapWindow map;
     Config source;
-    CHECK(!source.windowed && !source.fullMap && source.windowDensity==40);
+    CHECK(source.windowed && !source.fullMap && source.windowDensity==40);
+    auto smallGrid=MapWindow::fitReadings(600,445,96,40,source);
+    auto largeGrid=MapWindow::fitReadings(1605,1077,96,40,source);
+    auto denseGrid=MapWindow::fitReadings(1605,1077,96,maxDensity,source);
+    CHECK(smallGrid.capacity()==1 && largeGrid.capacity()>smallGrid.capacity());
+    CHECK(largeGrid.cell>=370 && largeGrid.cell<=400 && denseGrid.cell==365);
+    CHECK(denseGrid.capacity()>=largeGrid.capacity() && denseGrid.cell<largeGrid.cell);
+    CHECK(denseGrid.width()<=1605 && denseGrid.height()<=1077 && denseGrid.corner==0);
+    CHECK(MapWindow::fitReadings(3210,2154,192,maxDensity,source).cell==730);
+    Flight airUnit;airUnit.call=L"MEDIC3";airUnit.identify(L"",L"",L"",false);
+    CHECK(airUnit.emergencyService() && !airUnit.government);
+    airUnit.call=L"N123";airUnit.identify(L"City Police Department",L"",L"",false);
+    CHECK(airUnit.emergencyService() && airUnit.government);
+    airUnit.identify(L"NOAA",L"",L"",false);CHECK(!airUnit.emergencyService());
+    airUnit.call=L"TKR42";airUnit.identify(L"",L"",L"",false);CHECK(airUnit.emergencyService());
+    Vessel boat;
+    for(auto code:{51,55,58}){boat.type=code;CHECK(boat.emergencyService() && boat.category());}
+    boat.type=0;boat.call=L"Fireboat 8";CHECK(boat.emergencyService());
+    boat.call=L"FIREFLY";CHECK(!boat.emergencyService());
     CHECK(source.windowDisplay.empty() && !source.windowGroups);
     CHECK(MapWindow::estimate(source,1090,1000)==L"Next check  ~1:30");
     CHECK(MapWindow::estimate(source,1000,1000)==L"Queued");
@@ -1402,6 +1420,18 @@ static int testMapWindow(){
     source.setReading(Aircraft,false);
     active=map.selection(source);
     CHECK(!active.on(Aircraft) && active.on(Marine));
+    // The windowed grid uses all shared switches, even with Full size map
+    // enabled for the desktop. Its skin and geometry are local to this view.
+    source.setReading(Cpu,true);
+    source.setReading(Planets,true);
+    source.fullMap=true;source.corner=3;source.columns=7;
+    map.readings=true;
+    auto readings=map.selection(source);
+    CHECK(!readings.fullMap && !readings.browsingMap && readings.corner==0);
+    CHECK(readings.on(Cpu) && readings.on(Planets) && readings.on(Marine) && !readings.on(Aircraft));
+    CHECK(readings.skin==Skin::Default && readings.columns==1 && source.columns==7 && source.corner==3);
+    map.readings=false;
+    CHECK(!map.selection(source).on(Planets) && !map.selection(source).on(Cpu));
     source.setAllReadings(false);
     active=map.selection(source);
     CHECK(active.fullMap && !active.anyReading());
@@ -1492,6 +1522,21 @@ static int testHiddenSettings(){
     for(int cycle=0;cycle<2;++cycle){
         dialog.open(nullptr,config,false);
         CHECK(dialog.window && !IsWindowVisible(dialog.window));
+        CHECK(dialog.tab==Settings::GeneralPage && config.windowed);
+        auto button=[&](const wchar_t* name){return FindWindowExW(dialog.window,nullptr,L"BUTTON",name);};
+        CHECK(button(L"Run at startup") && button(L"°C") && !button(L"Windowed mode") && !button(L"Widget mode"));
+        CHECK(!button(L"Reset") && !button(L"Full size map"));
+        RECT locationTab{},widgetTab{},launchTab{};
+        CHECK(GetWindowRect(button(L"Location"),&locationTab) && GetWindowRect(button(L"Widget"),&widgetTab));
+        CHECK(GetWindowRect(button(L"Launches"),&launchTab) && locationTab.right<=widgetTab.left && widgetTab.right<=launchTab.left);
+        auto utc=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Use UTC (Zulu)");
+        CHECK(utc && !config.useUtc);
+        SendMessageW(utc,BM_CLICK,0,0);
+        CHECK(config.useUtc && dialog.checked(GetDlgCtrlID(utc)));
+        SendMessageW(utc,BM_CLICK,0,0);
+        CHECK(!config.useUtc);
+        SendMessageW(button(L"Widget"),BM_CLICK,0,0);
+        CHECK(dialog.tab==Settings::WidgetPage && !button(L"Run at startup") && !button(L"°C"));
         HWND selector=nullptr;
         do{
             selector=FindWindowExW(dialog.window,selector,L"COMBOBOX",nullptr);
@@ -1538,20 +1583,14 @@ static int testHiddenSettings(){
         CHECK(config.shuffle && events.once==2 && events.changed==2);
         dialog.owner=nullptr;
         CHECK(RemoveWindowSubclass(dialog.window,probe,1));
-        auto utc=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Use UTC (Zulu)");
-        CHECK(utc && !config.useUtc);
-        SendMessageW(utc,BM_CLICK,0,0);
-        CHECK(config.useUtc && dialog.checked(GetDlgCtrlID(utc)));
-        SendMessageW(utc,BM_CLICK,0,0);
-        CHECK(!config.useUtc);
         auto map=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Full size map");
         CHECK(map && !config.fullMap);
-        auto windowed=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Windowed mode");
-        CHECK(windowed && !dialog.checked(GetDlgCtrlID(windowed)));
-        SendMessageW(windowed,BM_CLICK,0,0);
-        CHECK(config.windowed && !config.fullMap && dialog.checked(GetDlgCtrlID(windowed)));
-        SendMessageW(windowed,BM_CLICK,0,0);
-        CHECK(!config.windowed && !config.fullMap);
+        auto widget=button(L"Widget mode");
+        CHECK(widget && !dialog.checked(GetDlgCtrlID(widget)));
+        SendMessageW(widget,BM_CLICK,0,0);
+        CHECK(!config.windowed && !config.fullMap && dialog.checked(GetDlgCtrlID(widget)));
+        SendMessageW(widget,BM_CLICK,0,0);
+        CHECK(config.windowed && !config.fullMap && !dialog.checked(GetDlgCtrlID(widget)));
         auto count=FindWindowExW(dialog.window,nullptr,L"EDIT",nullptr);
         RECT field{},mapRect{};
         CHECK(count && (GetWindowLongPtrW(count,GWL_STYLE)&ES_NUMBER));
@@ -1592,20 +1631,23 @@ static int testHiddenSettings(){
         SendMessageW(height,TBM_SETPOS,TRUE,10);
         SendMessageW(dialog.window,WM_HSCROLL,TB_THUMBTRACK,LPARAM(height));
         CHECK(config.rows==10 && config.columns==2 && config.scale==defaultScale);
-        for(int tab=0;tab<7;++tab){
+        for(int tab=0;tab<Settings::PageCount;++tab){
             dialog.tab=tab;
             dialog.build();
             CHECK(!IsWindowVisible(dialog.window));
             CHECK(GetWindow(dialog.window,GW_CHILD));
             auto celsius=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"°C");
             auto fahrenheit=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"°F");
+            CHECK(bool(button(L"Widget mode"))==(tab==Settings::WidgetPage));
+            CHECK(!button(L"Windowed mode"));
+            if(tab!=Settings::GeneralPage){CHECK(!celsius && !fahrenheit);continue;}
             CHECK(celsius && fahrenheit);
             CHECK(dialog.checked(GetDlgCtrlID(celsius))==!config.fahrenheit);
             CHECK(dialog.checked(GetDlgCtrlID(fahrenheit))==config.fahrenheit);
             SendMessageW(fahrenheit,BM_CLICK,0,0);
             CHECK(config.fahrenheit && !dialog.checked(GetDlgCtrlID(celsius)));
         }
-        dialog.tab=1;dialog.build();
+        dialog.tab=Settings::ReadingsPage;dialog.build();
         CHECK(!FindWindowExW(dialog.window,nullptr,L"BUTTON",L"More"));
         CHECK(dialog.readingList && dialog.categoryOffsets.size()==ModeCount-1);
         auto row=[&](const wchar_t* label){return FindWindowExW(dialog.readingList,nullptr,L"BUTTON",label);};
@@ -1638,8 +1680,10 @@ static int testHiddenSettings(){
         }
         auto mode=FindWindowExW(dialog.window,nullptr,L"COMBOBOX",nullptr);
         CHECK(mode && SendMessageW(mode,CB_GETCOUNT,0,0)==ModeCount);
+        CHECK(!button(L"Global") && !button(L"Local") && !button(L"Energy"));
+        CHECK(button(L"Infrastructure") && reading(L"Reservoirs"));
         const auto saved=config;
-        SendMessageW(FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Energy"),BM_CLICK,0,0);
+        SendMessageW(FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Infrastructure"),BM_CLICK,0,0);
         CHECK(dialog.readingScroll==dialog.categoryOffsets.back());
         HWND rate=FindWindowExW(dialog.readingList,nullptr,L"EDIT",nullptr);
         HWND plug=FindWindowExW(dialog.readingList,rate,L"EDIT",nullptr);
@@ -1717,14 +1761,14 @@ static int testHiddenSettings(){
             auto button=FindWindowExW(dialog.window,nullptr,L"BUTTON",link.c_str());
             if(!button)return false;
             SendMessageW(button,BM_CLICK,0,0);
-            return dialog.tab==1 && dialog.readingList && dialog.readingScroll==dialog.categoryOffsets[category];
+            return dialog.tab==Settings::ReadingsPage && dialog.readingList && dialog.readingScroll==dialog.categoryOffsets[category];
         };
-        dialog.tab=2;dialog.build();CHECK(jump(L"Environment",6));
-        dialog.tab=3;dialog.build();CHECK(jump(L"Rocket launches",5));
+        dialog.tab=Settings::LocationPage;dialog.build();CHECK(jump(L"Environment",6));
+        dialog.tab=Settings::LaunchPage;dialog.build();CHECK(jump(L"Rocket launches",5));
         CHECK(reading(L"Rocket launches") && reading(L"SpaceX only") && reading(L"Hide strip when no launches match"));
         CHECK(reading(L"Flight map") && reading(L"Marine map") && reading(L"Ground map with cities"));
         CHECK(reading(L"Segment meter") && reading(L"History graph") && reading(L"Decorative Japanese text"));
-        dialog.tab=4;dialog.build();
+        dialog.tab=Settings::AircraftPage;dialog.build();
         auto airMap=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"City and coastline map");
         auto agencies=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Government aircraft only");
         CHECK(agencies && !dialog.checked(GetDlgCtrlID(agencies)));
@@ -1742,11 +1786,11 @@ static int testHiddenSettings(){
         SendMessageW(toggle,BM_CLICK,0,0);
         CHECK(!config.on(Aircraft));
         CHECK(!FindWindowExW(dialog.window,nullptr,L"EDIT",nullptr));
-        dialog.tab=5;dialog.build();
-        CHECK(!IsWindowVisible(dialog.window));
-        CHECK(config.fahrenheit);
-        SendMessageW(FindWindowExW(dialog.window,nullptr,L"BUTTON",L"°C"),BM_CLICK,0,0);
+        dialog.tab=Settings::GeneralPage;dialog.build();
+        CHECK(!IsWindowVisible(dialog.window) && config.fahrenheit);
+        SendMessageW(button(L"°C"),BM_CLICK,0,0);
         CHECK(!config.fahrenheit);
+        dialog.tab=Settings::SatellitePage;dialog.build();
         auto satMap=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Ground map with cities");
         CHECK(satMap && dialog.checked(GetDlgCtrlID(satMap)));
         SendMessageW(satMap,BM_CLICK,0,0);
@@ -1776,7 +1820,7 @@ static int testHiddenSettings(){
         auto tabMarine=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Marine");
         CHECK(tabMarine);
         SendMessageW(tabMarine,BM_CLICK,0,0);
-        CHECK(dialog.tab==6 && !IsWindowVisible(dialog.window));
+        CHECK(dialog.tab==Settings::MarinePage && !IsWindowVisible(dialog.window));
         auto marineMap=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"City and coastline map");
         auto moving=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Hide stationary vessels");
         CHECK(marineMap && moving);
@@ -1789,11 +1833,11 @@ static int testHiddenSettings(){
         CHECK(toggle && dialog.checked(GetDlgCtrlID(toggle)));
         SendMessageW(toggle,BM_CLICK,0,0);
         CHECK(!config.on(Marine) && config.marineMap);
-        dialog.tab=6;dialog.build();
+        dialog.tab=Settings::MarinePage;dialog.build();
         auto change=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Change location");
         CHECK(change && !FindWindowExW(dialog.window,nullptr,L"EDIT",nullptr));
         SendMessageW(change,BM_CLICK,0,0);
-        CHECK(dialog.tab==2 && FindWindowExW(dialog.window,nullptr,L"EDIT",nullptr));
+        CHECK(dialog.tab==Settings::LocationPage && FindWindowExW(dialog.window,nullptr,L"EDIT",nullptr));
         Report cities;
         cities.matches.push_back({L"Osaka",34.69,135.50,L", JP"});
         dialog.found(cities);
@@ -1801,12 +1845,12 @@ static int testHiddenSettings(){
         CHECK(results && SendMessageW(results,CB_SETCURSEL,1,0)==1);
         dialog.action(GetDlgCtrlID(results),CBN_SELCHANGE);
         CHECK(config.place.name==L"Osaka" && !config.on(Aircraft) && !config.on(Satellites));
-        for(int tab:{3,4,5,6}){
+        for(int tab:{Settings::LaunchPage,Settings::AircraftPage,Settings::SatellitePage,Settings::MarinePage}){
             dialog.tab=tab;dialog.build();
             CHECK(FindWindowExW(dialog.window,nullptr,L"STATIC",L"Osaka, JP"));
             CHECK(!FindWindowExW(dialog.window,nullptr,L"EDIT",nullptr));
         }
-        dialog.tab=1;dialog.build();
+        dialog.tab=Settings::ReadingsPage;dialog.build();
         auto adapter=reading(L"Network adapter");
         auto ip=reading(L"Public IP");
         CHECK(adapter && ip && dialog.checked(GetDlgCtrlID(ip)));
@@ -1851,11 +1895,11 @@ static int testRename(){
     auto old=base+L"\\EvangelionHUD",now=base+L"\\norad-at-home";
     auto oldFile=old+L".json",newFile=now+L".json";
     Config original,imported;
-    original.selectMode(EnergyMode);original.energyRate=.32;original.columns=4;
+    original.selectMode(InfrastructureMode);original.energyRate=.32;original.columns=4;
     CHECK(saveConfig(oldFile,original));
     CHECK(saveConfig(old+L".energy.json",original));
     CHECK(restorePreferences(newFile,newFile,imported)==newFile);
-    CHECK(imported.mode==EnergyMode && imported.columns==4 && imported.energyRate==.32);
+    CHECK(imported.mode==InfrastructureMode && imported.columns==4 && imported.energyRate==.32);
     CHECK(loadConfig(now+L".energy.json",imported) && imported.energyRate==.32);
     imported.energyRate=.52;
     CHECK(saveConfig(newFile,imported));
@@ -3514,31 +3558,47 @@ int main(int argc,char** argv){
     CHECK(c.switchSeconds==20);
     auto path=settingsPath(false)+format(L".test-%lu",GetCurrentProcessId());
     {
-        constexpr Mode legacy[]{AllMode,SystemMode,SpaceMode,LocalMode,EnvironmentMode,TrafficMode,
-            TrafficMode,RadioMode,TrafficMode,EnvironmentMode,SpaceMode,NetworkMode,HardwareMode,GlobalMode,TimeMode};
+        constexpr Mode legacy[]{AllMode,SystemMode,SpaceMode,AllMode,EnvironmentMode,TrafficMode,
+            TrafficMode,RadioMode,TrafficMode,EnvironmentMode,SpaceMode,NetworkMode,HardwareMode,AllMode,TimeMode};
         for(unsigned i=0;i<std::size(legacy);++i){
             auto f=_wfopen(path.c_str(),L"wb");CHECK(f);
             fprintf(f,R"({"operationMode":%u,"instruments":{"UTC clock":false}})",i);fclose(f);
             Config before;
-            CHECK(loadConfig(path,before) && before.mode==legacy[i] && !before.on(Zulu) && !before.useUtc);
+            CHECK(loadConfig(path,before) && before.windowed && before.mode==legacy[i] && !before.on(Zulu) && !before.useUtc);
         }
         Config selection,restored;
+        // Keep custom switches and locks when the old Local or Global
+        // category disappears. Bit 11 still identifies Infrastructure.
+        for(int id:{3,13}){
+            auto f=_wfopen(path.c_str(),L"wb");CHECK(f);
+            fprintf(f,R"({"operationMode":%d,"windowed":false,"windowGroups":%d,)",id,2048+(id==3?512:256));
+            fputs(R"("explicitReadings":true,"instruments":{"Passenger trains":true,"Airport weather":false,"Reservoirs":true,"Quake count":false},"lockedReadings":{"Reservoirs":true}})",f);
+            fclose(f);
+            Config migrated;
+            CHECK(loadConfig(path,migrated) && migrated.mode==AllMode && !migrated.windowed);
+            CHECK(migrated.on(Rail) && !migrated.on(Metar) && migrated.on(Water) && !migrated.on(TotalQuakes));
+            CHECK(migrated.locks[Water] && (migrated.windowGroups&(1u<<InfrastructureMode)));
+            CHECK(migrated.windowGroups&(1u<<(id==3?TrafficMode:NetworkMode)));
+            CHECK(saveConfig(path,migrated) && loadConfig(path,restored) && !restored.windowed);
+            CHECK(restored.windowGroups==migrated.windowGroups && restored.locks==migrated.locks);
+        }
         {
             auto f=_wfopen(path.c_str(),L"wb");CHECK(f);
             fprintf(f,R"({"operationMode":13,"readingCount":%d,"readings":0,"explicitReadings":true,)",Count);
             fprintf(f,R"("graph":false,"meter":false,"launches":false,"nowPlaying":false,"instruments":{)");
             bool comma=false;
             for(auto& ch:channels)if(ch.id<PcPower){
-                bool on=ch.group==GlobalGroup || ch.id==PowerGrid || ch.id==Renewables || ch.id==Outages;
+                bool on=ch.id==TotalPlanes || ch.id==TotalSats || ch.id==TotalQuakes ||
+                        ch.id==Cables || ch.id==Water || ch.id==PowerGrid || ch.id==Renewables || ch.id==Outages;
                 fprintf(f,"%s\"%ls\":%s",comma?",":"",ch.name,on?"true":"false");comma=true;
             }
             fprintf(f,"}}");fclose(f);
-            CHECK(loadConfig(path,restored) && restored.mode==GlobalMode);
+            CHECK(loadConfig(path,restored) && restored.mode==AllMode);
             CHECK(!restored.on(Outages) && !restored.on(PowerGrid) && !restored.on(Renewables) && restored.on(Cables));
         }
-        selection.selectMode(EnergyMode);selection.energyRate=.312;selection.plugIp=L"192.168.0.123";
+        selection.selectMode(InfrastructureMode);selection.energyRate=.312;selection.plugIp=L"192.168.0.123";
         CHECK(saveConfig(path,selection) && loadConfig(path,restored));
-        CHECK(restored.mode==EnergyMode && restored.plugIp==selection.plugIp && restored.energyRate==.312);
+        CHECK(restored.mode==InfrastructureMode && restored.plugIp==selection.plugIp && restored.energyRate==.312);
         // Simulate a reader briefly preventing atomic replacement on Windows.
         auto previous=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
         CHECK(previous!=INVALID_HANDLE_VALUE);
@@ -3711,7 +3771,7 @@ int main(int argc,char** argv){
     c.columns=10;c.rows=3;c.windowed=true;
     c.windowMaximized=true;c.windowWidth=997;c.windowHeight=701;c.windowDensity=320;
     c.windowDisplay=L"Display 2";c.windowLeft=152;c.windowTop=54;
-    c.windowGroups=(1u<<TrafficMode)|(1u<<EnergyMode);
+    c.windowGroups=(1u<<TrafficMode)|(1u<<InfrastructureMode);
     CHECK(saveConfig(path,c));
     Config read;
     CHECK(loadConfig(path,read));
@@ -3847,7 +3907,7 @@ int main(int argc,char** argv){
     CHECK(m.layout.focus==Count && m.layout.graph==Count && m.layout.meter==Count && m.layout.side.empty());
     c=Config{};
     CHECK(testInstruments()==0);
-    std::cout<<"All eleven reading categories, Energy, Auto, DSN, Juno, local/UTC clocks, ephemerides, feeds and event history passed."<<std::endl;
+    std::cout<<"All nine reading categories, Infrastructure, Auto, DSN, Juno, local/UTC clocks, ephemerides, feeds and event history passed."<<std::endl;
     CHECK(testMaps()==0);
     std::cout<<"Map tiles, relief, roads, landmarks, city projection, date line, satellite scale and cache footprint passed."<<std::endl;
     CHECK(testNetwork()==0);

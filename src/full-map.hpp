@@ -28,6 +28,7 @@ struct ManualMap {
     double miles=homeRadius;
     float dpi=1;
     Metric layer=Count;
+    Place startingCity; // Stays at its geographic position while the camera moves.
     MapKey selected;
     // Keep the farthest corner short of the antipode on ultrawide screens.
     static double limit(double w,double h){
@@ -42,6 +43,7 @@ struct MapPicks {
     struct Mark {
         float x,y,heading;
         MapKey key;
+        bool responder=false,unmeasuredFire=false;
 #ifndef __APPLE__
         void highlight(HDC dc,float x,float y,float size,bool scope) const;
 #endif
@@ -50,7 +52,7 @@ struct MapPicks {
 #ifndef __APPLE__
     // Clean rows beneath the stationary map legend, plus a bounded atlas
     // beyond the visible crop. Only the manual map needs a drag preview.
-    struct Neighbor {float x,y,heading; Metric type;};
+    struct Neighbor {float x,y,heading; Metric type; bool responder=false,unmeasuredFire=false;};
     vector<Neighbor> neighbors;
     vector<uint32_t> underlay;
     std::shared_ptr<const MapLayer> vicinity;

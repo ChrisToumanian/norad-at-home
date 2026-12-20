@@ -81,12 +81,18 @@ void Flight::identify(wstring owner,wstring model,wstring code,bool military){
             has(L"FIRE RESCUE") || has(L"FIRE AUTHORITY") || has(L"FIRE SERVICE") ||
             has(L"10 TANKER AIR CARRIER") || has(L"NEPTUNE AVIATION SERVICES"))
         set(P::FireService,L"FIRE SERVICE");
+    else if(prefix(L"MEDEVAC") || prefix(L"MEDVAC") || prefix(L"MEDIC") || prefix(L"EMS") ||
+            has(L"AIR AMBULANCE") || has(L"MEDEVAC") || has(L"PARAMEDIC") || has(L"EMS") ||
+            has(L"LIFE FLIGHT") || has(L"LIFEFLIGHT") || has(L"EMERGENCY MEDICAL SERVICES"))
+        set(P::Routine,L"MEDICAL");
+    else if(prefix(L"RESCUE") || has(L"SEARCH AND RESCUE"))set(P::Routine,L"RESCUE");
     else if(prefix(L"NASA") || has(L"NASA"))set(P::Government,L"NASA");
     else if(prefix(L"NOAA") || has(L"NOAA"))set(P::Government,L"NOAA");
     else if(prefix(L"FEMA"))set(P::Government,L"FEMA");
     else if(prefix(L"CTG") || prefix(L"GCI") || prefix(L"ICG") || has(L"COAST GUARD"))
         set(P::Government,L"COAST GUARD");
-    else if(has(L"POLICE") || has(L"SHERIFF") || has(L"HIGHWAY PATROL"))
+    else if(prefix(L"POLICE") || has(L"POLICE") || has(L"SHERIFF") || has(L"SHERIFF'S") ||
+            has(L"HIGHWAY PATROL") || has(L"LAW ENFORCEMENT"))
         set(P::Government,L"LAW ENFORCEMENT");
     else if(has(L"FOREST SERVICE"))set(P::Government,L"FOREST SERVICE");
     else if(military || has(L"AIR FORCE") || has(L"US ARMY") || has(L"US NAVY") ||
@@ -99,6 +105,11 @@ void Flight::identify(wstring owner,wstring model,wstring code,bool military){
         has(L"FIRE DEPARTMENT") || has(L"FIRE DEPT") || has(L"FIRE PROTECTION DISTRICT") ||
         has(L"FIRE AUTHORITY") || has(L"FOREST SERVICE") || has(L"CAL FIRE") ||
         has(L"CALFIRE") || has(L"FORESTRY AND FIRE PROTECTION") || has(L"DEPARTMENT OF THE INTERIOR");
+}
+bool Flight::emergencyService() const{
+    // Use the known service, never proximity to a fire or government ownership.
+    return priority>=AirPriority::FireService || role==L"MEDICAL" || role==L"RESCUE" ||
+           role==L"LAW ENFORCEMENT" || role==L"COAST GUARD";
 }
 wstring Flight::description(const Config& c,bool compact)const{
     auto model=airframe.empty() || (compact && !typeCode.empty())?typeCode:airframe;

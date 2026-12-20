@@ -12,7 +12,7 @@ Choose a location and the readings you care about. Each feed has its own update 
 
 Windows 10 and 11 x64 · macOS 13 or later on Apple silicon and Intel. See the [Mac setup guide](macos/README.md) for first launch, Settings and supported readings.
 
-[Quick start](#start-here) · [Windowed map](#windowed-map-on-windows) · [Skins](#choose-a-skin) · [Screensaver](#screensaver) · [Energy](#energy) · [Stations and stars](#space-stations-and-star-chart) · [Planets](#planets) · [Juno dashboard](#juno-dashboard) · [Deep Space Network](#deep-space-network) · [Run at startup](#run-at-startup) · [Temperatures and fans](#temperatures-and-fans) · [Network adapter](#network-adapter) · [Now playing](#now-playing) · [Flight grid](#flight-grid) · [Marine traffic](#marine-traffic) · [Satellite grid](#satellite-grid) · [Nearby launches](#nearby-launches) · [System info](#system-info) · [Language and units](#language-and-temperature-units) · [Readings](#readings) · [Weather](#weather) · [Build from source](#build-from-source) · [Troubleshooting](#troubleshooting) · [Sources and credits](#sources-and-credits)
+[Quick start](#start-here) · [Windowed map](#windowed-map-on-windows) · [Skins](#choose-a-skin) · [Screensaver](#screensaver) · [Infrastructure](#infrastructure) · [Stations and stars](#space-stations-and-star-chart) · [Planets](#planets) · [Juno dashboard](#juno-dashboard) · [Deep Space Network](#deep-space-network) · [Run at startup](#run-at-startup) · [Temperatures and fans](#temperatures-and-fans) · [Network adapter](#network-adapter) · [Now playing](#now-playing) · [Flight grid](#flight-grid) · [Marine traffic](#marine-traffic) · [Satellite grid](#satellite-grid) · [Nearby launches](#nearby-launches) · [System info](#system-info) · [Language and units](#language-and-temperature-units) · [Readings](#readings) · [Weather](#weather) · [Build from source](#build-from-source) · [Troubleshooting](#troubleshooting) · [Sources and credits](#sources-and-credits)
 
 | Upcoming rocket launch | Processor and network activity |
 | :---: | :---: |
@@ -22,33 +22,40 @@ Windows 10 and 11 x64 · macOS 13 or later on Apple silicon and Intel. See the [
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.23.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.23.0)** adds an interactive map. Drag to explore, scroll to zoom and click an aircraft or ship to follow its details. [Preview Windowed mode](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.24.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.24.0)** opens with an interactive map on new installations. Choose **Readings** to arrange live panels in the same window. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
 
 The [Mac download](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.22.0) remains at v1.22.0 with the desktop widget and in-app screen saver.
 
 ## Windowed map on Windows
 
-Turn on **Windowed mode** at the top of **Settings** to replace the desktop widget with a resizable map. Clicking the tray icon or launching the app restores the window size, position, expanded categories and density. Turn the switch off to return to the desktop. For a temporary look, right-click the tray icon and choose **Map window**. Both ways work with **Full size map** switched off.
+On a new Windows setup, NORAD@home opens in a resizable window. Upgrades keep your saved choice. Clicking the tray icon or launching the app again restores the window size, position, expanded categories and density.
+
+Choose **Map** to explore geographic layers or **Readings** to see all nine categories. The Readings view arranges the enabled widget panels and strips from the upper left. Enlarge the window or increase **Density** to fit more readings. Click a name to bring a reading into view. The grid uses the saved location and has no map radius.
+
+![Windows Readings view with sample data, Traffic expanded and nine panels](docs/window-readings.png)
+
+To use the desktop instead, open **Settings → Widget** and turn on **Widget mode**. Turn it off to return to the window. In Widget mode, right-click the tray icon and choose **Map window** for a temporary look. Neither window view requires **Full size map**.
 
 - The window starts at a 50-mile radius around your chosen city. Scroll over the map to zoom from 1 to 2,000 miles. Very wide windows stop earlier to keep the map inside its projection. Only the widget and screen saver run automatic tours.
 - Hold the left mouse button and drag to explore. The projection adjusts as you move. Release to bring the details into focus. The center coordinates become the search location for enabled feeds. Moving the map or enabling a reading checks whether its data is old enough to refresh. Click the location at the top right or press **Ctrl+Home** to return to your saved city at a 50-mile radius. Panning leaves your widget and screen saver location unchanged.
 - **Density** sets the number of nearby objects to show per reading. It starts at 40 and goes up to 512. A higher setting can widen the next aircraft search. Coverage and available reports vary by source. Crowded markers become small clickable dots.
-- Expand a category to see its readings. Click a name to isolate that layer and enable it if needed. **Overview** shows the enabled geographic layers together. Planets, Juno and Orbitals stay in the widget and screen saver.
+- Expand a category to see its readings. Click a name to isolate that layer and enable it if needed. **Map** shows the enabled geographic layers together. Use **Readings** for Planets, Juno and Orbitals.
 - Hover to highlight a marker without covering its normal label. Click to mark the object with a white circle and name tag and pin its details as reports update. Dragging keeps the selection. **Cached** identifies the last report if the selected object leaves feed coverage. Click empty map space or press **Esc** to clear the selection.
+- Red aircraft and vessels indicate a recognized emergency service, such as firefighting, rescue, medical transport or law enforcement. Identification depends on the callsign, operator, vessel name or reported type. It does not establish that a callout is underway. Fires without a reported positive area appear as small red dots. Select one for the available details.
 - Aircraft, ships and cruise ships leave fading trails as new positions arrive. The window keeps up to 48 fixes per track in memory, covering up to 12 minutes for aircraft and 45 minutes for vessels.
 - With **APRS traffic** enabled, new comments appear briefly beside their stations after the initial refresh. Click the icon to read the full message. Repeated beacons with identical text stay quiet.
 - A small clock beside a switch means the reading is waiting for new data. Hover over the clock to see the estimated time until the next check. **Queued** means the check is due and waiting for a slot. A spinning arc means a request is in progress. Both disappear once the data arrives.
 - The window uses a dedicated monochrome interface and the Default map palette. Skin choices in Settings still apply to the desktop and screen saver.
-- The switches and **Mode** presets affect the widget, map and screen saver together. The sidebar lists only readings that can appear on the map.
+- The switches and **Mode** presets affect the widget, map and screen saver together. The Map sidebar lists only geographic readings. The Readings sidebar includes the full selection.
 - **File → Settings** opens the separate settings window. **Ctrl+B** hides or shows the sidebar. Closing the window in Windowed mode leaves the app in the tray. **File → Quit** exits it.
 
 ## Choose what rotates
 
-In **Settings → Readings**, each of the eleven named [operating modes](INSTRUMENTS.md#operating-modes) starts with one [category](READINGS.md). Choose **Traffic** to turn on aircraft and ships. You can then add the Moon or the clock without leaving Traffic. Your current switches survive a restart. Selecting a named mode again restores its default readings, even if it is already selected. Choosing **Auto** restores the default reading switches. **Turn all on** still enables every reading.
+In **Settings → Readings**, each of the nine named [operating modes](INSTRUMENTS.md#operating-modes) starts with one [category](READINGS.md). Choose **Traffic** to turn on aircraft and ships. You can then add the Moon or the clock without leaving Traffic. Your current switches survive a restart. Selecting a named mode again restores its default readings, even if it is already selected. Choosing **Auto** restores the default reading switches. **Turn all on** still enables every reading.
 
 The [instrument guide](INSTRUMENTS.md) covers 84 additional readings, the sources behind them, optional inputs and regional coverage. Try a Moon phase dial, the USGS earthquake map, nearby radio repeaters or a live disk activity graph. Coverage varies by region and hardware.
 
-Open **Settings → Readings**. Choose a category on the left or scroll the entire list. Click the name of a disabled reading to enable it and see it immediately. Click an enabled name to lock or unlock the reading. An orange padlock means it stays visible through shuffles. Use the switch on the right to turn a reading off.
+Open **Settings → Readings**. Choose a category on the left or scroll the entire list. Click the name of a disabled reading to enable it and see it immediately. Click an enabled name to lock or unlock the reading. A padlock means it stays visible through shuffles. Use the switch on the right to turn a reading off.
 
 **Volume**, **CPU load**, **GPU load**, **Memory** and other simple PC readings use compact displays when a meter or history graph can show them. **Weather** keeps its large view. **Antipode**, **Coordinates**, **Grid locator**, **GPS week**, **Julian date** and **Sidereal time** use wide bars.
 
@@ -60,20 +67,21 @@ Open **Settings → Readings**. Choose a category on the left or scroll the enti
 
 ![Moon phase, local earthquakes, amateur repeaters, day and night, solar activity and airports](docs/instrument-preview.png)
 
-### Energy
+### Infrastructure
 
 | PC power | California generation mix |
 | :---: | :---: |
 | ![Sample CPU and GPU watts, recent peak, energy today and power history](docs/energy.png) | ![Sample California generation shares by fuel, with total generation and source time](docs/generation.png) |
 
-Choose **Operating mode → Energy** from the tray. Open **Settings → Readings → Energy** to customize the cards. The previews above use sample data.
+Choose **Operating mode → Infrastructure** from the tray. Open **Settings → Readings → Infrastructure** to customize the cards. The previews above use sample data.
 
 - **PC power** identifies the available sensors. **GPU ONLY** means that only the graphics card contributes to your totals. Even **CPU + GPU** leaves out the rest of the system.
 - **Energy consumption** tracks sampled energy for the session, day and month. Enter your electricity rate in USD/kWh and press **Apply** for estimated costs. Totals cover time monitored by the HUD.
 - **Smart plug** can measure the outlet instead. Enter a compatible Shelly Gen2+ plug’s private IPv4 address and press **Apply**. Leave it blank for component readings.
 - **Grid load**, **Renewables**, **Generation mix**, **Grid capacity** and **Grid forecast** cover the California ISO region. **Power plants** and **Solar potential** use your selected location worldwide where data is available.
+- **Reservoirs** shows stored water and percentage of capacity for California reservoirs.
 
-See the [Energy setup and source guide](INSTRUMENTS.md#energy) for supported sensors, sampling, privacy and coverage.
+See the [Infrastructure setup and source guide](INSTRUMENTS.md#infrastructure) for supported sensors, sampling, privacy and coverage.
 
 ### Space stations and star chart
 
@@ -123,7 +131,7 @@ These **4 × 1** previews show the same four instruments with and without simula
 
 ![The simulated launch strip sits above the Moon and music plays below the Sun](docs/row-mixed.png)
 
-The next two examples use **2×2** in **Settings → General**. This Traffic example shows two maps in one row. Space uses both rows for four instruments. The previews use sample data.
+The next two examples use **2×2** in **Settings → Widget**. This Traffic example shows two maps in one row. Space uses both rows for four instruments. The previews use sample data.
 
 ![Traffic mode with ship and aircraft maps sharing one row](docs/compact-traffic.png)
 
@@ -152,17 +160,17 @@ This release uses an ad hoc signature and has no Apple notarization. If macOS bl
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
-**Verify your download.** The Windows package from [GitHub v1.23.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.23.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
+**Verify your download.** The Windows package from [GitHub v1.24.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.24.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
 
 | File | SHA-256 |
 | --- | --- |
-| `norad-at-home.zip` | `e4f83e2c94a10eb5452db5bfcbd269dc3eb5cc551fdc878c2ac1fc6e2ad06478` |
-| `norad-at-home.exe` and `NORAD@home.scr` | `54509af27e0d3e8683cea04e56eec1da637dab875ddfdf48f2fa20e61303b70f` |
+| `norad-at-home.zip` | `93033ebd95c49b056b06f065a09a45b8484045712e8607bce4ef32d8a8776f12` |
+| `norad-at-home.exe` and `NORAD@home.scr` | `b109a2b6a3b1ffbab49a0516296a44586d30af2a2effd1f0e16a09b593e81f25` |
 
 1. Extract the ZIP into a folder you can write to. Keep the two programs and the `Skins` folder together. If you downloaded source code, [build it first](#build-from-source).
-2. Double-click the executable. There is no installer. Look in the **upper-left corner of your desktop**. Minimize any windows covering it.
-3. Find the **orange bars** in the Windows notification area near the clock. If the icon is hidden, open the up-arrow menu. Right-click the icon and choose **Settings**. You can also left-click the icon or launch the executable again.
-4. Choose your monitor and corner in **General** and switch individual readings on or off in **Readings**. Choose one city or postal code in **Location** for weather, launches, aircraft, vessels and satellites.
+2. Double-click the executable to open the map. Choose **Readings** in the sidebar to explore the widget panels in the same window.
+3. Open **File → Settings** or right-click the tray icon near the Windows clock and choose **Settings**.
+4. Choose your city or postal code under **Location**. Use **Readings** to select feeds. For a desktop overlay, turn on **Widget mode** under **Widget** and choose a monitor and corner.
 5. Changes take effect immediately and save automatically. **Done** closes Settings and leaves the HUD running.
 6. To exit, right-click the tray icon and choose **Quit**.
 
@@ -192,7 +200,7 @@ Choose **Hold layout** to keep the summary visible while the list scrolls. Turn 
 
 ### Choose a skin
 
-In **Settings → General → Skin**, choose **Default**, **Evangelion**, **Polar**, **Techtronic**, **Frutiger Aero**, **Amp** or **Jet**. The choice applies to the desktop and screensaver and saves automatically. Your readings, locks and feed settings carry over. Selecting a skin applies its primary color. Use **Choose color** for a saved override or **Reset** to restore the skin’s color.
+In **Settings → Widget → Skin** on Windows or **Appearance → Skin** on Mac, choose **Default**, **Evangelion**, **Polar**, **Techtronic**, **Frutiger Aero**, **Amp** or **Jet**. The choice applies to the desktop and screensaver and saves automatically. Your readings, locks and feed settings carry over. Selecting a skin applies its primary color. Use **Choose color** for a saved override or **Reset** to restore the skin’s color.
 
 **[Jet](Skins/Jet.json)** takes its cues from compact air traffic and radio displays. White outlines group the readings, blue lines trace the coast and turquoise marks the selected contact. Aircraft labels show altitude and ground speed when the feed provides them and space allows.
 
@@ -224,13 +232,15 @@ Skins are JSON files. They tell the app where to draw labels, values and vector 
 
 ### Language and temperature units
 
-Use the **Language** menu at the bottom of any Settings tab. Choose English, 日本語, 한국어, 简体中文, Español, Deutsch or Français. The HUD, tray menu and Settings change immediately. The app remembers your choice.
+Open **Settings → General → Language** on Windows. Choose English, 日本語, 한국어, 简体中文, Español, Deutsch or Français. The HUD, tray menu and Settings change immediately. The app remembers your choice.
 
-Choose **°C** or **°F** beside **Language** to set the units for PC temperatures, current weather and the weekly forecast. The change takes effect immediately and saves automatically. New installations start in °C. Upgrades keep your previous weather setting.
+Choose **°C** or **°F** under **General** to set the units for PC temperatures, current weather and the weekly forecast. The change takes effect immediately and saves automatically. New installations start in °C. Upgrades keep your previous weather setting.
 
-**General → Decorative Japanese text** controls the extra Japanese captions on the main instrument and meter. It starts on. Switching it off leaves the selected language, city names and drive labels intact. Launch names stay in English as supplied by the feed. The system color picker follows Windows.
+**Widget → Decorative Japanese text** controls the extra Japanese captions on the main instrument and meter. It starts on. Switching it off leaves the selected language, city names and drive labels intact. Launch names stay in English as supplied by the feed. The system color picker follows Windows.
 
 ### General
+
+![General settings for startup, language, temperature and time](docs/general.png)
 
 **Event history** under **Readings → Time and place** shows nine lines across the full panel in every skin. See alerts alongside incoming data, with the source, time and response size. The RX counter totals responses and decoded bytes for this session. The log holds the last 36 entries in memory, adds no polling and clears when you quit.
 
@@ -238,9 +248,11 @@ Choose **°C** or **°F** beside **Language** to set the units for PC temperatur
 
 **Use UTC (Zulu)** starts off. Times use your PC’s local time zone and a 24-hour clock. Turn the switch on for UTC timestamps marked **Z**. The setting changes how times appear on the HUD, including the time bar, event history and precise launch times. It leaves countdowns, world city clocks and forecast dates unchanged.
 
-Click the color swatch to replace the orange primary color. **Reset** restores `#FF871C`. The clock digits follow the primary color. Blue guides and the green status indicator keep their own colors. Red highlights warnings. Brightness only affects the overlay.
+### Widget
 
-![General settings with the skin picker, 400 px size, color, width, height and switching pace](docs/evangelion-settings.png)
+Use **Widget mode** to switch between the desktop overlay and the window. Click the swatch to choose a primary color. **Reset** restores the selected skin’s original color. The clock digits follow the primary color. Blue guides and the green status indicator keep their own colors. Red highlights warnings. Brightness only affects the overlay.
+
+![Widget settings with the skin picker, 400 px size, color, width, height and switching pace](docs/evangelion-settings.png)
 
 - Choose a monitor and one of four corners. The margin is measured from the usable desktop, clear of the taskbar.
 - At the default **125%** size, a full 1×1 grid measures **400 × 344** logical pixels. Windows display scaling applies on top of that. If you've saved a different size, choose **125% · 400 px** under **HUD size** to return to the default.
@@ -272,19 +284,19 @@ If you move the executable, turn the switch back on from its new location. If Wi
 
 ### Readings
 
-**Battery is on by default** and appears when Windows reports a battery. **Sound effects**, **Ocean buoys** and **Fire hotspots** start off. **Active fires** starts on. The widget remembers your selection when you upgrade. An orange switch is on. On upgrade, the weekly forecast starts on only if you already had weather enabled. When upgrading from a version without Marine traffic or Satellite grid, each new map initially follows your Flight grid switch.
+**Battery is on by default** and appears when Windows reports a battery. **Sound effects**, **Ocean buoys** and **Fire hotspots** start off. **Active fires** starts on. The widget remembers your selection when you upgrade. Enabled switches have a light track with the knob on the right. On upgrade, the weekly forecast starts on only if you already had weather enabled. When upgrading from a version without Marine traffic or Satellite grid, each new map initially follows your Flight grid switch.
 
 To add the time bar to any mode, open **Settings → Readings → Time and place** and enable **Date**, **Local clock** (or **UTC clock**) or **Uptime**. The fields divide the width evenly. Turn all three off to remove the bar.
 
-**Readings** holds every visibility switch. The eleven categories on the left jump to sections of one continuous list. Use the mouse wheel or scrollbar to browse, or press Page Up, Page Down, Home or End while a reading has focus.
+**Readings** holds every visibility switch. The nine categories on the left jump to sections of one continuous list. Use the mouse wheel or scrollbar to browse, or press Page Up, Page Down, Home or End while a reading has focus.
 
 **Clear all** above the category list switches off every reading in the current mode. The HUD goes transparent and stays in the tray. Enable just the readings you want, or click **Turn all on** to enable everything, including optional readings such as public IP, process names, audio spectrum and network latency. Both actions save automatically and preserve your mode, location, map options and filters.
 
 Choose an [operating mode](INSTRUMENTS.md#operating-modes) at the top of **Readings** or in the tray menu. Switches show the active selection. Map options and filters are dimmed while the corresponding reading is off.
 
-Use **System** for the main PC readings and music, **Hardware** for sensors, **Energy** for power and grid data, **Network** for adapter details, outages and transfer rates, and **Traffic** for aircraft, temporary flight restrictions, vessels and cruise ships. Find satellite tracking and launch countdowns in **Space**, weather in **Environment** and time bar controls in **Time and place**. The location and tracking tabs link directly to the matching switches. The [instrument guide](INSTRUMENTS.md) also explains Radio, Global and Local coverage, optional sources and privacy settings.
+Use **System** for PC readings and music, **Hardware** for sensors, **Infrastructure** for power, the grid and reservoirs, and **Network** for adapters, outages, transfer rates and subsea cables. **Traffic** includes aircraft, world flight counts, vessels, passenger trains and highway incidents. **Environment** includes weather stations, airport weather, pressure, snowpack and earthquake counts. Find satellite counts and launches in **Space**, broadcast and amateur stations in **Radio**, and clocks and event history in **Time and place**.
 
-![The wider Readings panel with eleven category shortcuts, system switches and hardware sensors](docs/readings.png)
+![The wider Readings panel with nine category shortcuts, system switches and hardware sensors](docs/readings.png)
 
 | Reading | What it shows |
 | --- | --- |
@@ -371,7 +383,7 @@ The weekly forecast rotates into the large block. Choose **Settings → Readings
 
 1. Enter a city or postal code and click **Search**.
 2. Choose the correct city and region from the results. Changing the location updates the enabled readings. Any readings you turned off stay off.
-3. Choose **°C** or **°F** beside **Language** for weather and PC temperatures. Changing the city leaves the clock and date settings alone.
+3. Choose **°C** or **°F** under **General** for weather and PC temperatures. Changing the city leaves the clock and date settings alone.
 
 Current conditions and the full week share **one request per hour at most** for the selected city. The HUD waits at least an hour even after a failed request. Restarting the widget, switching units and opening the forecast reuse the saved data.
 
@@ -517,7 +529,7 @@ A 16:9 screen fits two smaller panels per side. Ultrawide screens (2:1 or wider)
 
 [Watch the simulated map tour on ZIPFX](https://www.zipfx.net/norad-at-home.html#full-map).
 
-Full size map starts off. Turn on **Settings → General → Full size map** to use the same animated map in both places. Both the desktop widget and the screen saver stay on the map until you turn it off. Only the long bars above the map rotate. Use **Hold layout** to pause bar rotation. The top row keeps the normal desktop bar sizes and columns. Without any bars the map fills the widget. Choose **Evangelion** for a sector reticle and a striped telemetry panel.
+Full size map starts off. Turn on **Settings → Widget → Full size map** on Windows to use the same animated map in both places. Both the desktop widget and the screen saver stay on the map until you turn it off. Only the long bars above the map rotate. Use **Hold layout** to pause bar rotation. The top row keeps the normal desktop bar sizes and columns. Without any bars the map fills the widget. Choose **Evangelion** for a sector reticle and a striped telemetry panel.
 
 The regular map stays centered on your city. It starts with the densest nearby group, then adjusts the zoom to fit the nearest highlights in each category. The camera holds steady as those highlights cycle. Enter **1–64** in **Per reading** next to **Full size map** to choose how many contacts to highlight at each stop. The default is **8**. The widget and screen saver share this setting. Each reading shows up to the chosen number of available contacts. The air pollution map gets one view. Highlights start closest to your city and work outward. Extra markers appear when they fit the view, including aircraft. They do not affect the zoom. The separate [Air Traffic panel](#flight-grid) keeps its flight priority rules. One contact gets ten seconds, two get five seconds each, and larger groups get four seconds per contact. Long APRS comments get extra time. The sidebar shows the next three categories when space allows. After the geographic stops, the map visits **Orbitals → Juno dashboard → Planets** in that order. It skips disabled or unavailable views, then starts a fresh local view without zooming back through the earlier stops.
 
@@ -559,7 +571,7 @@ The desktop and screen saver share the same saved settings and editable skins. W
 
 | Command | Effect |
 | --- | --- |
-| **Settings** | Open General, Readings, Location, Launches, Aircraft, Satellites and Marine |
+| **Settings** | Open General, Readings, Location, Widget, Launches, Aircraft, Satellites and Marine |
 | **Screensaver** | Open the full-screen view. Move the mouse or press a key to exit |
 | **Install screen saver…** | Select NORAD@home in Windows Screen Saver Settings. Available with the screen saver from the ZIP |
 | **Operating mode** | Apply a reading preset |
@@ -571,7 +583,7 @@ The desktop and screen saver share the same saved settings and editable skins. W
 | **About & credits** | View data sources and third-party notices |
 | **Quit** | Remove the overlay and tray icon and close the process |
 
-Preferences are saved in `norad-at-home.json` beside the executable after a change. If the folder is read-only, the fallback is `%LOCALAPPDATA%\norad-at-home.json`. To move your settings, copy the JSON file with the executable. To reset them, quit and move the current and former settings files out of both locations. To uninstall, turn off **Run at startup**, quit and remove the executable, its preferences, the weather and satellite caches, and the optional energy totals described in the [Energy guide](INSTRUMENTS.md#energy).
+Preferences are saved in `norad-at-home.json` beside the executable after a change. If the folder is read-only, the fallback is `%LOCALAPPDATA%\norad-at-home.json`. To move your settings, copy the JSON file with the executable. To reset them, quit and move the current and former settings files out of both locations. To uninstall, turn off **Run at startup**, quit and remove the executable, its preferences, the weather and satellite caches, and the optional energy totals described in the [Energy guide](INSTRUMENTS.md#infrastructure).
 
 ## Build from source
 
@@ -624,9 +636,9 @@ The [design notes](HUD-PLAN.md) include three early concepts and ideas for futur
 
 ## Troubleshooting
 
-- **No visible HUD** — Launch the executable again to restore the HUD and open Settings. In General, choose **Primary display** and **Top left**. Enable CPU and memory in Readings. Move any windows covering that corner.
+- **No visible HUD** — Open **Settings → Widget**, enable **Widget mode** and choose **Primary display** and **Top left**. Enable CPU and memory in Readings. Move any windows covering that corner.
 - **Missing GPU or battery** — These fields depend on Windows hardware and driver support. Try another reading if the machine has no battery or compatible GPU counters.
-- **Missing characters** — Install the matching Japanese, Korean or Simplified Chinese fonts in Windows language settings. To hide just the extra captions, turn off **Decorative Japanese text** in General.
+- **Missing characters** — Install the matching Japanese, Korean or Simplified Chinese fonts in Windows language settings. To hide just the extra captions, turn off **Decorative Japanese text** in Widget.
 - **No weather** — Check the switches in **Readings → Environment**, then check the city and last update in **Location**. If Open-Meteo is unreachable, the HUD waits until the next hourly check.
 - **No satellites** — Select **Settings → Readings → Space → Satellite grid**. If the catalog is unavailable, check your PC's date and time and internet connection. The [provider’s usage policy](https://celestrak.org/usage-policy.php) limits repeated requests, so restarting the widget preserves the retry time.
 - **No vessels** — Check **Settings → Marine**, switch off **Hide stationary vessels** and check the shared city. A location far inland or outside receiver coverage may have no recent reports.
@@ -653,7 +665,7 @@ See the [instrument source directory](INSTRUMENTS.md#where-the-readings-come-fro
 | Aircraft positions, flight IDs and telemetry | [adsb.lol](https://www.adsb.lol/) · [ADS-B API](https://www.adsb.lol/docs/open-data/api) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | The HUD filters airborne reports, converts nautical miles to miles and reads the selected aircraft’s altitude, ground speed, vertical speed and track from the same snapshot. |
 | Vessel positions and details | Data: [AISHub contributors](https://www.aishub.net/) · [Terms](https://www.aishub.net/terms) · [Open Waters AIS](https://openwaters.io/api/ais/) | Anonymous snapshots for personal, noncommercial use. Distance, bearing and type labels are calculated locally. |
 | Star chart | [D3-Celestial](https://github.com/ofrohn/d3-celestial) © 2015 Olaf Frohn · [BSD-3-Clause license](third_party/sky/LICENSE) · [Astronomy Engine](https://github.com/cosinekitty/astronomy) | The [catalog tool](tools/sky-catalog.mjs) packs bright stars and constellation outlines into a [small table](third_party/sky/catalog.inc). The HUD calculates local positions and planetary brightness offline. |
-| Energy | [California ISO](https://www.caiso.com/todays-outlook) · [Open-Meteo](https://open-meteo.com/en/docs) · [Global Power Plant Database, WRI et al., 2021](third_party/energy/README.md) (reduced offline catalog, CC BY 4.0) · [Shelly](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/) |
+| Infrastructure | [California ISO](https://www.caiso.com/todays-outlook) · [Open-Meteo](https://open-meteo.com/en/docs) · [Global Power Plant Database, WRI et al., 2021](third_party/energy/README.md) (reduced offline catalog, CC BY 4.0) · [Shelly](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/) |
 | Satellite orbits and names | [CelesTrak](https://celestrak.org/) · [General Perturbations data](https://celestrak.org/NORAD/documentation/gp-data-formats.php) | Active satellites in CSV format, including six-digit catalog numbers. All positions and distances are estimates calculated locally. |
 | Upcoming rocket launches | [The Space Devs](https://thespacedevs.com/) · [Launch Library 2](https://thespacedevs.com/llapi) | Mission names, launch providers, pads, schedules and status. The HUD computes distances, countdowns and the ten-minute warning locally. |
 | Now playing | [Windows media sessions](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager) · [Windows audio meter](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudiometerinformation-getpeakvalue) | The active player supplies the metadata. Windows provides the output level. |

@@ -1,6 +1,6 @@
 # Make a NORAD@home skin
 
-Choose **Settings → General → Skin**. All seven designs are built into the executable. **Default** keeps the original HUD. **Evangelion** is the working example of a JSON skin, with original vector graphics and typography inspired by [sudoStef’s reference compilation](https://www.youtube.com/watch?v=k0oQr7ZVtBQ).
+Choose **Settings → Widget → Skin** on Windows or **Appearance → Skin** on Mac. Windows Map and Readings use their own neutral theme. All seven designs are built into the executable. **Default** keeps the original HUD. **Evangelion** is the working example of a JSON skin, with original vector graphics and typography inspired by [sudoStef’s reference compilation](https://www.youtube.com/watch?v=k0oQr7ZVtBQ).
 
 ![Sample desktop with two full-width maps and two split instruments](docs/evangelion.png)
 
@@ -35,7 +35,7 @@ Copy [Techtronic.json](Skins/Techtronic.json) to use `"style": "terminal"` in a 
 
 ## Screen saver clocks and background
 
-A skin can style the clocks over both the curved wall and **Full size map**. Choose **Polar** in General to try the following settings with a navy background, mint city clocks and a larger ivory UTC clock. To keep an existing layout, copy just the `screensaver` object into that skin.
+A skin can style the clocks over both the curved wall and **Full size map**. Choose **Polar** in the skin picker to try the following settings with a navy background, mint city clocks and a larger ivory UTC clock. To keep an existing layout, copy just the `screensaver` object into that skin.
 
 ```json
 {
@@ -121,7 +121,7 @@ A normal panel uses 188 × 165 logical units. A separate side bank uses 91 × 41
 - Under `blocks`, give a reading its own optional `art` layer and `cells`. Use English field keys such as `ALTITUDE`, `GND SPEED`, `VERT SPEED` or `TRACK`. For an independent sensor beside a block, use the sensor's English name, such as `Download`. Omitted fields use that reading's layout. Missing measurements consume no row.
 - Each authored cell supplies `caption`, `value` and `suffix` for the label, measurement and unit. Set `x`, vertical center `y`, `width`, font `size` (7–112), `font` and `ink`. Alignment is 0 for left, 1 for center and 2 for right. Coordinates start at the top left. The renderer adapts horizontal anchors to the available space and clips the cell. Optional `bearing` draws a compass for numeric degrees, with a radius of 3–20.
 - The root `fields` object sets common `title`, `number`, `unit`, `caption`, `value` and `suffix` positions. Root `fonts` maps `title`, `body`, `display`, `digits` and `serif` to installed Windows families. The app uses a fallback for missing fonts and East Asian characters.
-- Root `colors` uses `#RRGGBB` for `primary`, `paper`, `guide`, `signal` and `dark`. Selecting a skin loads its primary color into General and applies it to the readings. **Choose color** overrides it across restarts. **Reset** or selecting the skin again restores its primary. Alerts retain their warning colors.
+- Root `colors` uses `#RRGGBB` for `primary`, `paper`, `guide`, `signal` and `dark`. Selecting a skin loads its primary color into the color picker and applies it to the readings. **Choose color** overrides it across restarts. **Reset** or selecting the skin again restores its primary. Alerts retain their warning colors.
 
 ### Draw vectors and motion
 

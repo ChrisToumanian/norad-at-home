@@ -1,13 +1,13 @@
 # NORAD@home instrument guide
 
-This guide covers Auto, eleven category modes and 84 additional readings in NORAD@home. Date, uptime and clock share a rotating wide bar. Provider names, station identifiers and reports retain their original spelling.
+This guide covers Auto, nine category modes and 84 additional readings in NORAD@home. Date, uptime and clock share a rotating wide bar. Provider names, station identifiers and reports retain their original spelling.
 
 ![Examples of the Moon, earthquakes, repeaters, daylight, space weather and airports](docs/instrument-preview.png)
 
 ## Try a reading
 
 1. Right-click the tray icon and open **Settings → Readings**.
-2. Jump to one of the eleven categories on the left or scroll through all the readings on the right. Click a reading’s name to bring it into view. An off reading turns on, unlocked. Clicking an enabled name toggles its orange lock. Use the separate switch to turn it off and remove the lock.
+2. Jump to one of the nine categories on the left or scroll through all the readings on the right. Click a reading’s name to bring it into view. An off reading turns on, unlocked. Clicking an enabled name toggles its lock. Use the separate switch to turn it off and remove the lock.
 3. Choose an [operating mode](#operating-modes) to start with a category. Turn on any additional readings you like. Selecting a preset or using **Clear all** clears the locks. Otherwise, locks save with your settings.
 
 Locked readings keep updating and stay visible while the other slots rotate. Each grid has separate limits for large panels and wide bars. Date, uptime and clock share one bar. An explicit preview can use a fully locked slot for about 30 seconds before the locked reading returns.
@@ -22,21 +22,19 @@ These are informational displays. Network delays, outages, model errors and inco
 
 ## Operating modes
 
-Choose **Operating mode** in the tray menu or at the top of **Settings → Readings**. When you select a named mode, its [category](READINGS.md) switches on and the other readings switch off. Add or remove any reading. The current selection survives a restart. Choose a mode again to restore its default readings, even if that mode is already active. Choosing **Auto** restores the default reading switches. Use **Clear all** followed by **Turn all on** to enable every reading.
+Choose **Mode** in the Windows app, **Operating mode** in the tray menu or at the top of **Settings → Readings**. When you select a named mode, its [category](READINGS.md) switches on and the other readings switch off. Add or remove any reading. The current selection survives a restart. Choose a mode again to restore its default readings, even if that mode is already active. Choosing **Auto** restores the default reading switches. Use **Clear all** followed by **Turn all on** to enable every reading.
 
 | Mode | Readings |
 | --- | --- |
 | [System](READINGS.md#system) | PC activity, drives, audio, music, battery, meter and history graph |
 | [Hardware](READINGS.md#hardware) | Temperatures, fans, drive health, latency, connectivity and local services |
-| [Network](READINGS.md#network) | Download, upload, adapter, public IP and Internet outages |
-| [Traffic](READINGS.md#traffic) | Aircraft, marine traffic, cruise ships and temporary flight restrictions |
+| [Network](READINGS.md#network) | Download, upload, adapter, public IP, Internet outages and subsea cables |
+| [Traffic](READINGS.md#traffic) | Aircraft, marine traffic, cruise ships, temporary flight restrictions, world flight counts, passenger trains and highway incidents |
 | [Radio](READINGS.md#radio) | Radio stations, propagation, cell towers and amateur passes |
-| [Space](READINGS.md#space) | Launches, satellites, crewed stations, Orbitals, star chart, solar activity, astronomy, Voyager, the Deep Space Network and Juno |
-| [Environment](READINGS.md#environment) | Weather, earthquakes, air, fire, ocean and other conditions |
-| [Global](READINGS.md#global) | Counts, subsea cables and reservoirs |
-| [Local](READINGS.md#local) | Rail, roads, snowpack, pressure, stations and airport weather |
+| [Space](READINGS.md#space) | Launches, satellites and counts above the horizon, crewed stations, Orbitals, star chart, solar activity, astronomy, Voyager, the Deep Space Network and Juno |
+| [Environment](READINGS.md#environment) | Local and airport weather, weather stations, pressure, snowpack, earthquakes and counts, air, fire and ocean conditions |
 | [Time and place](READINGS.md#time-and-place) | Time bar, clocks, coordinates, magnetic north and event history |
-| [Energy](READINGS.md#energy) | PC and plug watts, energy, cost, battery health, UPS, California grid, nearby plants and local solar potential |
+| [Infrastructure](READINGS.md#infrastructure) | PC and plug watts, energy, cost, battery health, UPS, California grid, nearby plants, local solar potential and reservoirs |
 
 The [offline maps](third_party/maps/README.md) show terrain, major roads, airports, mountain peaks and US fire lookouts where space allows. These landmarks share the city layer and stay out of the screen saver rotation. Airport weather remains a separate live reading.
 
@@ -51,6 +49,8 @@ In any mode, enable Date, Uptime or Local clock to add the time bar. The enabled
 Refresh times are nominal while the HUD is active. Ordinary online readings refresh when visible, requested, or being prepared for an upcoming slot. The scheduler looks ahead about five seconds before a scheduled switch. The full-size map also needs its dimmed layers for context and to choose the next group. Enabled alerts, shared data sources and smart plugs used for energy totals can stay active between appearances. Local sampling and history are separate from online requests. Switching between cached contacts, playing radar frames and updating countdowns do not issue new requests. Location changes invalidate local results. Multiple readings can share a request. Network polling uses two background slots for the new instruments. A failed refresh can leave the last usable sample on screen for up to two refresh periods. Expired severe alerts and lightning reports are removed.
 
 ### Traffic
+
+Red markers identify aircraft and vessels associated with fire, rescue, medical services or law enforcement when an operator, callsign, vessel name or service type is recognized. Vessel types follow the [US Coast Guard AIS encoding guide](https://navcen.uscg.gov/sites/default/files/pdf/AIS/USCG_Encoding_Guide_7_1_26.pdf#page=2). Identification is incomplete and does not confirm an active mission.
 
 Open **Settings → Readings → Traffic** and click the name of either reading. The map centers on the shared location. A numbered marker groups nearby reports. The highlighted report changes every four seconds. Both maps refresh every five minutes and are for situational awareness only. Use official briefings and charts for navigation.
 
@@ -71,6 +71,12 @@ SELECT DISTINCT ?mmsi WHERE {
 }
 ORDER BY ?mmsi
 ```
+
+| Reading | Data and coverage | Refresh |
+| --- | --- | --- |
+| World flights | [adsb.lol](https://www.adsb.lol/live) tracked aircraft and ground count. Totals depend on receiver coverage and the provider’s public statistics page. | 15 min |
+| Passenger trains | [Amtraker](https://amtraker.com/) active US passenger services with route, speed, heading and destination. | 5 min |
+| Highway traffic | [California Highway Patrol](https://media.chp.ca.gov/) reported highway incidents, construction and traffic notices. This feed does not measure travel speeds on every road. | 10 min |
 
 ### Radio
 
@@ -103,6 +109,7 @@ ORDER BY ?mmsi
 | Voyager | [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) Earth distance, one-way light time and Earth-relative radial speed for each spacecraft. | Daily |
 | Deep Space Network | [NASA/JPL DSN Now](https://eyes.nasa.gov/apps/dsn-now/) and its [XML feed](https://eyes.nasa.gov/dsn/data/dsn.xml) supply station, dish, spacecraft ID, band, active directions, antenna angles and available rate and power. | Every 5 minutes |
 | Juno dashboard | [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) supplies Juno’s Jupiter-relative positions and velocities. [NAIF](https://naif.jpl.nasa.gov/pub/naif/JUNO/kernels/spk/juno_pred_orbit.orb) supplies predicted perijoves. [Astronomy Engine](https://github.com/cosinekitty/astronomy) calculates Jupiter and its four Galilean moons. | Daily while running, with local updates every minute |
+| Above horizon | [CelesTrak](https://celestrak.org/) orbital data and SGP4 estimates of satellites above the local horizon. | 30 min |
 
 **Juno dashboard** adapts [Juno Perijove Tools](https://github.com/ChrisToumanian/juno-perijove-tools). The selected city sets the viewing angle. Up indicates increasing elevation and right indicates increasing azimuth. The plot follows the moons, with symbols enlarged for legibility. A dim ring marks a moon projected behind Jupiter.
 
@@ -114,7 +121,7 @@ The existing satellite cache supplies the orbital readings. Running a countdown 
 
 ### Environment
 
-**Active fires** skips prescribed fires and incidents reported as contained, controlled or out. A dash means the agency has not supplied a value. A reported 0% stays visible. **CAUTION** appears inside the map when a report less than 24 hours old places the origin within 25 miles, lists at least 100 acres and reports less than 50% containment. This HUD rule can trigger event priority. Reports can lag and fire boundaries can extend beyond the origin. Follow official local alerts for emergency decisions.
+**Active fires** skips prescribed fires and incidents reported as contained, controlled or out. A red dot without a name tag marks a fire with no positive acreage reported. Select it to see the available details. A dash means the agency has not supplied a value. A reported 0% stays visible. **CAUTION** appears inside the map when a report less than 24 hours old places the origin within 25 miles, lists at least 100 acres and reports less than 50% containment. This HUD rule can trigger event priority. Reports can lag and fire boundaries can extend beyond the origin. Follow official local alerts for emergency decisions.
 
 **Air quality** uses the [AirNow US AQI categories](https://www.airnow.gov/aqi/aqi-basics/). The status label is green for Good (0–50), your primary color for Moderate (51–100) and Unhealthy for Sensitive Groups (101–150) and red for Unhealthy (151–200), Very Unhealthy (201–300) and Hazardous (301+). The side column keeps your primary color.
 
@@ -138,18 +145,22 @@ Once an hour, the map sends an 11 × 7 grid of coordinates around your chosen lo
 | Tides | [NOAA CO-OPS](https://tidesandcurrents.noaa.gov/) next high and low and a 48-hour predicted curve in feet relative to MLLW. Uses the nearest supported gauge within 120 miles. | 6 h |
 | Weather alerts | [US National Weather Service](https://www.weather.gov/documentation/services-web-api) active alerts at the selected point. Severe and extreme reports receive priority. | 10 min |
 | Radiation | [German BfS](https://odlinfo.bfs.de/) monitoring stations reporting ambient gamma dose rates in µSv/h. Other networks can supply CSV. | Hourly |
+| Quake count | [USGS](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) earthquake totals by hour over the past 24 hours. | 5 min |
+| Snowpack, Air pressure | [Open-Meteo](https://open-meteo.com/en/docs) modeled snow depth, snowfall and sea-level pressure trends over the last day. | Hourly |
+| Weather stations, Airport weather | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) station locations and METAR reports with flight category, visibility, temperature and wind where supplied. | 30 min |
 
 ### Network
 
 | Reading | Data and coverage | Refresh |
 | --- | --- | --- |
 | Internet outages | [Georgia Tech IODA](https://ioda.inetintel.cc.gatech.edu/) country-level disruption signals overlapping the last day. Markers use country centers. A signal may affect only part of a country. | 30 min |
+| Subsea cables | [TeleGeography Submarine Cable Map](https://www.submarinecablemap.com/) simplified route geometry for personal review. Distances use sampled route points. Cable data stays in memory. Check provider terms before distribution. | Daily |
 
-### Energy
+### Infrastructure
 
-![Energy settings including rate, Shelly IP and independent switches](docs/energy-settings.png)
+![Infrastructure settings including rate, Shelly IP and independent switches](docs/energy-settings.png)
 
-Choose **Settings → Readings → Energy**. The buttons on the left jump to a section. The operating mode at the top changes the active switches. Click a reading’s name to bring it into view.
+Choose **Settings → Readings → Infrastructure**. The buttons on the left jump to a section. The operating mode at the top changes the active switches. Click a reading’s name to bring it into view.
 
 | Reading | Data and coverage | Refresh |
 | --- | --- | --- |
@@ -163,6 +174,7 @@ Choose **Settings → Readings → Energy**. The buttons on the left jump to a s
 | Grid forecast | Remaining CAISO day-ahead forecast from the latest demand interval to midnight, with peak MW and time in Pacific time. | 15 min |
 | Power plants | [WRI’s 2021 inventory](third_party/energy/README.md) of plants rated at least 10 MW. Highlights up to eight within 250 miles. Capacity is historical nameplate capacity. | Offline |
 | Solar potential | [Open-Meteo](https://open-meteo.com/en/docs) hourly horizontal irradiance for your location. Estimates the current hour and next 23 hours for a flat 1 kWp array with 20% losses, capped at 1 kW. Panel orientation, local shade and actual equipment will change production. | Hourly |
+| Reservoirs | [California DWR / CDEC](https://cdec.water.ca.gov/) storage in thousands of acre-feet and percentage of capacity. | 6 h |
 
 - **CPU power** looks for measured package watts from [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) or [Open Hardware Monitor](https://openhardwaremonitor.org/) WMI sensors. GPU power can also use these providers. The HUD installs no driver. Unsupported power readings stay hidden.
 - **GPU power** checks NVIDIA NVML first. The individual CPU and GPU switches control their own cards. The combined readings can still sample the sensors when the individual cards are hidden.
@@ -172,18 +184,6 @@ Choose **Settings → Readings → Energy**. The buttons on the left jump to a s
 With **Smart plug** enabled and an address set, the HUD uses the outlet alone. Connect only the PC to measure its wall power. A failed poll pauses the outlet totals. Changing the address resets them. The HUD sends only a read-only HTTP GET to `/rpc/Switch.GetStatus?id=0` on the specified private LAN address. It never scans the network, sends credentials, follows redirects or changes the switch. Leave the address empty to avoid any plug requests.
 
 The HUD integrates successive valid power samples while energy readings run. Gaps longer than eight seconds and changes of source break the interval. **Today** and **Month** follow the PC’s local calendar even with UTC display enabled. The HUD saves aggregate Wh and the plug address in `%LOCALAPPDATA%\norad-at-home.energy.json` about once a minute and on clean exit. Session totals reset at startup.
-
-### Global and local
-
-| Reading | Data and coverage | Refresh |
-| --- | --- | --- |
-| Quake count, World flights, Above horizon | USGS 24-hour histogram, [adsb.lol](https://www.adsb.lol/live) tracked aircraft and ground count, and CelesTrak satellites above the local horizon. Aircraft totals depend on receiver coverage and the provider’s public statistics page. | 5, 15 and 30 min |
-| Subsea cables | [TeleGeography Submarine Cable Map](https://www.submarinecablemap.com/) simplified route geometry for personal review. Distances use sampled route points. Cable data stays in memory. Check provider terms before distribution. | Daily |
-| Reservoirs | [California DWR / CDEC](https://cdec.water.ca.gov/) storage in thousands of acre-feet and percentage of capacity. | 6 h |
-| Passenger trains | [Amtraker](https://amtraker.com/) active US passenger services with route, speed, heading and destination. | 5 min |
-| Highway traffic | [California Highway Patrol](https://media.chp.ca.gov/) reported highway incidents, construction and traffic notices. This feed does not measure travel speeds on every road. | 10 min |
-| Snowpack, Air pressure | [Open-Meteo](https://open-meteo.com/en/docs) modeled snow depth, snowfall and sea-level pressure trends over the last day. | Hourly |
-| Weather stations, Airport weather | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) station locations and METAR reports with flight category, visibility, temperature and wind where supplied. | 30 min |
 
 ### Time and place
 

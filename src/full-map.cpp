@@ -264,7 +264,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             if(flight.groundSpeedKt)p.fields.push_back({L"GRND SPEED",std::to_wstring(*flight.groundSpeedKt),L"KT"});
             if(flight.track>=0)p.fields.push_back({L"TRACK",format(L"%03u",unsigned(flight.track+.5)%360),L"°"});
             if(flight.verticalFpm)p.fields.push_back({L"VERT SPEED",format(L"%+d",*flight.verticalFpm),widget?L"FPM":L"FT/MIN"});
-            p.subtitle=flight.description(c,widget && sideWidth<155);p.airPriority=flight.priority;
+            p.subtitle=flight.description(c,widget && sideWidth<155);p.airPriority=flight.priority;p.responder=flight.emergencyService();
             p.trackId=flight.address;p.speedKt=flight.groundSpeedKt.value_or(-1);
             add(Aircraft,std::move(p),flight.track);
         }
@@ -278,6 +278,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             Contact p;p.name=ship.call;p.miles=ship.miles;p.bearing=ship.bearing;p.utc=ship.seen?ship.seen:sea.stamp;
             if(!sameSea)relocateReport(sea.center,c.place,p.miles,p.bearing);
             double course=ship.track>=0?ship.track:ship.heading;
+            p.responder=ship.emergencyService();
             if(auto category=ship.category())p.subtitle=category;
             if(ship.speed>=0)p.fields.push_back({L"SPEED",format(L"%.1f",ship.speed),L"KT"});
             if(course>=0)p.fields.push_back({L"COURSE",format(L"%03u",unsigned(course+.5)%360),L"°"});
@@ -1221,7 +1222,7 @@ struct Plot {
             g.FillRectangle(&brush,-2,-3,4,6);g.DrawLine(&pen,-7,0,7,0);
             for(int a:{-8,4})g.FillRectangle(&brush,a,-2,4,4);
             break;
-        case Fires:g.FillRectangle(&brush,-3,-3,6,6);break;
+        case Fires:g.FillEllipse(&brush,-3,-3,6,6);break;
         case Wildfires:
             g.DrawEllipse(&pen,-6,-6,12,12);g.FillRectangle(&brush,-3,-3,6,6);break;
         case Quakes:case Volcano:
@@ -1317,7 +1318,7 @@ struct Plot {
             const float limit=(view.windowed?(selected?180:115):(selected?80:53))*u;
             if(x<-limit || y<-limit || x>width+limit || y>height+limit)continue;
             float used=0;
-            Color ink=scope?(selected?signal:hot):selected?paper:tint(t.type,hot);
+            Color ink=t.item.responder?Color(255,61,51):scope?(selected?signal:hot):selected?paper:tint(t.type,hot);
             for(size_t j=t.segment;j>0 && used<limit;--j){
                 const auto& f=t.trail[j-1];
                 float xx=cx+float(f.east)*scale,yy=cy-float(f.north)*scale;
@@ -1375,7 +1376,7 @@ struct Plot {
         }
         reserved.push_back(rect);
         if(!terminal)box(rect.X,rect.Y,w,h,Color(228,2,15,22));
-        if(!view.windowed)brackets(rect.X,rect.Y,w,h,3*u,u,dim(signal,175));
+        brackets(rect.X,rect.Y,w,h,3*u,u,dim(signal,175));
         fmt.SetAlignment(StringAlignmentCenter);
         fmt.SetLineAlignment(StringAlignmentCenter);
         SolidBrush text(signal);
@@ -1412,16 +1413,22 @@ struct Plot {
                 if(!view.inFrame(t)){
 #ifndef __APPLE__
                     if(picks && std::abs(x-cx)<3*cx && std::abs(y-cy)<3*cy)
-                        picks->neighbors.push_back({x-cx,y-cy,float(t.plotted.heading),t.type});
+                        picks->neighbors.push_back({x-cx,y-cy,float(t.plotted.heading),t.type,t.item.responder,t.item.unmeasuredFire});
 #endif
                     continue;
                 }
-                if(picks)picks->marks.push_back({x+view.left,y+view.top,float(t.plotted.heading),t.key()});
+                if(picks)picks->marks.push_back({x+view.left,y+view.top,float(t.plotted.heading),t.key(),t.item.responder,t.item.unmeasuredFire});
                 if(t.type!=Fires && t.type!=Wildfires){
                     float r=std::max(1.1f,1.65f*symbolScale);
-                    box(x-r,y-r,2*r,2*r,dim(scope?hot:tint(t.type,hot),144));
+                    box(x-r,y-r,2*r,2*r,dim(t.item.responder?Color(255,61,51):scope?hot:tint(t.type,hot),144));
                 }
             }
+        }
+        // A reported origin without measured acreage is a point only. Keep
+        // it selectable, without a name plate, warning ring or estimated area.
+        for(const auto& t:points)if(t.item.unmeasuredFire){
+            float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
+            symbol(Fires,x,y,0,layer(Wildfires,tint(Wildfires,hot)),u);
         }
         // Hot pixels are context. Paint them before all labels, never as
         // collision obstacles, and merge clusters when they share a pixel.
@@ -1446,14 +1453,14 @@ struct Plot {
             }
         };
         auto location=upper(c.place.name);
-        locationLabel(location);
+        if(!view.windowed)locationLabel(location);
         const float zoom=view.base.height?float(view.base.range/view.radius)*height/view.base.height:1;
         size_t anchors=reserved.size();
         Color accent=view.windowed?Color(255,255,255):scope?highlight(signal):terminal?highlight(Color(255,61,49)):onMap && points[selected].type==CrewStations?
                      stationInk(points[selected].item.trackId):highlight(hot);
         for(int z=0;z<3;++z){
             reserved.resize(anchors);
-            if(onMap && level(points[selected].type)==z){
+            if(onMap && !points[selected].item.unmeasuredFire && level(points[selected].type)==z){
                 const auto& t=points[selected];
                 float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
                 reserved.emplace_back(x-17*u,y-17*u,34*u,34*u);
@@ -1483,7 +1490,7 @@ struct Plot {
             ReadingSet seen;
             for(int pass=0;pass<2;pass++)for(size_t i=0;i<points.size();++i){
                 auto& t=points[i];
-                if(i==selected || t.type==CrewStations || t.type==Fires || level(t.type)!=z || (t.type==Satellites && world>=1))continue;
+                if(i==selected || t.item.unmeasuredFire || t.type==CrewStations || t.type==Fires || level(t.type)!=z || (t.type==Satellites && world>=1))continue;
                 float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
                 if(x<5*u || x>width-5*u || y<5*u || y>height-5*u)continue;
                 if(pass==0 && seen[t.type])continue;
@@ -1499,19 +1506,15 @@ struct Plot {
                     bool overlap=false;
                     for(auto& m:marks)if(m.i==i){overlap=true;break;}
                     if(!overlap && room({x-u,y-u,2*u,2*u}))
-                        box(x-u,y-u,2*u,2*u,layer(t.type,tint(t.type,hot),129));
+                        box(x-u,y-u,2*u,2*u,layer(t.type,t.item.responder?Color(255,61,51):tint(t.type,hot),129));
                 }
             }
             if(!z){
                 // Establish geographic context before secondary contact labels.
                 const PollutionMask coverage(view.base.width,view.base.height,view.base.range);
                 int cities=0;
-                for(auto& city:view.base.cities){
-                    if(cities>=std::max(6,cap/5))break;
-                    float x=cx+city.x*zoom,y=cy+city.y*zoom;
-                    if(!room({x-2*u,y-2*u,4*u,4*u}))continue;
-                    auto caption=upper(city.name);
-                    if(caption==location)continue;
+                auto cityLabel=[&](float x,float y,wstring caption){
+                    if(!room({x-2*u,y-2*u,4*u,4*u}))return;
                     float east=(x-cx)/scale,north=(cy-y)/scale;
                     bool hasAqi=view.base.airField && coverage.opacity(east,north)>.25f;
                     if(hasAqi)caption+=format(L"  %.0f",view.base.airField->sample(east,north));
@@ -1519,13 +1522,29 @@ struct Plot {
                         ++cities;box(x-u,y-u,2*u,2*u,ice);
                         reserved.emplace_back(x-2*u,y-2*u,4*u,4*u);
                     }
+                };
+                // Use an ordinary atlas label, even for a town missing from
+                // the bundled gazetteer. A panned center is never a town.
+                if(view.windowed){
+                    const auto& start=view.manual.startingCity.valid()?view.manual.startingCity:c.place;
+                    location=upper(start.name);
+                    if(!c.mapPanned || view.manual.startingCity.valid()){
+                        double miles=distanceMiles(c.place.lat,c.place.lon,start.lat,start.lon);
+                        double bearing=bearingTo(c.place,start.lat,start.lon)*deg;
+                        cityLabel(cx+float(miles*sin(bearing))*scale,cy-float(miles*cos(bearing))*scale,location);
+                    }
+                }
+                for(auto& city:view.base.cities){
+                    if(cities>=std::max(6,cap/5))break;
+                    auto caption=upper(city.name);
+                    if(caption!=location)cityLabel(cx+city.x*zoom,cy+city.y*zoom,caption);
                 }
                 geography::regions(g,view.base,cx,cy,zoom,u,float(scale*earthRadius),std::clamp(cap/9,2,16),
                                    reserved,[&](const RectF& r){return room(r);});
             }
             for(auto& mark:marks){
                 auto& t=points[mark.i];
-                auto color=t.item.cautionUntil>view.utc?Color(255,73,53):scope?hot:tint(t.type,hot);
+                auto color=t.item.responder || t.item.cautionUntil>view.utc?Color(255,73,53):scope?hot:tint(t.type,hot);
                 symbol(t.type,mark.x,mark.y,float(t.plotted.heading),layer(t.type,color),symbolScale);
                 if(labels<budget/3){
                     if(t.type==Aircraft && flightTag(mark.x,mark.y,t.item,layer(t.type,color),false))++labels;
@@ -1536,10 +1555,12 @@ struct Plot {
                 [&](const RectF& r){return room(r);},
                 [&](float x,float y,const wstring& s,Color color){return tag(x,y,s,color,0);});
         }
-        if(!view.windowed)brackets(cx-5*u,cy-5*u,10*u,10*u,4*u,1.3f*u,signal);
-        box(cx-u,cy-u,2*u,2*u,paper);
+        if(!view.windowed){
+            brackets(cx-5*u,cy-5*u,10*u,10*u,4*u,1.3f*u,signal);
+            box(cx-u,cy-u,2*u,2*u,paper);
+        }
         // Named active fires remain prominent. Hotspots are under the text.
-        for(auto& t:points)if(t.type==Wildfires){
+        for(auto& t:points)if(t.type==Wildfires && !t.item.unmeasuredFire){
             float x=cx+float(t.east)*scale,y=cy-float(t.north)*scale;
             if(x<0 || x>width || y<0 || y>height)continue;
             float r=3.2f*u;
@@ -1547,10 +1568,11 @@ struct Plot {
         }
         if(onMap){
             const auto& t=points[selected];
+            if(t.item.unmeasuredFire)return;
             float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
             circle(x,y,13*u,accent,1.4f*u);
             if(!view.windowed)brackets(x-16*u,y-16*u,32*u,32*u,6*u,1.2f*u,highlight(signal));
-            symbol(t.type,x,y,float(t.plotted.heading),t.type==Wildfires || t.type==Fires?tint(t.type,hot):highlight(scope?signal:paper),1.26f*u);
+            symbol(t.type,x,y,float(t.plotted.heading),t.item.responder?Color(255,61,51):t.type==Wildfires || t.type==Fires?tint(t.type,hot):highlight(scope?signal:paper),1.26f*u);
         }else if(selected<points.size()){
             // A distant subject can be beyond the frame during travel.
             // Point along its bearing without giving it a false map position.
@@ -1594,6 +1616,7 @@ struct Plot {
         }
     }
     void surround(){
+        const Color legend=view.windowed?Color(208,208,208):ice;
         auto state=g.Save();g.ScaleTransform(u,u);
         float w=width/u,h=height/u;
         if(theme){
@@ -1606,25 +1629,25 @@ struct Plot {
         }
         if(view.globeActive){
             label(L"CelesTrak / SGP4",9,h-10,w-18,9.2f,ice,false,true);
-            label(L"↑ N",w-50,10,42,10.5f,ice,true,true);
+            label(L"↑ N",w-50,10,42,10.5f,legend,true,true);
             g.Restore(state);return;
         }
         if(view.widget && w<550){
             auto radius=distance(view.radius)+L" "+c.tr(L"MI");
             box(w-76,1,75,17,Color(215,1,10,16));
-            label(radius,w-75,9,70,10.3f,ice,true,true);
-            if(!theme)label(format(L"%u ",unsigned(view.visible))+upper(c.tr(L"In view")),5,10,w-87,9.8f,ice,false,true);
+            label(radius,w-75,9,70,10.3f,legend,true,true);
+            if(!theme)label(format(L"%u ",unsigned(view.visible))+upper(c.tr(L"In view")),5,10,w-87,9.8f,legend,false,true);
         }else{
         box(w-151,0,151,22,Color(219,1,10,16));
-        label(format(L"%u  /  ",unsigned(view.visible))+upper(c.tr(L"In view")),w-148,11,138,11,ice,true,true);
+        label(format(L"%u  /  ",unsigned(view.visible))+upper(c.tr(L"In view")),w-148,11,138,11,legend,true,true);
         double d=80*u/scale;
         double base=std::pow(10.,std::floor(std::log10(d)));
         d=base*(d/base<1.5?1:d/base<3.5?2:d/base<7.5?5:10);
         float end=12+float(d*scale/u);
         box(0,h-30,155,30,Color(198,1,10,16));
-        line(12,h-8,end,h-8,ice,u);
-        for(float x:{12.f,end,(end+12)/2})line(x,h-12,x,h-6,ice,u);
-        label(distance(d)+L" "+c.tr(L"MI"),10,h-20,127,10,ice,false,true);
+        line(12,h-8,end,h-8,legend,u);
+        for(float x:{12.f,end,(end+12)/2})line(x,h-12,x,h-6,legend,u);
+        label(distance(d)+L" "+c.tr(L"MI"),10,h-20,127,10,legend,false,true);
         }
         wstring attribution;
         auto addCredit=[&](const wchar_t* name){
@@ -1642,7 +1665,7 @@ struct Plot {
                 box(0,h-24,w,24,Color(195,1,10,16));
                 label(attribution,4,h-12,w-8,8.8f,ice,false,false,true);
             }else{
-                label(format(L"%+.3f°  %+.3f°  ↑ N",c.place.lat,c.place.lon),6,h-10,w-12,9.6f,ice,true,true);
+                label(format(L"%+.3f°  %+.3f°  ↑ N",c.place.lat,c.place.lon),6,h-10,w-12,9.6f,legend,true,true);
             }
             g.Restore(state);return;
         }
@@ -1656,7 +1679,7 @@ struct Plot {
         }
         box(w-201,h-25,201,25,Color(198,1,10,16));
         label(format(L"%07.3f°%lc  %08.3f°%lc   ↑ N",std::abs(c.place.lat),c.place.lat<0?L'S':L'N',
-              std::abs(c.place.lon),c.place.lon<0?L'W':L'E'),w-199,h-12,190,10.5f,ice,true,true);
+              std::abs(c.place.lon),c.place.lon<0?L'W':L'E'),w-199,h-12,190,10.5f,legend,true,true);
         g.Restore(state);
     }
     // The APRS text window is the only scrolling region. Fit the actual
@@ -2000,8 +2023,8 @@ void MapPicks::drawNeighbors(vector<uint32_t>& pixels,double scale)const{
     canvas.SetSmoothingMode(SmoothingModeAntiAlias);
     float size=std::max(.32f,float(unit*scale));
     for(auto& mark:neighbors){
-        Color color=tint(mark.type,Color(255,137,24));
-        Plot::marker(canvas,false,mark.type,float(mark.x*scale),float(mark.y*scale),
+        Color color=mark.responder?Color(255,61,51):tint(mark.type,Color(255,137,24));
+        Plot::marker(canvas,false,mark.unmeasuredFire?Fires:mark.type,float(mark.x*scale),float(mark.y*scale),
                      mark.heading,dim(color,185),size);
     }
     SolidBrush dot(Color(144,216,246));
@@ -2012,7 +2035,8 @@ void MapPicks::drawNeighbors(vector<uint32_t>& pixels,double scale)const{
 void MapPicks::Mark::highlight(HDC dc,float x,float y,float size,bool scope)const{
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    Plot::marker(g,scope,key.type,x,y,heading,Gdiplus::Color(250,250,250),size);
+    Plot::marker(g,scope,unmeasuredFire?Fires:key.type,x,y,heading,
+                 responder || unmeasuredFire?Gdiplus::Color(255,61,51):Gdiplus::Color(250,250,250),size);
 }
 #endif
 

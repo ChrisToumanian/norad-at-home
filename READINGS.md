@@ -40,6 +40,7 @@
 | Network adapter | Active outbound adapter, link speed and local IP address. | [Windows IP Helper](https://learn.microsoft.com/en-us/windows/win32/iphlp/ip-helper-start-page) |
 | Public IP | Optional external IP address shown on the network adapter strip. | [ipify](https://www.ipify.org/) |
 | Internet outages | Country-level internet disruption signals over the past day, plotted at country centers. | [Georgia Tech IODA](https://ioda.inetintel.cc.gatech.edu/) · [Google DSPL](https://raw.githubusercontent.com/google/dspl/master/samples/google/canonical/countries.csv) · [Natural Earth](https://www.naturalearthdata.com/) |
+| Subsea cables | Submarine cable routes and approximate distances to sampled points along each route. | [TeleGeography Submarine Cable Map](https://www.submarinecablemap.com/) |
 
 ## Traffic
 
@@ -51,6 +52,9 @@
 | Cruise ships | Highlights up to eight recently reported passenger ships matched to cruise-ship identifiers, with distance, speed, course and length. | [AISHub contributors](https://www.aishub.net/) · [Open Waters AIS](https://openwaters.io/api/ais/) · [Wikidata cruise ships](https://www.wikidata.org/wiki/Q39804) |
 | Flight map | Offline coastlines, cities, terrain, main roads, airport codes, summits and US lookout sites. Landmarks share the background across maps. | [Natural Earth](https://www.naturalearthdata.com/) · [GeoNames](https://www.geonames.org/) · [OurAirports](https://ourairports.com/data/) · [Offline atlas](third_party/maps/README.md) |
 | Marine map | Coastlines, terrain, cities, major roads and landmarks behind vessel positions. | [Natural Earth coastlines](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/) · [GeoNames cities](https://download.geonames.org/export/dump/readme.txt) · [Offline atlas](third_party/maps/README.md) |
+| World flights | Global count of tracked aircraft with airborne and ground totals where available. | [adsb.lol statistics](https://www.adsb.lol/live) · [Optional `aircraft.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |
+| Passenger trains | Nearby US passenger trains with route, destination, speed and heading. | [Amtraker](https://amtraker.com/) |
+| Highway traffic | California highway incidents, construction reports and traffic notices. | [California Highway Patrol](https://media.chp.ca.gov/) |
 
 ## Radio
 
@@ -87,6 +91,7 @@
 | Voyager | Distance, one-way light travel time and radial speed relative to Earth for both probes. | [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) |
 | Deep Space Network | Active spacecraft links, ground station, dish, band, pointing angles and reported signal power and data rate. | [NASA/JPL DSN Now](https://eyes.nasa.gov/apps/dsn-now/) · [DSN XML](https://eyes.nasa.gov/dsn/data/dsn.xml) |
 | Juno dashboard | Jupiter and its four Galilean moons, Juno’s position or direction, one-way light time and the next predicted perijove as seen from Earth. | [Juno Perijove Tools](https://github.com/ChrisToumanian/juno-perijove-tools) · [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) · [NAIF orbit schedule](https://naif.jpl.nasa.gov/pub/naif/JUNO/kernels/spk/juno_pred_orbit.orb) · [Astronomy Engine](https://github.com/cosinekitty/astronomy) |
+| Above horizon | Estimated number of satellites above the local horizon, split into Starlink and others. | [CelesTrak](https://celestrak.org/) · [SGP4](https://github.com/aholinch/sgp4) |
 
 ## Environment
 
@@ -106,23 +111,7 @@
 | Tides | Next high and low tides and a 48-hour prediction for a nearby US tide gauge. | [NOAA CO-OPS](https://tidesandcurrents.noaa.gov/) · [Offline catalog](third_party/stations/README.md) |
 | Weather alerts | Active US weather alerts for the selected location, including severity. | [US National Weather Service](https://www.weather.gov/documentation/services-web-api) |
 | Radiation | Ambient gamma dose rates from monitoring stations in Germany or a local file. | [German BfS](https://odlinfo.bfs.de/) · [Optional `radiation.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |
-
-## Global
-
-| Reading | What it shows | Sources |
-| --- | --- | --- |
 | Quake count | Worldwide earthquake count and hourly distribution over the past 24 hours. | [USGS](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) |
-| World flights | Global count of tracked aircraft with airborne and ground totals where available. | [adsb.lol statistics](https://www.adsb.lol/live) · [Optional `aircraft.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |
-| Above horizon | Estimated number of satellites above the local horizon, split into Starlink and others. | [CelesTrak](https://celestrak.org/) · [SGP4](https://github.com/aholinch/sgp4) |
-| Subsea cables | Submarine cable routes and approximate distances to sampled points along each route. | [TeleGeography Submarine Cable Map](https://www.submarinecablemap.com/) |
-| Reservoirs | Storage and percentage of capacity for nearby California reservoirs. | [California DWR / CDEC](https://cdec.water.ca.gov/) · [Reservoir dataset](https://services.arcgis.com/aa38u6OgfNoCkTJ6/ArcGIS/rest/services/CDEC_Reservoir_Levels_Daily_Updated_Points/FeatureServer/0) |
-
-## Local
-
-| Reading | What it shows | Sources |
-| --- | --- | --- |
-| Passenger trains | Nearby US passenger trains with route, destination, speed and heading. | [Amtraker](https://amtraker.com/) |
-| Highway traffic | California highway incidents, construction reports and traffic notices. | [California Highway Patrol](https://media.chp.ca.gov/) |
 | Snowpack | Modeled snow depth and snowfall over the past 24 hours. | [Open-Meteo forecast](https://open-meteo.com/en/docs) |
 | Air pressure | Sea-level pressure and its trend over the past day. | [Open-Meteo forecast](https://open-meteo.com/en/docs) |
 | Weather stations | Nearby aviation weather stations with identifiers, locations and elevations. | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) |
@@ -146,13 +135,13 @@
 | World clocks | Local times and dates for ten cities using Windows time-zone rules. | [Windows UTC](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimeasfiletime) · [Windows time zones](https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/nf-timezoneapi-systemtimetotzspecificlocaltimeex) |
 | Event history | The last 36 session events and live feed receipts, with provider, topic and decoded size in a full-width log. Times follow the local or UTC setting. | [HUD event log](src/instruments.cpp) · [Windows UTC](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimeasfiletime) |
 
-## Energy
+## Infrastructure
 
 | Reading | What it shows | Sources |
 | --- | --- | --- |
 | PC power | Live watts and a short trend. The source label identifies CPU, GPU, both components or a metered outlet. | [Component sensors](src/telemetry.cpp) · [Shelly](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/) |
 | Energy consumption | Sampled energy for this session, local day and month, in Wh or kWh. Each source has its own totals. | [Power integration](src/energy.cpp) |
-| Electricity cost | Estimated session, day and month costs in USD at the rate you enter. | [Sampled energy and local rate](INSTRUMENTS.md#energy) |
+| Electricity cost | Estimated session, day and month costs in USD at the rate you enter. | [Sampled energy and local rate](INSTRUMENTS.md#infrastructure) |
 | Smart plug | Outlet watts from a configured Shelly Gen2+ metering switch, channel 0, on your LAN. | [Shelly Switch.GetStatus](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/) |
 | CPU power | CPU package power and recent peak in watts. | [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) · [Open Hardware Monitor](https://openhardwaremonitor.org/) · [Optional `power.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |
 | GPU power | Current and recent peak graphics card power in watts. | [NVIDIA NVML](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) · [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) · [Open Hardware Monitor](https://openhardwaremonitor.org/) · [Optional `power.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |
@@ -165,3 +154,4 @@
 | Grid forecast | Remaining day-ahead demand curve and projected peak in MW with Pacific time. | [California ISO](https://www.caiso.com/todays-outlook) |
 | Power plants | Highlights up to eight nearby plants rated 10 MW or more, with fuel and capacity, within 250 miles. | [WRI Global Power Plant Database, 2021](third_party/energy/README.md) |
 | Solar potential | Estimated 24-hour output of a flat 1 kWp reference array at your selected location. | [Open-Meteo shortwave radiation](https://open-meteo.com/en/docs) · [Model](src/feeds.cpp) |
+| Reservoirs | Storage and percentage of capacity for nearby California reservoirs. | [California DWR / CDEC](https://cdec.water.ca.gov/) · [Reservoir dataset](https://services.arcgis.com/aa38u6OgfNoCkTJ6/ArcGIS/rest/services/CDEC_Reservoir_Levels_Daily_Updated_Points/FeatureServer/0) |

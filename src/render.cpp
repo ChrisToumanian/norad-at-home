@@ -604,7 +604,7 @@ struct Painter {
                 bool high=points[selected].Y>116+moreY;
                 float x=high?23.f:9.f,y=high?36.f:130+moreY,span=(high?105.f:123.f)+moreX;
                 if(!terminal())box(x,y-6.5f,span,13,Color(217,2,13,20));
-                label(text,x+2,y,span-4,10,plane.priority>=AirPriority::FireService?hot:ice,
+                label(text,x+2,y,span-4,10,plane.emergencyService()?red:ice,
                       false,L"Bahnschrift",true);
             }
         }
@@ -617,7 +617,7 @@ struct Painter {
             }
             auto saved=g.Save();
             g.TranslateTransform(points[i].X,points[i].Y);
-            Color tint=active?(isScope()?mint:terminal()?red:ice):hot;
+            Color tint=contact.emergencyService()?red:active?(isScope()?mint:terminal()?red:ice):hot;
             if(isScope())g.SetSmoothingMode(SmoothingModeNone);
             if(active){
                 SolidBrush shade(Color(192,12,22,30));

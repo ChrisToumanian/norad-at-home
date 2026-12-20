@@ -810,7 +810,7 @@ bool Model::update(const Config& c,Sample input,Tick now,bool record,bool next) 
     if(wasMarine)marine.advance(now,false);
     auxiliary=Count;
     vector<Metric> compactViews;
-    for(auto id:sample.extraViews)if(!compactInstrument(id) && (channel(id).group==HardwareGroup || (channel(id).group==EnergyGroup && id!=Plants && id!=GenerationMix)) && id!=layout.focus &&
+    for(auto id:sample.extraViews)if(!compactInstrument(id) && (channel(id).group==HardwareGroup || (channel(id).group==InfrastructureGroup && id!=Plants && id!=Water && id!=GenerationMix)) && id!=layout.focus &&
         !instruments.at(id).offline)compactViews.push_back(id);
     if(!compactViews.empty() && (layout.grid.capacity()>1 || layout.graph==Count || (now/8000)%2))
         auxiliary=compactViews[(now/16000)%compactViews.size()];

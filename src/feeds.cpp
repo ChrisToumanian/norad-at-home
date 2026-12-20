@@ -302,7 +302,8 @@ void wildfires(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         pt.subtitle=L"NIFC";
         if(state.size()==5 && state.rfind(L"US-",0)==0)pt.subtitle+=L" / "+state.substr(3);
         if(pt.name.empty())pt.name=pt.subtitle;
-        put(pt,L"ACRES",!(acres>=0)?L"—":acres>0 && acres<.01?L"<0.01":digits(acres,acres<1?2:acres<100?1:0));
+        pt.unmeasuredFire=!(acres>0);
+        if(!pt.unmeasuredFire)put(pt,L"ACRES",acres<.01?L"<0.01":digits(acres,acres<1?2:acres<100?1:0));
         put(pt,L"CONTAINED",contained>=0 && contained<100?digits(contained)+L"%":L"—");
         putTime(pt,L"UPDATED",pt.utc,true);
         putTime(pt,L"DISCOVERED",epoch(num(a,"FireDiscoveryDateTime")/1000),true);

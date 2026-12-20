@@ -327,6 +327,10 @@
             auto i=(focus+k)%dots.size();float x=dots[i].X,y=dots[i].Y;
             auto& pt=v.points[i];bool active=i==focus;
             auto tint=pt.cautionUntil>model.viewUtc || (active && terminal())?red:active?mint:hot;
+            if(pt.unmeasuredFire){
+                SolidBrush dot(Color(255,61,51));g.FillEllipse(&dot,x-2,y-2,4.f,4.f);
+                continue;
+            }
             if(!counts.empty() && !counts[i])continue;
             if(pt.restriction){
                 auto slot=pt.restriction->next(model.viewUtc);

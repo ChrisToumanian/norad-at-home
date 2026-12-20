@@ -41,12 +41,12 @@ constexpr unsigned bit(Metric m) { return m<Count?1u << m:0; }
 constexpr bool extra(Metric id){return id>Count && id<EndMetric;}
 // Auto followed by the Readings categories in their display order.
 enum Mode {AllMode,SystemMode,HardwareMode,NetworkMode,TrafficMode,RadioMode,SpaceMode,
-    EnvironmentMode,GlobalMode,LocalMode,TimeMode,EnergyMode,ModeCount};
+    EnvironmentMode,TimeMode,InfrastructureMode,ModeCount};
 inline constexpr const wchar_t* modes[]{L"Auto",L"System",L"Hardware",L"Network",L"Traffic",
-    L"Radio",L"Space",L"Environment",L"Global",L"Local",L"Time and place",L"Energy"};
+    L"Radio",L"Space",L"Environment",L"Time and place",L"Infrastructure"};
 static_assert(std::size(modes)==ModeCount);
-enum Group {RadioGroup,SpaceGroup,EarthGroup,HardwareGroup,GlobalGroup,LocalGroup,TimeGroup,EnergyGroup,NetworkGroup,TrafficGroup,GroupCount};
-inline constexpr Mode groupModes[]{RadioMode,SpaceMode,EnvironmentMode,HardwareMode,GlobalMode,LocalMode,TimeMode,EnergyMode,NetworkMode,TrafficMode};
+enum Group {RadioGroup,SpaceGroup,EarthGroup,HardwareGroup,TimeGroup,InfrastructureGroup,NetworkGroup,TrafficGroup,GroupCount};
+inline constexpr Mode groupModes[]{RadioMode,SpaceMode,EnvironmentMode,HardwareMode,TimeMode,InfrastructureMode,NetworkMode,TrafficMode};
 static_assert(std::size(groupModes)==GroupCount);
 struct Channel {Metric id;const wchar_t* name; Metric feed; Group group;const wchar_t* source;unsigned seconds;};
 inline constexpr Channel channels[]{
@@ -84,31 +84,31 @@ inline constexpr Channel channels[]{
     {CrewStations,L"Space stations",CrewStations,SpaceGroup,L"CelesTrak / SGP4",1},
     {StarChart,L"Star chart",StarChart,SpaceGroup,L"Astronomy Engine / D3-Celestial",60},
     {Vram,L"GPU memory",Vram,HardwareGroup,L"Windows / NVML",2},
-    {GpuWatts,L"GPU power",Vram,EnergyGroup,L"NVML / WMI",2},
-    {CpuWatts,L"CPU power",Vram,EnergyGroup,L"Hardware Monitor",2},
+    {GpuWatts,L"GPU power",Vram,InfrastructureGroup,L"NVML / WMI",2},
+    {CpuWatts,L"CPU power",Vram,InfrastructureGroup,L"Hardware Monitor",2},
     {DiskIO,L"Disk activity",Vram,HardwareGroup,L"Windows PDH",2},
     {Health,L"Drive health",Health,HardwareGroup,L"Windows storage",3600},
     {Latency,L"Network latency",Latency,HardwareGroup,L"ICMP • 1.1.1.1",15},
     {Connectivity,L"Connectivity",Vram,HardwareGroup,L"Windows NLM",2},
     {TopApps,L"Top processes",TopApps,HardwareGroup,L"Windows",5},
     {Spectrum,L"Audio spectrum",Spectrum,HardwareGroup,L"WASAPI • FFT",1},
-    {BatteryLife,L"Battery health",Health,EnergyGroup,L"Windows battery",3600},
+    {BatteryLife,L"Battery health",Health,InfrastructureGroup,L"Windows battery",3600},
     {LocalAI,L"Local inference",LocalAI,HardwareGroup,L"Ollama / ComfyUI",10},
-    {Ups,L"UPS telemetry",Ups,EnergyGroup,L"NUT / Windows",60},
-    {TotalQuakes,L"Quake count",Quakes,GlobalGroup,L"USGS • 24H",300},
-    {TotalPlanes,L"World flights",TotalPlanes,GlobalGroup,L"adsb.lol",900},
-    {TotalSats,L"Above horizon",Iss,GlobalGroup,L"CelesTrak",1800},
+    {Ups,L"UPS telemetry",Ups,InfrastructureGroup,L"NUT / Windows",60},
+    {TotalQuakes,L"Quake count",Quakes,EarthGroup,L"USGS • 24H",300},
+    {TotalPlanes,L"World flights",TotalPlanes,TrafficGroup,L"adsb.lol",900},
+    {TotalSats,L"Above horizon",Iss,SpaceGroup,L"CelesTrak",1800},
     {Outages,L"Internet outages",Outages,NetworkGroup,L"IODA",1800},
-    {Cables,L"Subsea cables",Cables,GlobalGroup,L"TeleGeography",86400},
-    {PowerGrid,L"Grid load",PowerGrid,EnergyGroup,L"California ISO",900},
-    {Renewables,L"Renewables",PowerGrid,EnergyGroup,L"California ISO",900},
-    {Water,L"Reservoirs",Water,GlobalGroup,L"California DWR",21600},
-    {Rail,L"Passenger trains",Rail,LocalGroup,L"Amtraker • USA",300},
-    {Road,L"Highway traffic",Road,LocalGroup,L"CHP USA",600},
-    {Snow,L"Snowpack",Snow,LocalGroup,L"Open-Meteo",3600},
-    {Pressure,L"Air pressure",Snow,LocalGroup,L"Open-Meteo",3600},
-    {Stations,L"Weather stations",Metar,LocalGroup,L"NOAA AWC",1800},
-    {Metar,L"Airport weather",Metar,LocalGroup,L"NOAA METAR",1800},
+    {Cables,L"Subsea cables",Cables,NetworkGroup,L"TeleGeography",86400},
+    {PowerGrid,L"Grid load",PowerGrid,InfrastructureGroup,L"California ISO",900},
+    {Renewables,L"Renewables",PowerGrid,InfrastructureGroup,L"California ISO",900},
+    {Water,L"Reservoirs",Water,InfrastructureGroup,L"California DWR",21600},
+    {Rail,L"Passenger trains",Rail,TrafficGroup,L"Amtraker • USA",300},
+    {Road,L"Highway traffic",Road,TrafficGroup,L"CHP USA",600},
+    {Snow,L"Snowpack",Snow,EarthGroup,L"Open-Meteo",3600},
+    {Pressure,L"Air pressure",Snow,EarthGroup,L"Open-Meteo",3600},
+    {Stations,L"Weather stations",Metar,EarthGroup,L"NOAA AWC",1800},
+    {Metar,L"Airport weather",Metar,EarthGroup,L"NOAA METAR",1800},
     {Zulu,L"24-hour clock",Zulu,TimeGroup,L"Windows",1},
     {Julian,L"Julian date",Zulu,TimeGroup,L"UTC",1},
     {GpsWeek,L"GPS week",Zulu,TimeGroup,L"GPS",1},
@@ -119,15 +119,15 @@ inline constexpr Channel channels[]{
     {Antipode,L"Antipode",Zulu,TimeGroup,L"Great circle",1},
     {WorldTime,L"World clocks",Zulu,TimeGroup,L"Windows zones",1},
     {EventLog,L"Event history",EventLog,TimeGroup,L"HUD",1},
-    {PcPower,L"PC power",Vram,EnergyGroup,L"PC sensors / Shelly",2},
-    {EnergyUse,L"Energy consumption",Vram,EnergyGroup,L"Sampled power",2},
-    {PowerCost,L"Electricity cost",Vram,EnergyGroup,L"Local rate",2},
-    {PlugPower,L"Smart plug",Vram,EnergyGroup,L"Shelly Gen2+",15},
-    {GenerationMix,L"Generation mix",PowerGrid,EnergyGroup,L"California ISO",900},
-    {GridCapacity,L"Grid capacity",PowerGrid,EnergyGroup,L"California ISO",900},
-    {GridForecast,L"Grid forecast",PowerGrid,EnergyGroup,L"California ISO",900},
-    {Plants,L"Power plants",Plants,EnergyGroup,L"WRI 2021",86400},
-    {SolarPotential,L"Solar potential",Snow,EnergyGroup,L"Open-Meteo",3600},
+    {PcPower,L"PC power",Vram,InfrastructureGroup,L"PC sensors / Shelly",2},
+    {EnergyUse,L"Energy consumption",Vram,InfrastructureGroup,L"Sampled power",2},
+    {PowerCost,L"Electricity cost",Vram,InfrastructureGroup,L"Local rate",2},
+    {PlugPower,L"Smart plug",Vram,InfrastructureGroup,L"Shelly Gen2+",15},
+    {GenerationMix,L"Generation mix",PowerGrid,InfrastructureGroup,L"California ISO",900},
+    {GridCapacity,L"Grid capacity",PowerGrid,InfrastructureGroup,L"California ISO",900},
+    {GridForecast,L"Grid forecast",PowerGrid,InfrastructureGroup,L"California ISO",900},
+    {Plants,L"Power plants",Plants,InfrastructureGroup,L"WRI 2021",86400},
+    {SolarPotential,L"Solar potential",Snow,InfrastructureGroup,L"Open-Meteo",3600},
     {FlightRestrictions,L"Flight restrictions",FlightRestrictions,TrafficGroup,L"FAA TFR",300},
     {CruiseShips,L"Cruise ships",CruiseShips,TrafficGroup,L"Open Waters AIS",300},
     {PollutionMap,L"Air pollution map",PollutionMap,EarthGroup,L"CAMS / Open-Meteo",3600},
@@ -286,7 +286,7 @@ struct Config {
     int switchSeconds=defaultSwitchSeconds;
     bool shuffle=true, animate=true, fahrenheit=false, fullMap=false;
 #ifndef __APPLE__
-    bool windowed=false,windowMaximized=false;
+    bool windowed=true,windowMaximized=false;
     int windowWidth=1400,windowHeight=866; // Device-independent pixels, excluding maximization.
 #endif
     int windowDensity=defaultDensity;
@@ -361,6 +361,7 @@ struct Flight {
     AirPriority priority=AirPriority::Routine;
     wstring role{},airframe{},typeCode{};
     bool government=false;
+    bool emergencyService() const;
     void identify(wstring owner,wstring model,wstring code,bool military);
     wstring description(const Config& c,bool compact=false) const;
     static bool first(const Flight& a,const Flight& b){
@@ -412,6 +413,7 @@ struct Vessel {
     bool stationary=false;
     Tick seen=0;
     const wchar_t* category() const;
+    bool emergencyService() const;
 };
 struct MarineFeed {
     vector<Vessel> nearest,moving;
@@ -625,6 +627,7 @@ struct Contact {
     double speedKt=-1;
     wstring incidentId{};
     AirPriority airPriority=AirPriority::Routine;
+    bool responder=false,unmeasuredFire=false;
     wstring description(const Config& c) const {return subtitleAt?c.timeLabel(subtitleAt,withDate):c.tr(subtitle);}
 };
 struct JovianView;
@@ -1010,7 +1013,9 @@ struct Settings {
     wstring status,launchStatus,aircraftStatus,satelliteStatus,marineStatus;
     SYSTEMTIME forecastTime{};
     PlaceSearch lookup;
-    int tab=0,dpi=96;
+    enum Page {GeneralPage, ReadingsPage, LocationPage, WidgetPage, LaunchPage,
+               AircraftPage, SatellitePage, MarinePage, PageCount};
+    int tab=GeneralPage,dpi=96;
     HWND readingList=nullptr;
     vector<int> categoryOffsets;
     int readingScroll=0,activeCategory=0,wheelDelta=0;

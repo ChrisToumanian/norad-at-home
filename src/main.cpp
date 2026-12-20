@@ -92,6 +92,7 @@ struct App {
     MapWindow monitor;
     bool beforeMapHidden=false,wasWindowed=false;
     bool mapping() const {return monitor.window && !saver.window;}
+    bool readingWindow() const {return mapping() && monitor.readings;}
     Config activeView() const {return mapping()?monitor.selection(config):config.active();}
     // Keep per-city deadlines when a user switches back and forth. Only the
     // selected city's last response and attempt time are persisted.
@@ -379,7 +380,7 @@ struct App {
     }
     void preview(Metric id){
         if(!config.readingOn(id))return;
-        if(mapping() || config.windowed){
+        if(!readingWindow() && (mapping() || config.windowed)){
             if(MapWindow::supports(id)){
                 monitor.focus=id;
                 openMap();
@@ -396,8 +397,8 @@ struct App {
     void update(bool record=false,bool next=false){
         if(hidden&&!settings.window)return;
         auto now=GetTickCount64();
-        if(mapping()){
-            if(IsIconic(monitor.window))return;
+        if(mapping() && IsIconic(monitor.window))return;
+        if(mapping() && !monitor.readings){
             ReadingSet displayed;
             const auto view=monitor.selection(config);
             board.update(model,view,settings,now,orbitPath,false,&displayed);
@@ -443,10 +444,18 @@ struct App {
             return;
         }
         auto current=worker.latest();
-        auto active=config.active();
+        auto active=activeView();
+        // Reuse widget sampling, locks and rotation, but give the window
+        // its own surface and never enter the automatic full-map cycle.
+        if(readingWindow()){
+            auto grid=monitor.readingGrid();
+            const auto& old=model.layout.grid;
+            if(grid.columns==old.columns && grid.rows==old.rows)grid.stacks=old.stacks;
+            model.layout.grid=grid;
+        }
         bool wasMap=widget.showing;
-        if(!saver.window && !hidden)widget.configure(active);
-        if(!saver.window)active.fullMap=widget.showing;
+        if(!saver.window && !hidden && !readingWindow())widget.configure(active);
+        if(!saver.window)active.fullMap=!readingWindow() && widget.showing;
         auto displayed=saver.window?&saver.image.displayed:widget.showing?&widget.image.displayed:nullptr;
         board.update(model,active,settings,now,orbitPath,hidden,displayed);
         if(active.on(Adapter))updateAddress(current.adapter,now);
@@ -522,7 +531,7 @@ struct App {
         auto& air=model.air;
         // While browsing, keep the original origin on a cached response.
         // Only move the query when the normal polling budget allows it.
-        if(!mapping() || !air.center.valid())air.select(center,active.governmentAircraftOnly);
+        if(!active.browsingMap || !air.center.valid())air.select(center,active.governmentAircraftOnly);
         else air.select(air.center,active.governmentAircraftOnly);
         if(ready(aircraftTask)){
             auto result=aircraftTask.get();
@@ -530,15 +539,15 @@ struct App {
                 flightAllowance(flightLedger,utcSeconds(),result.retrySeconds);
             air.accept(std::move(result),aircraftRequest,now);
         }
-        const bool full=(mapping() || saver.window || widget.showing) && active.fullMap;
+        const bool full=(active.browsingMap || saver.window || widget.showing) && active.fullMap;
         bool visible=active.on(Aircraft)&&!hidden&&(full || board.demand[Aircraft] || (!saver.window && model.layout.shows(Aircraft)));
-        const bool burst=full && (mapping()?monitor.map.image:saver.window?saver.image:widget.image).mapType==Aircraft && !flightLedger.empty();
+        const bool burst=full && (active.browsingMap?monitor.map.image:saver.window?saver.image:widget.image).mapType==Aircraft && !flightLedger.empty();
         // A cached narrow snapshot can be empty. Permit one wider search
         // on entering the map, still subject to the burst gap and ledger.
         bool widen=full && visible && air.matches(center) && !regionalRequest && air.feed.ok &&
                    air.feed.mapPlanes.size()<FlightGrid::limit && !flightLedger.empty() &&
                    now>=air.blockedUntil && now+FlightGrid::interval>=air.refreshAt+FlightGrid::burst;
-        const bool manualAir=mapping() && visible;
+        const bool manualAir=active.browsingMap && visible;
         bool changedArea=manualAir && (!air.matches(center) || !mapAirEnabled) &&
                          !flightLedger.empty() && now>=air.blockedUntil &&
                          now+FlightGrid::interval>=air.refreshAt+60000;
@@ -549,9 +558,9 @@ struct App {
             if(!wait){
                 air.select(center,active.governmentAircraftOnly);
                 aircraftRequest=center;
-                regionalRequest=mapping() || (full && air.feed.mapPlanes.size()<=FlightGrid::contextLimit);
+                regionalRequest=active.browsingMap || (full && air.feed.mapPlanes.size()<=FlightGrid::contextLimit);
                 aircraftTask=std::async(std::launch::async,fetchMapAircraft,aircraftRequest,regionalRequest,
-                                         mapping()?active.windowDensity:0);
+                                         active.browsingMap?active.windowDensity:0);
             }
         }
         if(active.on(Aircraft)){
@@ -564,7 +573,7 @@ struct App {
             if(settings.aircraftStatus!=message){settings.aircraftStatus=message;settings.sync();}
         }
         auto& sea=model.marine;
-        if(!mapping() || !sea.center.valid())sea.select(center,active.hideStationary);
+        if(!active.browsingMap || !sea.center.valid())sea.select(center,active.hideStationary);
         else sea.select(sea.center,active.hideStationary);
         if(ready(marineTask))sea.accept(marineTask.get(),marineRequest,now);
         if(active.on(Marine)){
@@ -572,7 +581,7 @@ struct App {
             if(!marineTask.valid() && sea.due(now,showing,full)){
                 sea.select(center,active.hideStationary);
                 marineRequest=center;
-                marineTask=std::async(std::launch::async,fetchMapMarine,marineRequest,mapping()?maxDensity:mapFeedLimit);
+                marineTask=std::async(std::launch::async,fetchMapMarine,marineRequest,active.browsingMap?maxDensity:mapFeedLimit);
             }
             auto status=sea.status(now);
             auto stamp=config.displayTime(sea.stamp);
@@ -594,7 +603,7 @@ struct App {
             const bool showing=active.on(Satellites) && !hidden && (full || board.demand[Satellites] || (!saver.window && model.layout.shows(Satellites)));
             const bool catalogDue=passData && !hidden && (!sat.sky.computed || utc>=sat.sky.computed+1800);
             if((showing||catalogDue) && !satelliteTask.valid() && (utc>=sat.nextAt || utc<sat.sky.computed)){
-                orbitCatalog.markerLimit=mapping()?std::max<size_t>(mapFeedLimit,active.windowDensity):mapFeedLimit;
+                orbitCatalog.markerLimit=active.browsingMap?std::max<size_t>(mapFeedLimit,active.windowDensity):mapFeedLimit;
                 satelliteTask=std::async(std::launch::async,&OrbitCatalog::poll,&orbitCatalog,center,orbitPath,config.hideStarlink,config.hideNorad);
             }
             auto status=sat.status(utc);
@@ -664,7 +673,10 @@ struct App {
             if(settings.window)SetForegroundWindow(settings.window);
         }
         if(mapping()){
-            if(activeMode!=config.mode)monitor.focus=Count;
+            if(activeMode!=config.mode){
+                monitor.focus=Count;board.requested=Count;model.layout.preview=Count;
+            }
+            if(readingWindow())worker.request(activeView(),displayId);
             activeMode=config.mode;
             monitor.refresh();web(true);update();
             return;
@@ -817,7 +829,7 @@ struct App {
         else if(cmd==Notice){
             auto module=GetModuleHandleW(nullptr);
             auto res=FindResourceW(module,MAKEINTRESOURCEW(2),RT_RCDATA);
-            wstring credits=L"NORAD@home   /   1.23.0   /   ZIPFX\n";
+            wstring credits=L"NORAD@home   /   1.24.0   /   ZIPFX\n";
             credits+=L"Independent project. No affiliation with or endorsement by NORAD.\n";
             credits+=L"github.com/ChrisToumanian/norad-at-home\n\n";
             credits+=config.tr(L"Weather by Open-Meteo.com");
@@ -902,9 +914,9 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
             if(a.mapping() && IsIconic(a.monitor.window) && !a.settings.window)return 0;
             a.web();
-            if(a.mapping()){a.update();return 0;}
+            if(a.mapping() && !a.monitor.readings){a.update();return 0;}
             // The clock row keeps ticking even when the desktop has no readings.
-            if(!a.hidden && a.config.anyReading())a.worker.request(a.config.active(),a.displayId);
+            if(!a.hidden && a.config.anyReading())a.worker.request(a.activeView(),a.displayId);
             else if(a.saver.window)a.saver.update(a.model,a.config.active());
         }else if(wp==SaveSoon)a.save();
         else if(wp==Fade)a.frame();
@@ -960,18 +972,24 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         case SaveWindow:a.rememberMapSize();break;
         case RefreshMap:
             a.rememberMapSize();
+            if(a.readingWindow())a.worker.request(a.activeView(),a.displayId);
             if(a.mapping()){a.web();a.update();}
             break;
-        case RedrawMap:if(a.mapping())a.draw();break;
+        case RedrawMap:
+            if(a.readingWindow())a.update();
+            else if(a.mapping())a.draw();
+            break;
         case ChangeDensity:
             a.config.windowDensity=std::clamp(int(lp),10,maxDensity);
             a.dirty=true;SetTimer(hwnd,SaveSoon,400,nullptr);
-            if(a.mapping())a.draw();
+            if(a.readingWindow())a.update();
+            else if(a.mapping())a.draw();
             break;
         case ChangeReading:case ChangeMode:
             if(wp==ChangeMode && lp>=0 && lp<ModeCount){
                 a.config.selectMode(Mode(lp));a.monitor.focus=Count;a.monitor.manual.selected={};
-            }else if(wp==ChangeReading && lp>=0 && lp<ReadingEnd && MapWindow::supports(Metric(lp))){
+            }else if(wp==ChangeReading && lp>=0 && lp<ReadingEnd && lp!=Count && lp!=EndMetric &&
+                     (a.monitor.readings || MapWindow::supports(Metric(lp)))){
                 auto id=Metric(lp);
                 a.config.setReading(id,!a.config.readingOn(id));
             }else break;

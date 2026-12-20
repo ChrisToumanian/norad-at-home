@@ -437,16 +437,14 @@ static int testInstruments(){
         {},
         {Cpu,Ram,Gpu,Disk,SystemInfo,Processes,Audio,Idle,Battery},
         {Temperatures,Fans,Vram,DiskIO,Health,Latency,Connectivity,TopApps,Spectrum,LocalAI},
-        {Rx,Tx,Adapter,Outages},
-        {Aircraft,Marine,FlightRestrictions,CruiseShips},
+        {Rx,Tx,Adapter,Outages,Cables},
+        {Aircraft,Marine,FlightRestrictions,CruiseShips,Rail,Road,TotalPlanes},
         {Repeater,Broadcast,RadioWx,HF,Aprs,Towers,HamPass},
-        {Satellites,SpaceWx,Iss,Moon,Sun,Planets,Asteroids,Meteors,TrainsSky,Daylight,Reentry,Voyager,Dsn,Juno,CrewStations,StarChart,Orbitals},
-        {Weather,Weekly,Quakes,Fires,Wildfires,Lightning,AirQuality,Radar,Volcano,Ocean,Tides,Alerts,Radiation,PollutionMap},
-        {TotalQuakes,TotalPlanes,TotalSats,Cables,Water},
-        {Rail,Road,Snow,Pressure,Stations,Metar},
+        {Satellites,SpaceWx,Iss,Moon,Sun,Planets,Asteroids,Meteors,TrainsSky,Daylight,Reentry,Voyager,Dsn,Juno,CrewStations,StarChart,Orbitals,TotalSats},
+        {Weather,Weekly,Quakes,Fires,Wildfires,Lightning,AirQuality,Radar,Volcano,Ocean,Tides,Alerts,Radiation,PollutionMap,TotalQuakes,Snow,Pressure,Stations,Metar},
         {Clock,LocalDate,Uptime,Zulu,Julian,GpsWeek,Sidereal,Locator,Declination,Position,Antipode,WorldTime,EventLog},
         {CpuWatts,GpuWatts,BatteryLife,Ups,PowerGrid,Renewables,PcPower,EnergyUse,PowerCost,PlugPower,
-            GenerationMix,GridCapacity,GridForecast,Plants,SolarPotential}
+            GenerationMix,GridCapacity,GridForecast,Plants,SolarPotential,Water}
     };
     CHECK(categories.size()==ModeCount);
     Config all;all.setAllReadings(true);CHECK(all.on(Towers));
@@ -592,7 +590,7 @@ static int testInstruments(){
         CHECK(data.count(Wildfires) && data.at(Wildfires).points.size()==6);
         auto& view=data.at(Wildfires);view.stamp=time;
         CHECK(view.points[0].fields[0].value==L"100" && view.points[0].fields[1].value==L"0%");
-        CHECK(view.points[2].fields[1].value==L"—" && view.points[3].fields[0].value==L"—");
+        CHECK(view.points[2].fields[1].value==L"—" && view.points[3].unmeasuredFire && view.points[3].fields[0].title==L"CONTAINED");
         CHECK(view.caution(time) && !view.caution(time+86400) && !view.event.empty());
         for(int i=1;i<=5;i++)CHECK(!view.caution(time+4*i));
         CHECK(getViews(Wildfires,c,time+15*86400,mock).empty());
@@ -749,7 +747,7 @@ $$EOE)";
     CHECK(shellyWatts(R"({"id":0,"apower":123.5})")==123.5);
     for(auto bad:{"{}",R"({"apower":-1})",R"({"apower":"10"})","broken"})CHECK(std::isnan(shellyWatts(bad)));
     {
-        Config energy;energy.selectMode(EnergyMode);energy.energyRate=.25;
+        Config energy;energy.selectMode(InfrastructureMode);energy.energyRate=.25;
         EnergyMeter meter;Series readings;
         auto path=settingsPath(false)+format(L".energy-test-%lu",GetCurrentProcessId());
         meter.load(path);

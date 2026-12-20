@@ -6,10 +6,13 @@ constexpr UINT mapEvent=WM_APP+31;
 enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, SaveWindow };
 
 // The tray owns the configuration and feeds. This window owns only its
-// navigation, transient focus and the renderer for the visible map.
+// navigation, transient focus and the renderer for the current view.
 struct MapWindow {
     HWND window=nullptr;
     WidgetMap map;
+    bool readings=false;
+    static Grid fitReadings(int w,int h,int dpi,int density,const Config& source);
+    Grid readingGrid() const;
     Metric focus=Count;
     ManualMap manual;
     static bool supports(Metric id);
@@ -23,6 +26,7 @@ struct MapWindow {
     void indicate(const ReadingSet& fetching,const ReadingSet& waiting,const Deadlines& times);
     static wstring estimate(const Config& c,Tick deadline,Tick utc);
 private:
+    std::unique_ptr<Surface> cards;
     struct Row { Mode group; Metric id; int y; };
     vector<Row> rows;
     std::bitset<ModeCount> expanded;

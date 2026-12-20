@@ -19,8 +19,25 @@ const wchar_t* Vessel::category() const {
     case 51:return L"RESCUE";
     case 52:return L"TUG";
     case 53:return L"TENDER";
+    case 55:return L"LAW ENFORCEMENT";
+    case 58:return L"MEDICAL";
     default:return nullptr;
     }
+}
+
+bool Vessel::emergencyService() const{
+    // AIS service types 51, 55 and 58 cover rescue, police and medical
+    // transport. A fireboat may instead identify itself by name.
+    if(type==51 || type==55 || type==58)return true;
+    if(call.empty() || (type>=60 && type<90))return false;
+    wstring name=call;
+    CharUpperBuffW(name.data(),DWORD(name.size()));
+    for(auto& ch:name)if(!iswalpha(ch))ch=L' ';
+    name=L" "+name+L" ";
+    for(auto word:{L" FIREBOAT ",L" FIRE BOAT ",L" FIRE RESCUE ",L" POLICE ",L" SHERIFF ",
+                   L" RESCUE ",L" COAST GUARD ",L" AMBULANCE ",L" PARAMEDIC "})
+        if(name.find(word)!=wstring::npos)return true;
+    return false;
 }
 
 vector<wstring> marineQueries(const Place& p){

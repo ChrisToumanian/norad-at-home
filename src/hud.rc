@@ -19,8 +19,8 @@ END
 14 RCDATA "Skins/Jet.json"
 15 RCDATA "third_party/maps/borders.bin"
 1 VERSIONINFO
-FILEVERSION 1,23,0,0
-PRODUCTVERSION 1,23,0,0
+FILEVERSION 1,24,0,0
+PRODUCTVERSION 1,24,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -29,9 +29,9 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "FileDescription", "NORAD@home\0"
-   VALUE "FileVersion", "1.23.0\0"
+   VALUE "FileVersion", "1.24.0\0"
    VALUE "ProductName", "NORAD@home\0"
-   VALUE "ProductVersion", "1.23.0\0"
+   VALUE "ProductVersion", "1.24.0\0"
    VALUE "OriginalFilename", "norad-at-home.exe\0"
   END
  END
