@@ -290,7 +290,7 @@ string sampleCruise(const wchar_t*,const wstring& path){
 }
 int testTrafficFeeds(){
     Config c;c.selectMode(TrafficMode);c.place={L"Origin",0,0};
-    CHECK(c.on(FlightRestrictions) && c.on(CruiseShips));
+    CHECK(c.on(FlightRestrictions) && c.on(Marine));
     const auto now=parseLaunchTime(L"2026-12-16T10:00:00Z");
     auto v=flightRestrictions(c.place,now,sampleTfr);
     CHECK(!v.offline && v.points.size()==10 && v.range==1000);
@@ -305,8 +305,51 @@ int testTrafficFeeds(){
     CHECK(v.range==250);
     updateRestrictions(v,now+86400+7200);CHECK(v.points.empty());
     auto ships=cruiseShips(c.place,now,sampleCruise);
-    CHECK(ships.points.size()==1 && ships.range==1000 && ships.points[0].name==L"LINER");
-    CHECK(ships.points[0].fields.size()==4 && ships.points[0].strength==35);
+    CHECK(ships.mapShips.size()==1 && ships.mapShips[0].call==L"LINER");
+    CHECK(ships.mapShips[0].glyph()==Glyph::Cruise && ships.mapShips[0].track==35);
+    CruiseService mix;mix.origin=c.place;mix.global=ships;mix.local.ok=true;
+    auto newer=ships.mapShips.front();newer.seen=now;newer.globalReport=false;newer.miles=3;
+    mix.local.include(newer);
+    Vessel tanker;tanker.type=80;tanker.miles=2;tanker.mmsi=123456789;tanker.seen=now;
+    mix.local.include(tanker);
+    auto markers=mix.combined(c.place,now,maxDensity);
+    CHECK(markers.mapShips.size()==2 && markers.mapShips.front().glyph()==Glyph::Tanker);
+    CHECK(markers.mapShips.back().miles==3 && markers.mapShips.back().glyph()==Glyph::Cruise);
+    CHECK(mix.combined(c.place,now+901,maxDensity).mapShips.empty());
+    mix.local={};
+    CHECK(mix.combined({L"Test port",0,11},now,maxDensity).mapShips.front().miles<.1);
+    // A distant liner shares the same density budget as a full local port.
+    tanker.call=L"LOCAL";tanker.speed=10;
+    for(int i=0;i<maxDensity;++i){
+        ++tanker.mmsi;tanker.miles=1.+i*.01;mix.local.include(tanker,maxDensity);
+    }
+    Model port;port.marine.select(c.place,false);
+    port.marine.feed=mix.combined(c.place,now,maxDensity);
+    CHECK(port.marine.feed.mapShips.size()==maxDensity && port.marine.feed.distantLiners.size()==1);
+    FullMapView harbor;harbor.windowed=true;harbor.resize(1280,800,0);
+    for(int density:{40,maxDensity})for(double miles:{50.,1500.}){
+        c.windowDensity=density;harbor.manual.miles=miles;
+        harbor.collect(port,c,now,1000);
+        CHECK(harbor.targets.size()==size_t(density));
+        CHECK((harbor.targets.back().item.glyph==Glyph::Cruise)==(miles>1000));
+    }
+    // Local park geometry must work without a network callback.
+    Config region;region.place={L"Murrieta",33.55391,-117.21392};
+    auto noWeb=[](const wchar_t*,const wstring&)->string{throw std::runtime_error("Parks made a network request");};
+    auto parkData=getViews(Parks,region,now,noWeb);
+    CHECK(parkData.count(Parks) && !parkData.at(Parks).points.empty());
+    auto& park=parkData.at(Parks).points.front();
+    CHECK(park.park && !park.park->outlines.empty() && park.miles<50);
+    auto hasPark=[&](const wstring& kind){
+        auto& area=parkData.at(Parks);
+        for(auto* list:{&area.points,&area.mapExtras})for(auto& p:*list)
+            if(p.subtitle==kind && p.park && !p.park->outlines.empty())return true;
+        return false;
+    };
+    CHECK(hasPark(L"State park"));
+    region.place={L"Tokyo",35.6895,139.6917};
+    parkData=getViews(Parks,region,now,noWeb);
+    CHECK(parkData.count(Parks) && hasPark(L"National park"));
     c.enabled.set(Aprs);
     auto aprsSample=[](const wchar_t*,const wstring& path)->string{
         if(path.find(L"w=-2&")!=wstring::npos)return R"({"stations":[
@@ -407,7 +450,7 @@ int testTrafficFeeds(){
     CHECK(local[Aprs].points[0].aprs->packet==L"TEST1>APRS:>Hello");
     CHECK(local[Aprs].points[1].aprs->text==L"Clear skies");
     auto bad=[](const wchar_t*,const wstring&){return string("\x1a\xff");};
-    CHECK(cruiseShips(c.place,now,bad).offline && flightRestrictions(c.place,now,bad).offline);
+    CHECK(!cruiseShips(c.place,now,bad).ok && flightRestrictions(c.place,now,bad).offline);
     return 0;
 }
 } // namespace
@@ -421,8 +464,8 @@ static int testInstruments(){
     CHECK(initial.place.name==L"Tokyo" && !initial.fahrenheit && !initial.tones && initial.priority);
     CHECK(initial.mode==AllMode && !initial.fullMap && initial.skin==Skin::Default);
     CHECK(initial.mask==(1u<<Count)-1 && initial.launches && initial.graph && initial.meter && initial.nowPlaying);
-    CHECK(initial.enabled.count()==std::size(channels)-18);
-    for(auto id:{Broadcast,Aprs,Metar,Towers,Repeater,Plants,TrainsSky,RadioWx,Stations,Ocean,Fires,Quakes,Lightning,Rail,Road,Water,FlightRestrictions,Outages})CHECK(!initial.on(id));
+    CHECK(initial.enabled.count()==std::size(channels)-19);
+    for(auto id:{Broadcast,Aprs,Metar,Towers,Repeater,Plants,TrainsSky,RadioWx,Stations,Ocean,Fires,Quakes,Lightning,Rail,Road,Water,FlightRestrictions,Outages,Parks})CHECK(!initial.on(id));
     for(auto id:{Spectrum,Latency,LocalAI,TopApps,Ups,PowerCost,PlugPower,BatteryLife})CHECK(initial.on(id));
     CHECK(c.on(Radar)&&c.on(Moon)&&c.on(Health));
     for(auto& spec:channels){
@@ -438,10 +481,10 @@ static int testInstruments(){
         {Cpu,Ram,Gpu,Disk,SystemInfo,Processes,Audio,Idle,Battery},
         {Temperatures,Fans,Vram,DiskIO,Health,Latency,Connectivity,TopApps,Spectrum,LocalAI},
         {Rx,Tx,Adapter,Outages,Cables},
-        {Aircraft,Marine,FlightRestrictions,CruiseShips,Rail,Road,TotalPlanes},
+        {Aircraft,Marine,FlightRestrictions,Rail,Road,TotalPlanes},
         {Repeater,Broadcast,RadioWx,HF,Aprs,Towers,HamPass},
         {Satellites,SpaceWx,Iss,Moon,Sun,Planets,Asteroids,Meteors,TrainsSky,Daylight,Reentry,Voyager,Dsn,Juno,CrewStations,StarChart,Orbitals,TotalSats},
-        {Weather,Weekly,Quakes,Fires,Wildfires,Lightning,AirQuality,Radar,Volcano,Ocean,Tides,Alerts,Radiation,PollutionMap,TotalQuakes,Snow,Pressure,Stations,Metar},
+        {Weather,Weekly,Quakes,Fires,Wildfires,Lightning,AirQuality,Radar,Volcano,Ocean,Tides,Alerts,Radiation,Parks,PollutionMap,TotalQuakes,Snow,Pressure,Stations,Metar},
         {Clock,LocalDate,Uptime,Zulu,Julian,GpsWeek,Sidereal,Locator,Declination,Position,Antipode,WorldTime,EventLog},
         {CpuWatts,GpuWatts,BatteryLife,Ups,PowerGrid,Renewables,PcPower,EnergyUse,PowerCost,PlugPower,
             GenerationMix,GridCapacity,GridForecast,Plants,SolarPotential,Water}

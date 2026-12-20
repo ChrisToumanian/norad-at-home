@@ -102,6 +102,7 @@ bool Layout::swapCompanions(){
 }
 
 void Model::shuffleOnce(const Config& c){
+    if(layout.grid.dashboard())return;
     // Move the sections already on screen, without advancing the reading
     // queue, releasing Hold, or restarting any automatic timers.
     auto rearrange=[&](auto& slots){
@@ -130,7 +131,7 @@ void Model::shuffleOnce(const Config& c){
 // compact readings are present. Keep the launch tracker's native rotation
 // when there are no extra bars and no explicit bar selection.
 bool Model::customBars(const Config& c) const{
-    if(c.fullMap || layout.grid.capacity()>1 || (layout.focus==Count && (layout.graph!=Count || layout.meter!=Count)))return true;
+    if(c.fullMap || layout.grid.dashboard() || layout.grid.capacity()>1 || (layout.focus==Count && (layout.graph!=Count || layout.meter!=Count)))return true;
     if(layout.preview!=Count && c.wideReading(layout.preview))return true;
     if(c.locks.any())for(int i=0;i<ReadingEnd;i++)
         if(c.locks[i] && c.wideReading(Metric(i)))return true;
@@ -201,10 +202,10 @@ void Model::chooseBars(const Config& c,Channels& used){
         else{offer(MeterBar);offer(GraphBar);}
     }
     for(auto id:sample.extraViews)if(compactInstrument(id))offer(id);
-    if(extra(auxiliary) && bars.size()+rotating.size()<capacity)offer(auxiliary);
+    if(!grid.dashboard() && extra(auxiliary) && bars.size()+rotating.size()<capacity)offer(auxiliary);
     // Spare lanes in a wide grid can show other active signals.
     for(auto id:{Cpu,Ram,Gpu,Rx,Tx,Processes,Idle,Audio,Battery})
-        if(c.wideReading(id) && bars.size()+rotating.size()<capacity)offer(id);
+        if(c.wideReading(id) && (grid.dashboard() || bars.size()+rotating.size()<capacity))offer(id);
     const size_t free=capacity-bars.size();
     layout.overflow=free && rotating.size()>free;
     if(layout.overflow){
@@ -262,6 +263,10 @@ void Model::readingDetails(Panel& p,const Config& c,Tick now) const {
                 return;
             }
             if(!pt.fields.empty())fields=pt.fields;
+            if(p.focus==Parks){
+                fields.push_back({L"DISTANCE",format(pt.miles<100?L"%.1f":L"%.0f",pt.miles),L"MI"});
+                fields.push_back({L"BEARING",format(L"%03u",unsigned(pt.bearing+.5)%360),L"°"});
+            }
             if(v.kind==Instrument::Map && pt.utc && (pt.utc<=viewUtc || pt.aprs) && fields.size()<4){
                 // An APRS sender's clock can be slightly ahead. Keep its
                 // sidebar reserved even if the comment is the only data.
@@ -334,7 +339,7 @@ void Model::arrange(const Config& c,Tick now){
     const auto& grid=layout.grid;
     cells.clear();bars.clear();layout.nextBar=Count;
     layout.details.clear();
-    if(grid.capacity()<=1){
+    if(grid.capacity()<=1 && !grid.dashboard()){
         if(layout.preview==Count || c.wideReading(layout.preview))
             for(int i=0;i<EndMetric;i++)if(c.locks[i] && !c.wideReading(Metric(i)) && c.on(Metric(i)) && (extra(Metric(i)) || layout.focus==Metric(i))){
                 layout.focus=Metric(i);break;
@@ -405,7 +410,12 @@ void Model::arrange(const Config& c,Tick now){
     sources.clear();
     for(const auto& p:cells)sources.push_back(p.focus);
     if(cells.empty())cells.emplace_back();
-    const bool keepPlacement=c.shuffle || layout.manuallyPlaced;
+    if(grid.dashboard()){
+        // Measure live panels, including the one-column window. Missing
+        // sensors should never leave empty rows above a rotating strip.
+        layout.grid.usedRows=(int(sources.size())+grid.columns-1)/grid.columns;
+    }
+    const bool keepPlacement=!grid.dashboard() && (c.shuffle || layout.manuallyPlaced);
     if(layout.order.size()!=cells.size() || !keepPlacement){
         layout.order.resize(cells.size());
         std::iota(layout.order.begin(),layout.order.end(),0);
@@ -467,7 +477,7 @@ void Model::arrange(const Config& c,Tick now){
     // same 13-unit gutter and anchor any unused area at the far edge.
     // A strip can move over a column independently. Keep each instrument
     // inside its own column in that case so its neighbor cannot overlap it.
-    if(grid.rows>1 || bars.empty())for(int first=0;first<int(cells.size());first+=grid.columns){
+    if(grid.dashboard() || grid.rows>1 || bars.empty())for(int first=0;first<int(cells.size());first+=grid.columns){
         float offset=0;
         for(int i=first;i<std::min(first+grid.columns,int(cells.size()));++i){
             auto& p=cells[i];
@@ -481,6 +491,7 @@ void Model::arrange(const Config& c,Tick now){
 }
 void Layout::arrangeStacks(bool shuffle){
     auto& stacks=grid.stacks;
+    if(grid.dashboard()){stacks.strips=0;return;}
     if(grid.rows==1){
         // One strip can sit on either side of its own instrument. Two
         // straddle it. Keep the choice stable between shuffle ticks.
@@ -576,8 +587,8 @@ bool Layout::update(const Config& c,const Sample& sample,Tick now,bool next) {
     }
     if(!contains(percent,meter))meter=percent.empty()?Count:percent.front();
     if(!contains(live,graph))graph=live.empty()?Count:live.front();
-    if(c.shuffle)manuallyPlaced=false;
-    else if(!manuallyPlaced){flip=bands=false;side.clear();reversed.fill(false);}
+    if(c.shuffle || grid.dashboard())manuallyPlaced=false;
+    if(!c.shuffle && !manuallyPlaced){flip=bands=false;side.clear();reversed.fill(false);}
     side.erase(std::remove_if(side.begin(),side.end(),[&](Metric id){return !contains(small,id);}),side.end());
     for(Metric id:{Ram,Disk,Rx,Tx,Cpu,Gpu,Battery,Audio,Processes,Idle})
         if(side.size()<4 && contains(small,id) && !contains(side,id))side.push_back(id);
@@ -586,7 +597,7 @@ bool Layout::update(const Config& c,const Sample& sample,Tick now,bool next) {
         settle(now);
     }
     if(held && !next) return false;
-    const bool expanded=grid.capacity()>1;
+    const bool expanded=grid.dashboard() || grid.capacity()>1;
     if(expanded && !next && now<quietUntil)return false;
     auto changed=[&](){
         if(expanded)quietUntil=now+std::min<Tick>(3000,delay(1));
@@ -611,7 +622,7 @@ bool Layout::update(const Config& c,const Sample& sample,Tick now,bool next) {
         if(expanded && !sources.empty()){
             pool.erase(std::remove_if(pool.begin(),pool.end(),[&](Metric id){return contains(sources,id);}),pool.end());
             if(pool.empty()){
-                if(next && order.size()>1){swapPair(order,true);return changed();}
+                if(next && !grid.dashboard() && order.size()>1){swapPair(order,true);return changed();}
                 return false;
             }
         }else if(pool.size()<2)return false;
@@ -624,9 +635,16 @@ bool Layout::update(const Config& c,const Sample& sample,Tick now,bool next) {
         focus=queue.back();queue.pop_back();
         return changed();
     }
-    if((expanded || !strips.empty()) && (c.shuffle || overflow) && now>=stripAt){
+    if(overflow && !strips.empty() && now>=stripAt){
+        ++overflowStep;
+        stripAt=now+Tick(c.switchSeconds)*1000;
+        return changed();
+    }
+    // Only waiting readings displace a dashboard slot. This also keeps
+    // the graph and meter from trading signals on their independent timers.
+    if(grid.dashboard())return false;
+    if((expanded || !strips.empty()) && c.shuffle && now>=stripAt){
         stripAt=now+delay(4+random(3));
-        if(overflow){++overflowStep;stripAt=now+Tick(c.switchSeconds)*1000;return changed();}
         if(stripOrder.size()>1){swapPair(stripOrder);return changed();}
     }
     if(c.shuffle && now>=moveAt){
@@ -841,6 +859,11 @@ void Grid::pack(const Model& m,const Config& c){
     usedRows=first.focus==Count && !waiting?0:single?1:std::min(rows,(int(layout.panels.size())+columns-1)/columns);
     lowerOnly=false;
     stacks.strips=0;
+    if(dashboard()){
+        usedBars=int(layout.strips.size());
+        if(first.focus==Count && usedBars)usedRows=0;
+        return;
+    }
     if(single && layout.strips.empty()){
         bool meter=layout.meter!=Count;
         bool strip=m.strip.visible() || (m.showSong && m.sample.song.available()) ||

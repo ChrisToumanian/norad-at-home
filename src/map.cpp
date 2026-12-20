@@ -288,9 +288,9 @@ void pollutionRaster(MapLayer& map,const AirField& field,int w,int h,int halfWid
 }
 
 bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int extraWidth,
-                       std::shared_ptr<const AirField> air,int viewW,int viewH,bool globe,bool wire,bool pixelMap){
+                       std::shared_ptr<const AirField> air,int viewW,int viewH,bool globe,bool wire,bool pixelMap,unsigned networks){
     using namespace Gdiplus;
-    static const Atlas atlas,context(9,"GEO1"),admin(15,"ADM1");
+    static const Atlas atlas,context(9,"GEO1"),admin(15,"ADM1"),routes(16,"NET1"),shipping(17,"SEA1");
     if(!atlas.data || !place.valid() || miles<1 || cell<1)return false;
     // The larger viewport keeps the same geographic range and aspect
     // ratio around the observer, including the extra area at each side.
@@ -301,7 +301,8 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
     const int halfHeight=wall?viewH/2:(air?82:satellite?47:54)+extraHalf;
     const int resolution=wall?320:std::min(cell,960);
     const int w=std::max(1,MulDiv(2*halfWidth,resolution,320)),h=std::max(1,MulDiv(halfHeight*2,resolution,320));
-    if(!globe && width==w && height==h && lat==place.lat && lon==place.lon && range==miles && air==airField && outlines==wire && scope==pixelMap)return true;
+    if(!globe && width==w && height==h && lat==place.lat && lon==place.lon && range==miles && air==airField && outlines==wire && scope==pixelMap && transport==networks)return true;
+    transport=networks;
     scope=pixelMap;
     outlines=wire;
     range=0;cities.clear();regions.clear();summits.clear();lookouts.clear();airports.clear();
@@ -325,6 +326,10 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
         for(int col=0;col<cols;++col){
             if(a+b*dx[col]<bound)continue;
             if(miles<=1500 && (!air || wall) && context.data)detail.add(context.tile(row*cols+col),row,col);
+            if((networks&Shipping) && shipping.data && miles<(wall?3600:1150) && (!air || wall))
+                detail.addTransport(shipping.tile(row*cols+col),row,col,true);
+            if(networks && routes.data && miles<(wall?950:350) && (!air || wall))
+                detail.addTransport(routes.tile(row*cols+col),row,col);
             int west=col*step-180;
             if(admin.data && (!air || wall) &&
                !borders.add(admin.tile(row*cols+col),project,south,west,*this,halfWidth,halfHeight))return false;
@@ -347,6 +352,7 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
     canvas.Clear(wire?Color(0,0,0,0):wall?Color(5,30,46):Color(54,25,108,156));
     canvas.TranslateTransform(w*.5f,h*.5f);
     canvas.ScaleTransform(w/(2.f*halfWidth),h/(2.f*halfHeight));
+    detail.drawSea(canvas);
     if(!wire && coast.land.GetPointCount()){
         canvas.SetCompositingMode(CompositingModeSourceCopy);
         SolidBrush clear(wall?Color(Context::landColor):Color(0,0,0,0));

@@ -1,3 +1,4 @@
+#include "vector-tile.hpp"
 #include "instruments.hpp"
 #include <set>
 
@@ -9,37 +10,8 @@ namespace {
 constexpr unsigned fleet[]{
 #include "cruise-mmsi.inc"
 };
-bool varint(string_view& data,uint64_t& value){
-    value=0;
-    for(int i=0;i<64 && !data.empty();i+=7){
-        auto b=static_cast<unsigned char>(data.front());data.remove_prefix(1);
-        if(i==63 && b>1)return false;
-        value|=uint64_t(b&127)<<i;
-        if(!(b&128))return true;
-    }
-    return false;
-}
-template<class F> bool fields(string_view data,F consume){
-    while(!data.empty()){
-        uint64_t tag=0,n=0;
-        if(!varint(data,tag) || tag<8 || tag>UINT32_MAX)return false;
-        if((tag&7)==0){
-            if(!varint(data,n))return false;
-            consume(unsigned(tag),n,string_view{});
-        }else{
-            switch(tag&7){
-            case 1:n=8;break;
-            case 2:if(!varint(data,n))return false;break;
-            case 5:n=4;break;
-            default:return false;
-            }
-            if(n>data.size())return false;
-            consume(unsigned(tag),0,data.substr(0,size_t(n)));
-            data.remove_prefix(size_t(n));
-        }
-    }
-    return true;
-}
+using mvt::fields;
+using mvt::varint;
 struct Value {string_view text;uint64_t number=0;};
 bool readLayer(string_view layer,std::set<unsigned>& ids){
     vector<string_view> keys,features;
@@ -83,10 +55,12 @@ bool cruiseIds(string_view tile,std::set<unsigned>& ids){
 }
 } // namespace
 
-Instrument cruiseShips(const Place& place,Tick utc,Load get){
+bool cruiseMmsi(unsigned id){return std::binary_search(std::begin(fleet),std::end(fleet),id);}
+
+MarineFeed cruiseShips(const Place& place,Tick utc,Load get){
     if(!place.valid())return {};
     constexpr auto host=L"ais.openwaters.io";
-    auto failure=[](){Instrument v;v.offline=true;v.headline=L"Feed unavailable";return v;};
+    auto failure=[](){return MarineFeed{};};
     // The four world quadrants avoid sending the observer's location. A ship
     // near a tile edge can appear more than once. Deduplicate before lookup.
     std::set<unsigned> ids;
@@ -114,25 +88,80 @@ Instrument cruiseShips(const Place& place,Tick utc,Load get){
         auto part=parseCruiseReports(body,place,utc,group);
         if(!part.ok)break;
         report.ok=true;
-        for(const auto& ship:part.mapShips)report.include(ship);
+        for(auto& ship:part.mapShips){ship.globalReport=true;report.include(ship,maxDensity);}
     }
     if(!ids.empty() && !report.ok)return failure();
-    Instrument result;result.kind=Instrument::Map;
-    for(const auto& ship:report.mapShips){
-        Contact pt;
-        pt.name=ship.call;pt.miles=ship.miles;pt.bearing=ship.bearing;
-        pt.strength=ship.track>=0?ship.track:ship.heading;
-        pt.trackId=ship.mmsi;pt.utc=ship.seen;pt.speedKt=ship.stationary?0:ship.speed;
-        pt.fields.push_back({L"MMSI",format(L"%09u",ship.mmsi),L""});
-        if(ship.speed>=0)pt.fields.push_back({L"SPEED",format(L"%.1f",ship.speed),L"KT"});
-        if(pt.strength>=0)pt.fields.push_back({ship.track>=0?L"COURSE":L"HEADING",format(L"%03d",int(pt.strength+.5)%360),L"°"});
-        if(ship.length)pt.fields.push_back({L"LENGTH",std::to_wstring(ship.length),L"m"});
-        (result.points.size()<mapHighlightLimit?result.points:result.mapExtras).push_back(std::move(pt));
+    report.ok=true; // A valid empty survey clears old cruise reports.
+    return report;
+}
+
+MarineFeed CruiseService::combined(const Place& center,Tick utc,size_t limit) const{
+    MarineFeed result;
+    result.ok=local.ok;
+    result.retrySeconds=local.retrySeconds;
+    // Choose the freshest report per MMSI before sorting and applying
+    // density. A vessel entering the local box keeps its selection and trail.
+    std::map<unsigned,const Vessel*> ships;
+    if(global.ok)for(auto& ship:global.mapShips)
+        if(ship.seen+900>=utc)ships[ship.mmsi]=&ship;
+    auto collect=[&](const vector<Vessel>& list){
+        for(auto& ship:list){
+            if(ship.seen && ship.seen+900<utc)continue;
+            auto& candidate=ships[ship.mmsi];
+            if(!candidate || candidate->seen<=ship.seen)candidate=&ship;
+        }
+    };
+    collect(local.mapShips);collect(local.mapMoving);
+    for(const auto& [id,ship]:ships){
+        Vessel v=*ship;
+        if(v.globalReport)relocateReport(origin,center,v.miles,v.bearing);
+        result.include(v,limit);
     }
-    if(!result.points.empty()){
-        double distance=result.points.back().miles;
-        result.range=distance>500?std::ceil(distance/250)*250:std::max(50.,distance);
+    if(limit==maxDensity && result.mapShips.size()==limit){
+        // Keep the overflow separate so a zoom can reveal a distant ship
+        // without another network call or reducing the local request size.
+        for(const auto& [id,ship]:ships){
+            if(ship->glyph()!=Glyph::Cruise)continue;
+            if(std::any_of(result.mapShips.begin(),result.mapShips.end(),
+                [id](const Vessel& v){return id==v.mmsi;}))continue;
+            Vessel v=*ship;
+            if(v.globalReport)relocateReport(origin,center,v.miles,v.bearing);
+            result.distantLiners.push_back(std::move(v));
+        }
     }
+    // The compact panel stays local whenever nearby vessels are available.
+    // The interactive map keeps the wider sample as well.
+    for(auto* list:{&result.nearest,&result.moving})if(!list->empty() && list->front().miles<=MarineGrid::radius)
+        list->erase(std::remove_if(list->begin(),list->end(),[](const Vessel& v){
+            return v.miles>MarineGrid::radius;
+        }),list->end());
+    if(!ships.empty())result.ok=true;
     return result;
+}
+
+void CruiseService::update(MarineGrid& sea,Tick now,bool showing,bool localChanged,size_t limit){
+    bool changed=localChanged;
+    if(localChanged){
+        local=std::move(sea.feed);
+        localCenter=sea.center;
+    }else if(localCenter.lat!=sea.center.lat || localCenter.lon!=sea.center.lon){
+        local={};localCenter=sea.center;changed=true;
+    }
+    if(pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        MarineFeed response;
+        try{response=pending.get();}catch(...){}
+        if(response.ok){global=std::move(response);origin=requested;}
+        changed=true;
+    }
+    if(changed && sea.center.valid()){
+        sea.feed=combined(sea.center,utcSeconds(),limit);
+        if(sea.index>=sea.ships().size())sea.index=0;
+    }
+    if(showing && sea.center.valid() && !pending.valid() && now>=next && now>=sea.blockedUntil){
+        requested=sea.center;
+        next=now+MarineGrid::interval;
+        try{pending=std::async(std::launch::async,cruiseShips,requested,utcSeconds(),downloadFeed);}
+        catch(...){}
+    }
 }
 } // namespace hud

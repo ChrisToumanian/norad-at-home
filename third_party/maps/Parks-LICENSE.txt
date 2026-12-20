@@ -1,0 +1,15 @@
+NORAD@home simplified park database, parks.bin
+© OpenStreetMap contributors https://www.openstreetmap.org/copyright
+Source via OpenFreeMap https://openfreemap.org/
+© OpenMapTiles https://openmaptiles.org/ (schema CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+The park database, including this adaptation, is made available under
+the Open Database License 1.0 (ODbL).
+https://opendatacommons.org/licenses/odbl/1-0/
+
+Snapshot 20261214_190122_pt. The NORAD@home project extracted park
+polygons, retained localized names and regrouped overlapping features.
+The database and build instructions are in third_party/maps and
+tools/pack-parks.mjs in the corresponding source distribution.
+https://github.com/ChrisToumanian/norad-at-home/tree/main/third_party/maps

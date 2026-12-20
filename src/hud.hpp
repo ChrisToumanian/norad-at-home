@@ -34,7 +34,7 @@ template<typename... Args> wstring format(const wchar_t* pattern, Args... args) 
 }
 
 enum Metric { Cpu, Ram, Disk, Rx, Tx, Gpu, Battery, Processes, Audio, Idle, Clock, Uptime, Weather, SystemInfo, Weekly, Aircraft, Satellites, LocalDate, Temperatures, Fans, Adapter, Marine, Count,
-    Repeater, Broadcast, RadioWx, HF, Aprs, Towers, HamPass, SpaceWx, Quakes, Fires, Wildfires, Lightning, AirQuality, Radar, Volcano, Ocean, Tides, Alerts, Radiation, Iss, Moon, Sun, Planets, Asteroids, Meteors, TrainsSky, Daylight, Reentry, Voyager, Dsn, Juno, CrewStations, StarChart, Vram, GpuWatts, CpuWatts, DiskIO, Health, Latency, Connectivity, TopApps, Spectrum, BatteryLife, LocalAI, Ups, TotalQuakes, TotalPlanes, TotalSats, Outages, Cables, PowerGrid, Renewables, Water, Rail, Road, Snow, Pressure, Stations, Metar, Zulu, Julian, GpsWeek, Sidereal, Locator, Declination, Position, Antipode, WorldTime, EventLog, PcPower, EnergyUse, PowerCost, PlugPower, GenerationMix, GridCapacity, GridForecast, Plants, SolarPotential, FlightRestrictions, CruiseShips, PollutionMap, Orbitals, EndMetric,
+    Repeater, Broadcast, RadioWx, HF, Aprs, Towers, HamPass, SpaceWx, Quakes, Fires, Wildfires, Lightning, AirQuality, Radar, Volcano, Ocean, Tides, Alerts, Radiation, Iss, Moon, Sun, Planets, Asteroids, Meteors, TrainsSky, Daylight, Reentry, Voyager, Dsn, Juno, CrewStations, StarChart, Vram, GpuWatts, CpuWatts, DiskIO, Health, Latency, Connectivity, TopApps, Spectrum, BatteryLife, LocalAI, Ups, TotalQuakes, TotalPlanes, TotalSats, Outages, Cables, PowerGrid, Renewables, Water, Rail, Road, Snow, Pressure, Stations, Metar, Zulu, Julian, GpsWeek, Sidereal, Locator, Declination, Position, Antipode, WorldTime, EventLog, PcPower, EnergyUse, PowerCost, PlugPower, GenerationMix, GridCapacity, GridForecast, Plants, SolarPotential, FlightRestrictions, Parks, PollutionMap, Orbitals, EndMetric,
     // Non-sensor rows in Readings. Keep outside the sampled metric arrays.
     LaunchBar, MusicBar, MeterBar, GraphBar, ReadingEnd };
 constexpr unsigned bit(Metric m) { return m<Count?1u << m:0; }
@@ -103,7 +103,7 @@ inline constexpr Channel channels[]{
     {PowerGrid,L"Grid load",PowerGrid,InfrastructureGroup,L"California ISO",900},
     {Renewables,L"Renewables",PowerGrid,InfrastructureGroup,L"California ISO",900},
     {Water,L"Reservoirs",Water,InfrastructureGroup,L"California DWR",21600},
-    {Rail,L"Passenger trains",Rail,TrafficGroup,L"Amtraker • USA",300},
+    {Rail,L"Trains",Rail,TrafficGroup,L"Amtraker / Fintraffic",300},
     {Road,L"Highway traffic",Road,TrafficGroup,L"CHP USA",600},
     {Snow,L"Snowpack",Snow,EarthGroup,L"Open-Meteo",3600},
     {Pressure,L"Air pressure",Snow,EarthGroup,L"Open-Meteo",3600},
@@ -129,7 +129,7 @@ inline constexpr Channel channels[]{
     {Plants,L"Power plants",Plants,InfrastructureGroup,L"WRI 2021",86400},
     {SolarPotential,L"Solar potential",Snow,InfrastructureGroup,L"Open-Meteo",3600},
     {FlightRestrictions,L"Flight restrictions",FlightRestrictions,TrafficGroup,L"FAA TFR",300},
-    {CruiseShips,L"Cruise ships",CruiseShips,TrafficGroup,L"Open Waters AIS",300},
+    {Parks,L"Parks",Parks,EarthGroup,L"OpenStreetMap",86400},
     {PollutionMap,L"Air pollution map",PollutionMap,EarthGroup,L"CAMS / Open-Meteo",3600},
     {Orbitals,L"Orbitals",CrewStations,SpaceGroup,L"CelesTrak / SGP4",1},
 };
@@ -296,6 +296,7 @@ struct Config {
     unsigned windowGroups=0;
     // Only copies sent to the interactive map and its feed workers use these flags.
     bool browsingMap=false,mapPanned=false;
+    double windowRadius=50; // Current search area, independent of the saved location.
     size_t extraCapacity()const{return browsingMap?maxDensity:0;}
     int mapHighlights=int(mapHighlightLimit);
     size_t mapStopLimit() const {return size_t(std::clamp(mapHighlights,1,int(mapFeedLimit)));}
@@ -353,6 +354,9 @@ Report parseWeather(const std::string& body);
 
 // Highlight a small set, keeping the rest of the reports as map context.
 enum class AirPriority {Routine,Government,FireService,Fire};
+// Traffic symbols use the reported aircraft category or AIS ship type.
+enum class Glyph : uint8_t { Generic, Prop, Twin, Jet, Airliner, Rotor, Glider, Fighter,
+    Cargo, Tanker, Yacht, Sail, Fishing, Tug, Ferry, Cruise, Patrol, Train };
 struct Flight {
     wstring call;
     double miles=0,bearing=0,track=-1;
@@ -361,6 +365,10 @@ struct Flight {
     AirPriority priority=AirPriority::Routine;
     wstring role{},airframe{},typeCode{};
     bool government=false;
+    Glyph glyph=Glyph::Generic;
+    wstring registration{},squawk{},category{};
+    std::optional<int> airspeed{},selectedAltitude{};
+    void classify();
     bool emergencyService() const;
     void identify(wstring owner,wstring model,wstring code,bool military);
     wstring description(const Config& c,bool compact=false) const;
@@ -412,6 +420,12 @@ struct Vessel {
     int length=0,type=0;
     bool stationary=false;
     Tick seen=0;
+    int beam=0,nav=-1;
+    double draught=0;
+    unsigned imo=0;
+    wstring destination{},eta{},flag{},callsign{};
+    bool globalReport=false;
+    Glyph glyph() const;
     const wchar_t* category() const;
     bool emergencyService() const;
 };
@@ -420,6 +434,8 @@ struct MarineFeed {
     bool ok=false;
     unsigned retrySeconds=0;
     vector<Vessel> mapShips{},mapMoving{};
+    // Worldwide reports beyond the nearest set, available for a wider viewport.
+    vector<Vessel> distantLiners{};
     void include(const Vessel& ship,size_t capacity=mapFeedLimit);
 };
 struct MarineGrid {
@@ -439,9 +455,10 @@ struct MarineGrid {
     void advance(Tick now,bool entering);
     const wchar_t* status(Tick now) const;
 };
-vector<wstring> marineQueries(const Place& center);
+int marineRadius(const Place& center,double miles);
+vector<wstring> marineQueries(const Place& center,int radius=MarineGrid::radius);
 MarineFeed parseMarine(const std::string& body,const Place& center,Tick utc,size_t capacity=mapFeedLimit);
-MarineFeed fetchMapMarine(Place center,size_t capacity);
+MarineFeed fetchMapMarine(Place center,size_t capacity,int radius=MarineGrid::radius);
 MarineFeed fetchMarine(Place center);
 
 struct Satellite {
@@ -611,6 +628,10 @@ struct DsnLink {
     bool receiving=false,transmitting=false;
     vector<double> history;
 };
+struct MapShape {
+    struct Point { float east,north; }; // Miles from the current map center.
+    vector<vector<Point>> outlines;
+};
 struct FlightArea;
 struct AprsReport;
 struct Contact {
@@ -620,6 +641,7 @@ struct Contact {
     Tick utc=0,subtitleAt=0,cautionUntil=0;
     bool withDate=false;
     std::shared_ptr<const FlightArea> restriction{};
+    std::shared_ptr<const MapShape> park{};
     std::shared_ptr<const AprsReport> aprs{};
     // Feed identity and reported speed for the full map. A negative speed
     // is unknown and zero indicates a stationary report.
@@ -628,8 +650,16 @@ struct Contact {
     wstring incidentId{};
     AirPriority airPriority=AirPriority::Routine;
     bool responder=false,unmeasuredFire=false;
+    Glyph glyph=Glyph::Generic;
+    double course=-1;
+    vector<FieldValue> extraFields{};
+    void more(wstring key,wstring value,wstring unit={}){
+        if(!value.empty() && extraFields.size()<20)
+            extraFields.push_back({std::move(key),std::move(value),std::move(unit)});
+    }
     wstring description(const Config& c) const {return subtitleAt?c.timeLabel(subtitleAt,withDate):c.tr(subtitle);}
 };
+void shipDetails(Contact& point,const Vessel& vessel);
 struct JovianView;
 struct StationView;
 struct StarView;
@@ -742,13 +772,21 @@ struct Grid {
     int usedRows=-1,usedBars=-1;
     bool lowerOnly=false;
     void pack(const Model& model,const Config& active);
-    int lanes() const {return rows==1?2:std::max(rows-1,(4+columns-1)/columns);}
+    // The Readings window has a fixed vertical budget in 320-unit cells.
+    // Reclaim unused instrument rows for bars before rotating any of them.
+    int dashboardHeight=0;
+    bool dashboard() const {return dashboardHeight>0;}
+    int lanes() const {
+        if(dashboard())return std::max(0,(dashboardHeight-8-176*bodyRows())/50);
+        return rows==1?2:std::max(rows-1,(4+columns-1)/columns);
+    }
     int bodyRows() const {return usedRows<0?rows:usedRows;}
     int stripRows(int col=0) const {
         if(usedBars<0)return lanes();
         return (usedBars+columns-1-(stacks.strips?col:0))/columns;
     }
     int beforeLane(int lane,int col) const {
+        if(dashboard())return 0;
         if(stacks.strips)return stacks.before[col][lane];
         // A partially filled lane belongs at the edge, never between two
         // rows that must stay aligned across column boundaries.
@@ -759,20 +797,21 @@ struct Grid {
         return stripRows(col)>0 && (stacks.strips?beforeLane(0,col)==0:!lowerOnly);
     }
     int laneTop(int lane,int col=0) const {
-        if(rows==1)return !lane && topStrip(col)?0:bodyTop(0,col)+bodyRows()*176;
+        if(rows==1 && !dashboard())return !lane && topStrip(col)?0:bodyTop(0,col)+bodyRows()*176;
         return 8+176*beforeLane(lane,col)+50*lane;
     }
     int laneBottom(int lane,int col=0) const {
-        return laneTop(lane,col)+(rows==1?(!lane && topStrip(col)?53:46):50);
+        return laneTop(lane,col)+(rows==1 && !dashboard()?(!lane && topStrip(col)?53:46):50);
     }
     int bodyTop(int row,int col=0) const {
+        if(dashboard())return 8+50*stripRows()+176*row;
         if(rows==1)return topStrip(col)?53:8;
         int y=8+row*176;
         for(int i=0;i<stripRows(col) && beforeLane(i,col)<=row;++i)y+=50;
         return y;
     }
     int columnEnd(int col) const {
-        if(rows==1)return bodyTop(0,col)+176*bodyRows()+(stripRows(col)>int(topStrip(col))?46:0);
+        if(rows==1 && !dashboard())return bodyTop(0,col)+176*bodyRows()+(stripRows(col)>int(topStrip(col))?46:0);
         return 8+176*bodyRows()+50*stripRows(col);
     }
     int contentBottom() const {
@@ -782,7 +821,7 @@ struct Grid {
     }
     int px(int logical) const {return MulDiv(logical,cell,320);}
     int visibleHeight() const {return px(contentBottom());}
-    int height() const {return px(rows==1?275:8+176*rows+50*lanes());}
+    int height() const {return px(dashboard()?dashboardHeight:rows==1?275:8+176*rows+50*lanes());}
     int capacity() const {return columns*rows;}
     POINT origin(int index) const {
         int x=index%columns,y=index/columns;
@@ -898,9 +937,16 @@ struct MapLayer {
     int width=0,height=0,range=0;
     double lat=0,lon=0;
     bool outlines=false,scope=false;
+    // Key the base map and the drag preview by the same transport switches.
+    enum {RailLines=1, Highways=2, Shipping=4, HideRoads=8};
+    unsigned transport=0;
+    static unsigned layers(const Config& c){
+        return (c.on(Rail)?RailLines:0) | (c.on(Road)?Highways:c.browsingMap?HideRoads:0) |
+               (c.on(Marine)?Shipping:0);
+    }
     std::shared_ptr<const AirField> airField;
     bool prepare(const Place& place,int miles,int cell,bool satellite,int extraWidth=0,
-                 std::shared_ptr<const AirField> air={},int viewW=0,int viewH=0,bool globe=false,bool wire=false,bool pixelMap=false);
+                 std::shared_ptr<const AirField> air={},int viewW=0,int viewH=0,bool globe=false,bool wire=false,bool pixelMap=false,unsigned networks=0);
 };
 // Small animated accents live above the sampled image. Coordinates are
 // physical pixels in the desktop DIB or in the unprojected screensaver wall.

@@ -40,6 +40,7 @@ bool parseSkin(const string& json,Skin& result){
     };
     const char* arrangements[]={"stack","track","vector","orbit","levels","plate","forecast"};
     auto reader=[](const wstring& name){
+        if(name==L"Passenger trains")return Rail;
         for(int i=0;i<EndMetric;i++)if(i!=Count && name==(i<Count?names[i]:channel(Metric(i)).name))return Metric(i);
         return Count;
     };

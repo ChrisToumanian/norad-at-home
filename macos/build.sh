@@ -22,7 +22,7 @@ cp third_party/sgp4/LICENSE "$resources/SGP4.txt"
 cp LICENSE "$resources/"
 cp third_party/astronomy/LICENSE "$resources/Astronomy.txt"
 cp third_party/sky/LICENSE "$resources/Sky.txt"
-cp third_party/picojson-LICENSE.txt "$resources/"
+cp third_party/picojson-LICENSE.txt third_party/maps/SeaRoute-LICENSE.txt third_party/maps/Parks-LICENSE.txt "$resources/"
 # Keep objects outside the bundle. Never link stale objects from previous builds.
 clang $ARCH_FLAGS -O2 -std=c11 -c third_party/astronomy/astronomy.c -o build/obj/astronomy.o
 sources=(macos/*.mm src/{aircraft,cooling,cruises,dsn,restrictions,data,energy,ephemeris,feeds,full-map,instruments,juno,language,launch,layout,map,marine,receivers,render,satellites,screensaver,stations}.cpp)

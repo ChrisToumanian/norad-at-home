@@ -111,6 +111,30 @@ int previews(){
     m.update(c,sample,now);
     assert(wall->render(m,c,1920,1080,utc,now));
     save("map",{wall->pixels.data(),wall->width,wall->height},true);
+
+    // Exercise the installed bundle, including offline maps, on both Mac CPUs.
+    assert(mac::resource(16).substr(0,4)=="NET1");
+    assert(mac::resource(17).substr(0,4)=="SEA1");
+    {
+        Config parks=c;
+        parks.setAllReadings(false);
+        parks.setReading(Parks,true);
+        parks.place={L"Murrieta",33.55391,-117.21392};
+        auto scene=std::make_unique<Model>();
+        scene->instruments=getViews(Parks,parks,utc,[](const wchar_t*,const wstring&)->string{
+            assert(false && "Parks should work offline");
+            return {};
+        });
+        auto& area=scene->instruments.at(Parks);
+        assert(!area.points.empty());
+        auto& closest=area.points.front();
+        assert(closest.miles<50 && closest.park && !closest.park->outlines.empty());
+        scene->layout.grid=SaverFrame::gridFor(1920,1080);
+        scene->update(parks,sample,now);
+        auto parkWall=std::make_unique<SaverFrame>();
+        assert(parkWall->render(*scene,parks,1920,1080,utc,now));
+        save("parks",{parkWall->pixels.data(),parkWall->width,parkWall->height},true);
+    }
     c.fullMap=false;
     for(auto id:{StarChart,Moon,Sun,Daylight,Planets,WorldTime,Julian,GpsWeek,Sidereal,SystemInfo})c.setReading(id,true);
     c.skin=Skin::Evangelion;c.color=c.skinPrimary();

@@ -8,8 +8,27 @@ constexpr double deg=3.14159265358979323846/180.;
 using std::string;
 using std::string_view;
 using Load=string (*)(const wchar_t*,const wstring&);
+// A fixed, read-only request. The rail provider needs no local coordinates.
+inline constexpr char railQuery[]=R"({"query":"{currentlyRunningTrains{trainNumber departureDate trainType{name trainCategory{name}} operator{shortCode} trainLocations(orderBy:{timestamp:DESCENDING},take:2){speed timestamp location}}}"})";
+inline bool finnishRail(const Place& p){return p.lat>=57 && p.lat<=72.5 && p.lon>=15 && p.lon<=37;}
+inline bool northAmericanRail(const Place& p){return p.lon>=-170 && p.lon<=-50 && p.lat>=22 && p.lat<=65;}
+// A public number repeats each day. Prefix the service with the operator
+// and date so another day's train cannot inherit this run's trail.
+inline unsigned railId(const wstring& run){
+    unsigned value=0;
+    for(auto ch:run)value=value*131+unsigned(ch);
+    return run.empty()?0:value?value:1;
+}
 string downloadFeed(const wchar_t* host,const wstring& path);
+string downloadLookup(const wchar_t* host,const wstring& path,unsigned& retry);
 void recordReceipt(std::wstring_view host,std::wstring_view path,size_t bytes);
+struct RegistryFacts {
+    vector<FieldValue> fields;
+    wstring source;
+    unsigned retry=0;
+};
+RegistryFacts lookupFacts(Metric type,unsigned track,Load get=downloadFeed);
+bool cruiseMmsi(unsigned id);
 wstring fromBytes(string_view s);
 wstring remaining(Tick t,Tick utc);
 double bearingTo(const Place& p,double lat,double lon);
@@ -131,10 +150,8 @@ struct EnergyMeter {
 };
 double shellyWatts(const string& json);
 Instrument powerPlants(const Place& place,size_t capacity=0);
-struct FlightArea {
+struct FlightArea : MapShape {
     struct Window { Tick start,end; };
-    struct Point { float east,north; }; // Miles from the configured location.
-    vector<vector<Point>> outlines;
     vector<Window> windows;
     wstring id,altitude;
     const Window* next(Tick utc) const {
@@ -143,7 +160,17 @@ struct FlightArea {
     }
 };
 MarineFeed parseCruiseReports(const string& body,const Place& center,Tick utc,const vector<unsigned>& ids);
-Instrument cruiseShips(const Place& place,Tick utc,Load get);
+MarineFeed cruiseShips(const Place& place,Tick utc,Load get=downloadFeed);
+// The local box follows the camera. The passenger snapshot is global and
+// remains usable while panning, so its timer is independent of local AIS.
+struct CruiseService {
+    std::future<MarineFeed> pending;
+    MarineFeed local,global;
+    Place requested,origin,localCenter;
+    Tick next=0;
+    void update(MarineGrid& sea,Tick now,bool showing,bool localChanged,size_t limit);
+    MarineFeed combined(const Place& center,Tick utc,size_t limit) const;
+};
 Instrument flightRestrictions(const Place& place,Tick utc,Load get);
 void updateRestrictions(Instrument& v,Tick utc);
 struct LocalReader {
@@ -191,6 +218,9 @@ struct Instruments {
     Place place;
     bool panned=false;
     ReadingSet mapFeeds,waitingForArea,loadingLayers,failedRequests;
+    double nearParkRange=0;
+    Language parkLanguage=Language::English;
+    bool parkWindow=false;
     std::array<std::pair<double,double>,EndMetric> requestCenters{};
     ReadingSet waitingOnMap(const Config& c)const;
     std::array<Tick,EndMetric> lastRequest{};

@@ -3,7 +3,7 @@
 
 namespace hud {
 constexpr UINT mapEvent=WM_APP+31;
-enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, SaveWindow };
+enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, SaveWindow, ToggleGroup };
 
 // The tray owns the configuration and feeds. This window owns only its
 // navigation, transient focus and the renderer for the current view.
@@ -16,6 +16,7 @@ struct MapWindow {
     Metric focus=Count;
     ManualMap manual;
     static bool supports(Metric id);
+    void toggleGroup(Config& config,Mode group);
     Config selection(const Config& prefs) const;
     bool open(HWND host,const Config& prefs,const RECT& work);
     bool rememberSize(Config& config) const;
@@ -23,7 +24,8 @@ struct MapWindow {
     void submit(const Model& model,const Config& active);
     void refresh();
     using Deadlines=std::array<Tick,ReadingEnd>;
-    void indicate(const ReadingSet& fetching,const ReadingSet& waiting,const Deadlines& times);
+    void indicate(ReadingSet fetching,ReadingSet waiting,Deadlines times);
+    static wstring sources(Metric id);
     static wstring estimate(const Config& c,Tick deadline,Tick utc);
 private:
     std::unique_ptr<Surface> cards;
@@ -33,6 +35,15 @@ private:
     ReadingSet fetching,waiting;
     Deadlines deadlines{};
     bool clockHover=false;
+    using FactKey=std::pair<Metric,unsigned>;
+    struct CachedFacts { RegistryFacts facts; Tick until; };
+    std::map<FactKey,CachedFacts> facts;
+    std::future<RegistryFacts> lookup;
+    FactKey looking{Count,0};
+    Tick lookupAt=0;
+    ReadingSet factBusy,baseBusy;
+    void updateFacts(ReadingSet& pending,ReadingSet& queued,Deadlines& times);
+    bool inInspector(POINT p,const RECT& bounds)const;
     struct Pan {
         int w=0,h=0;
         vector<uint32_t> center,frame,outer;
@@ -63,6 +74,7 @@ private:
     HFONT normal=nullptr,bold=nullptr,icons=nullptr;
     int dpi=96,width=0,height=0,side=0,top=0,first=0,last=0;
     int offset=0,limit=0,hover=-1,pressed=-1,cursor=-1,wheel=0;
+    int rightPressed=-1;
     struct Entry { int command; wstring title,shortcut; bool checked; };
     vector<Entry> items;
     int openMenu=0,choice=-1;
@@ -75,6 +87,8 @@ private:
     void fonts();
     void layout();
     void scroll(int y);
+    void scrollReport(int y);
+    void dragReport(int y);
     int hit(POINT pt) const;
     void act(int id);
     void popup(int id);

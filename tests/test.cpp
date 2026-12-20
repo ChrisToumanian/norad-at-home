@@ -971,7 +971,7 @@ static int testFullMap(){
     {
         Config cfg;cfg.setAllReadings(false);cfg.priority=false;
         for(auto id:{Aircraft,Marine,Weather,Quakes,Lightning,Alerts,SpaceWx,Dsn,Juno,Planets,Orbitals,
-                     CruiseShips,GridCapacity,Radar,Latency,Adapter})cfg.setReading(id,true);
+                     Parks,GridCapacity,Radar,Latency,Adapter})cfg.setReading(id,true);
         Instruments plan;Model view;auto& layout=view.layout;
         layout.grid=Grid{400,1,1};layout.focus=Marine;layout.queue={GridCapacity,Dsn};
         layout.focusAt=11000;plan.now=utc;
@@ -984,11 +984,11 @@ static int testFullMap(){
         CHECK(!plan.demand[Dsn] && plan.demand[Marine]);
         cfg.fullMap=true;ReadingSet wall;wall.set(Adapter);
         plan.plan(view,cfg,10000,false,&wall);
-        CHECK(plan.demand[Aircraft] && plan.demand[Marine] && plan.demand[Radar] && plan.demand[CruiseShips]);
+        CHECK(plan.demand[Aircraft] && plan.demand[Marine] && plan.demand[Radar] && plan.demand[Parks]);
         CHECK(!plan.demand[Dsn] && plan.demand[Juno] && plan.demand[Planets] && plan.demand[Orbitals] && !plan.demand[GridCapacity] && plan.demand[Adapter]);
-        cfg.setReading(Quakes,false);cfg.setReading(CruiseShips,false);cfg.setReading(Juno,false);
+        cfg.setReading(Quakes,false);cfg.setReading(Parks,false);cfg.setReading(Juno,false);
         plan.plan(view,cfg,11000,false,&wall);
-        CHECK(!plan.demand[Quakes] && !plan.demand[CruiseShips] && !plan.demand[Juno]);
+        CHECK(!plan.demand[Quakes] && !plan.demand[Parks] && !plan.demand[Juno]);
         plan.plan(view,cfg,12000,true,nullptr);
         CHECK(plan.demand[Lightning] && !plan.demand[Adapter] && !plan.demand[Marine]);
         cfg.setAllReadings(false);cfg.fullMap=false;cfg.setReading(Dsn,true);cfg.setReading(Marine,true);
@@ -1252,6 +1252,225 @@ static int testSaver(){
     return 0;
 }
 
+static int testObjectDetails(){
+    // The UI requests one registry record. Neither an anonymous transponder
+    // nor a mismatched response may donate data to another object.
+    auto fake=[](const wchar_t* host,const wstring& path)->std::string{
+        if(wstring(host)==L"api.adsbdb.com")
+            return R"({"response":{"aircraft":{"mode_s":"ABC123","manufacturer":"Example","type":"Prop","registration":"N42"}}})";
+        if(wstring(host)==L"ais.openwaters.io")
+            return R"({"properties":{"mmsi":123456789,"particulars":{"ship_type":"cruise ship","operator":"ACME","builder":"Other"},"provenance":{"ship_type":"wikidata","operator":"wikidata","builder":"third party"},"sources":{"wikidata":{"license":"CC0-1.0","url":"https://www.wikidata.org/wiki/Q42"}}}})";
+        if(wstring(host)==L"www.wikidata.org" && path.find(L"ids=Q42&")!=wstring::npos)
+            return R"({"entities":{"Q42":{"claims":{"P1083":[
+              {"mainsnak":{"datavalue":{"value":{"amount":"+2500","unit":"http://www.wikidata.org/entity/Q319604"}}}},
+              {"mainsnak":{"datavalue":{"value":{"amount":"+7000","unit":"1"}}}},
+              {"rank":"deprecated","mainsnak":{"datavalue":{"value":{"amount":"+4500","unit":"http://www.wikidata.org/entity/Q319604"}}}},
+              {"qualifiers":{"P518":[{"datavalue":{"value":{"id":"Q99"}}}]},"mainsnak":{"datavalue":{"value":{"amount":"+6200","unit":"1"}}}}
+            ]}}}})";
+        return {};
+    };
+    CHECK(lookupFacts(Aircraft,0xabc123,fake).fields.size()==3);
+    CHECK(lookupFacts(Aircraft,0xabc125,fake).fields.empty());
+    CHECK(lookupFacts(Aircraft,0x1abc123,fake).fields.empty());
+    auto vessel=lookupFacts(Marine,123456789,fake);
+    CHECK(vessel.fields.size()==3 && vessel.fields.back().title==L"Passenger capacity");
+    CHECK(vessel.fields.back().value==L"2500" && vessel.source.find(L"Wikidata")!=wstring::npos);
+    CHECK(lookupFacts(Marine,987654321,fake).fields.empty());
+    CHECK(lookupFacts(Rail,123456789,fake).fields.empty());
+    CHECK(MapWindow::sources(Aircraft)==L"adsb.lol" && MapWindow::sources(Marine)==L"Open Waters AIS");
+    for(int i=0;i<ReadingEnd;++i)
+        if(MapWindow::supports(Metric(i)))CHECK(!MapWindow::sources(Metric(i)).empty());
+    auto report=parseAircraft(R"({"ac":[{"lat":35,"lon":139,"dst":1,"dir":50,"seen_pos":2,"hex":"abc123","t":"C172","squawk":"0430","r":"N42","tas":93,"nav_altitude_mcp":8000}]})",true);
+    CHECK(report.ok && report.mapPlanes.size()==1);
+    Flight plane=report.mapPlanes.front();
+    CHECK(plane.glyph==Glyph::Prop && plane.squawk==L"0430" && plane.registration==L"N42" && plane.airspeed==93 && plane.selectedAltitude==8000);
+    plane.identify({}, {}, L"B738",false);CHECK(plane.glyph==Glyph::Airliner);
+    plane.identify({}, {}, L"GLF4",false);CHECK(plane.glyph==Glyph::Jet);
+    plane.identify({}, {}, L"Z",false);CHECK(plane.glyph==Glyph::Generic);
+    plane.category=L"A7";plane.classify();CHECK(plane.glyph==Glyph::Rotor);
+    Vessel boat;CHECK(boat.glyph()==Glyph::Generic);
+    boat.type=80;CHECK(boat.glyph()==Glyph::Tanker);
+    boat.type=36;CHECK(boat.glyph()==Glyph::Sail);
+    boat.type=52;CHECK(boat.glyph()==Glyph::Tug);
+    boat.type=30;CHECK(boat.glyph()==Glyph::Fishing);
+    Config local;local.place={L"San Diego",32.716,-117.16};local.setReading(Rail,true);
+    auto train=getViews(Rail,local,parseLaunchTime(L"2026-12-16T10:00:00Z"),
+        [](const wchar_t*,const wstring&)->std::string{
+            return R"({"5":[{"trainNum":"5","trainState":"Active","lat":32.7,"lon":-117.17,"updatedAt":"2026-12-16T09:59:30Z","heading":"SW","origName":"Origin","stations":[{"name":"Old","status":"Departed"},{"name":"Next","status":"Enroute","schArr":"2026-12-16T10:17:00Z"}]}]})";
+        });
+    CHECK(train[Rail].points.size()==1);
+    auto& pt=train[Rail].points.front();
+    CHECK(pt.glyph==Glyph::Train && pt.course==225 && pt.extraFields.size()==3);
+    CHECK(pt.extraFields[1].value==L"Next" && pt.extraFields[2].instant);
+    CHECK(wstring(readingName(Rail))==L"Trains");
+    local.place={L"Helsinki",60.17,24.94};
+    auto fin=getViews(Rail,local,parseLaunchTime(L"2026-12-16T10:00:00Z"),
+        [](const wchar_t* host,const wstring& path)->std::string{
+            if(wstring(host)!=L"rata.digitraffic.fi" || path!=L"/api/v2/graphql/graphql")return {};
+            return R"({"data":{"currentlyRunningTrains":[
+              {"trainNumber":102,"departureDate":"2026-12-16","operator":{"shortCode":"vr"},
+               "trainType":{"name":"T","trainCategory":{"name":"Cargo"}},
+               "trainLocations":[{"speed":34,"timestamp":"2026-12-16T09:59:50Z","location":[24.95,60.17]},
+                                 {"speed":33,"timestamp":"2026-12-16T09:59:20Z","location":[24.94,60.17]}]},
+              {"trainNumber":111,"departureDate":"2026-12-16","trainLocations":[]}
+            ]}})";
+        });
+    CHECK(fin[Rail].points.size()==1);
+    auto cargo=fin[Rail].points.front();
+    CHECK(cargo.subtitle==L"Cargo" && cargo.trackId && cargo.glyph==Glyph::Train && std::abs(cargo.course-90)<.1);
+    CHECK(cargo.trackId!=pt.trackId && cargo.trackId!=railId(L"FI/vr/2026-12-17/102"));
+    FullMapView::Target track{Rail,cargo,0,0,-1};
+    Tick start=cargo.utc;
+    for(unsigned i=0;i<5;i++){
+        track.east=2*i;track.item.utc=start+300*i;
+        track.record(1234+300000*i,track.item.utc,true,true);
+        track.interpolate(1234+300000*i);
+        CHECK(track.segment==i && !track.buffered && track.plotted.east==2*i);
+    }
+    CHECK(track.trail.size()==5 && track.plotted.heading==90);
+    track.east=100;track.item.utc+=45;
+    track.record(1300000,track.item.utc,true,true);
+    CHECK(track.trail.size()==1);
+    const auto csv=settingsPath(false)+format(L".rail-test-%lu",GetCurrentProcessId());
+    auto file=_wfopen(csv.c_str(),L"wb");CHECK(file);
+    fputs("id,name,utc,latitude,longitude,type,course,speed\n"
+          "metro-03,Blue,2026-12-16T09:59:50Z,60.17,24.95,Metro,113,45\n"
+          "old,Green,2026-12-16T08:15:50Z,60.18,24.95,Metro,113,38\n",file);
+    fclose(file);
+    auto custom=parseTelemetry(csv,Rail,local,start);
+    CHECK(DeleteFileW(csv.c_str()));
+    CHECK(custom[Rail].points.size()==1 && custom[Rail].points[0].course==113);
+    CHECK(custom[Rail].points[0].trackId==railId(L"CSV/metro-03"));
+    // Same center, range and size. Only switching the layer invalidates the tile.
+    MapLayer map;
+    auto render=[&](Place city,unsigned layers){
+        return map.prepare(city,35,320,false,0,{},840,560,false,false,false,layers);
+    };
+    for(Place city:std::array<Place,2>{{{L"Long Beach",33.77,-118.1937},{L"Tokyo",35.68,139.69}}}){
+        CHECK(render(city,MapLayer::HideRoads));
+        const auto plain=map.pixels;
+        CHECK(render(city,MapLayer::RailLines|MapLayer::HideRoads) && map.pixels!=plain);
+        CHECK(render(city,MapLayer::Highways) && map.pixels!=plain);
+        if(city.name==L"Long Beach")CHECK(render(city,MapLayer::Shipping|MapLayer::HideRoads) && map.pixels!=plain);
+        CHECK(render(city,MapLayer::HideRoads) && map.pixels==plain);
+    }
+    Place japan{L"Japan",35.75,135.425};
+    for(int radius:{268,451,1153,2000}){
+        CHECK(map.prepare(japan,radius,320,false,0,{},840,560,false,false,false,MapLayer::HideRoads));
+        auto blank=map.pixels;
+        CHECK(map.prepare(japan,radius,320,false,0,{},840,560,false,false,false,MapLayer::Shipping|MapLayer::HideRoads));
+        CHECK(blank!=map.pixels);
+    }
+    CHECK(marineRadius(japan,268)==268 && marineQueries(japan,268).size()==1);
+    CHECK(marineRadius(japan,2000)>268 && marineRadius(japan,10)==50);
+    std::cout<<"Freight, local train observations, trail gaps, US and international overlay switches passed."<<std::endl;
+    std::cout<<"Directional marks, optional ship and aircraft records, capacity qualifiers and next train stops passed."<<std::endl;
+    return 0;
+}
+
+static int testReadingWindow(){
+    MapWindow window;
+    Config prefs;
+    prefs.setAllReadings(false);
+    prefs.setReading(Planets,true);
+    prefs.setReading(Satellites,true);
+    prefs.locks.set(Satellites);
+    window.focus=Satellites;
+    window.toggleGroup(prefs,SpaceMode);
+    CHECK(!prefs.on(Satellites) && !prefs.locks[Satellites] && window.focus==Count);
+    CHECK(prefs.on(Planets) && !prefs.launches);
+    window.toggleGroup(prefs,SpaceMode);
+    CHECK(prefs.on(Satellites) && prefs.on(CrewStations) && prefs.launches && !prefs.on(Juno));
+    window.readings=true;
+    window.toggleGroup(prefs,SpaceMode);
+    CHECK(!prefs.anyReading());
+    for(int i=1;i<ModeCount;++i)window.toggleGroup(prefs,Mode(i));
+    for(int i=0;i<ReadingEnd;++i)
+        if(i!=Count && i!=EndMetric)CHECK(prefs.readingOn(Metric(i)));
+    for(int i=1;i<ModeCount;++i)window.toggleGroup(prefs,Mode(i));
+    CHECK(!prefs.anyReading());
+
+    // One extra panel spills onto a second row. Even the last bar must
+    // be above the first panel, including when the bar row is incomplete.
+    Model m;
+    Sample sample;
+    for(auto id:{Aircraft,Marine,Satellites,Outages,TopApps,Vram,GpuWatts,DiskIO,Latency,Connectivity,
+                 Clock,Adapter,MeterBar,GraphBar,Cpu,Ram,Gpu,Rx,Tx,Processes})prefs.setReading(id,true);
+    for(auto id:{Outages,TopApps,Vram,GpuWatts,DiskIO,Latency,Connectivity})m.instruments[id].headline=L"10";
+    for(auto id:{Cpu,Ram,Gpu,Rx,Tx,Processes}){
+        sample[id].digits=L"10";sample[id].percent=id==Cpu || id==Ram || id==Gpu;
+    }
+    sample.adapter={L"Ethernet",L"192.0.2.1",L"1 Gbps",L""};
+    auto c=window.selection(prefs);
+    CHECK(!c.shuffle && prefs.shuffle);
+    auto& layout=m.layout;
+    layout.rng.seed(213);
+    layout.grid=MapWindow::fitReadings(1380,990,96,maxDensity,prefs);
+    m.update(c,sample,1000);
+    Grid grid=layout.grid;
+    grid.pack(m,c);
+    CHECK(grid.columns==4 && grid.bodyRows()==2 && grid.usedBars==13 && !layout.overflow);
+    CHECK(grid.stripRows()==4 && grid.visibleHeight()<=grid.height());
+    for(int col=0;col<grid.columns;++col){
+        for(int i=0;i<grid.stripRows();++i)CHECK(grid.laneTop(i,col)==8+50*i);
+        CHECK(grid.bodyTop(0,col)==grid.laneBottom(3,col));
+        CHECK(grid.bodyTop(1,col)==grid.bodyTop(0,col)+176);
+    }
+    auto snapshot=[&](){
+        vector<int> positions;
+        for(const auto& p:layout.panels)positions.push_back(p.focus*2+p.flip);
+        for(const auto& p:layout.strips)
+            positions.push_back(p.graph!=Count?1000+p.graph:p.meter!=Count?2000+p.meter:
+                                p.network?3000:p.timeBar?4000:5000+p.auxiliary);
+        return positions;
+    };
+    auto original=snapshot();
+    m.shuffleOnce(prefs);
+    CHECK(original==snapshot());
+    for(Tick t=2000;t<182000;t+=1000){
+        m.update(c,sample,t);
+        CHECK(original==snapshot());
+    }
+    // A narrow window must still rotate readings that cannot fit. When
+    // it grows again, there is no backlog and the positions settle.
+    layout.grid=MapWindow::fitReadings(580,417,96,40,prefs);
+    m.update(c,sample,182000);
+    CHECK(layout.grid.capacity()==1 && layout.overflow);
+    auto previous=snapshot();
+    bool newPanel=false,newStrip=false;
+    for(Tick t=183000;t<300000;t+=1000){
+        m.update(c,sample,t);
+        auto current=snapshot();
+        CHECK(current.size()==previous.size());
+        newPanel|=previous.front()!=current.front();
+        int changed=0;
+        for(size_t i=1;i<current.size();++i)changed+=current[i]!=previous[i];
+        CHECK(changed<=1);
+        newStrip|=changed==1;
+        previous=current;
+    }
+    CHECK(newPanel && newStrip);
+    layout.grid=MapWindow::fitReadings(1380,990,96,maxDensity,prefs);
+    m.update(c,sample,301000);
+    CHECK(!layout.overflow && layout.panels.size()==5 && layout.strips.size()==13);
+    original=snapshot();
+    for(Tick t=302000;t<402000;t+=1000){
+        m.update(c,sample,t);
+        CHECK(original==snapshot());
+    }
+
+    // With only bars on a narrow screen, reclaim the entire panel row.
+    prefs.setAllReadings(false);
+    for(auto id:{Clock,Adapter,Vram,GpuWatts,DiskIO,Latency,Connectivity})prefs.setReading(id,true);
+    c=window.selection(prefs);
+    layout.grid=MapWindow::fitReadings(580,417,96,40,prefs);
+    m.update(c,sample,403000);
+    grid=layout.grid;grid.pack(m,c);
+    CHECK(!grid.bodyRows() && grid.stripRows()==7 && !layout.overflow);
+    CHECK(grid.visibleHeight()<=grid.height() && grid.height()<=417);
+    return 0;
+}
+
 static int testMapWindow(){
     MapWindow map;
     Config source;
@@ -1289,7 +1508,7 @@ static int testMapWindow(){
     source.skin=Skin::Jet;source.color=RGB(22,200,251);
     // A regular cruise interval and a quiet flight feed can both span
     // five minutes. Keep real movements, ignore repeats and reject jumps.
-    for(auto id:{Aircraft,Marine,CruiseShips}){
+    for(auto id:{Aircraft,Marine}){
         FullMapView::Target t{};
         t.type=id;t.item.trackId=17;t.heading=90;t.item.speedKt=id==Aircraft?120:12;
         for(int i=0;i<3;++i){
@@ -1341,7 +1560,7 @@ static int testMapWindow(){
     Model model;
     model.air.select(source.place,false);
     model.air.feed.ok=true;
-    Flight plane;plane.call=L"TEST";plane.miles=16;plane.bearing=28;plane.address=4242;
+    Flight plane;plane.call=L"TEST";plane.miles=16;plane.bearing=28;plane.address=4242;plane.glyph=Glyph::Twin;
     model.air.feed.planes.push_back(plane);
     model.air.stamp=utcSeconds();
     for(auto size:{std::pair{1031,615},std::pair{552,427}}){
@@ -1364,7 +1583,7 @@ static int testMapWindow(){
     CHECK(v.radius==50 && !v.current() && !v.moving && frame->picks.marks.size()==1);
     auto mark=frame->picks.marks.front();
     auto hit=frame->picks.nearest(mark.x+1,mark.y-1,9);
-    CHECK(hit && hit->key.track==4242 && !frame->picks.nearest(0,0,10));
+    CHECK(hit && hit->glyph==Glyph::Twin && hit->key.track==4242 && !frame->picks.nearest(0,0,10));
     v.manual.selected=hit->key;
     v.manual.layer=Count;
     // Reorder the reports and change the callsign. The address, not
@@ -1377,10 +1596,28 @@ static int testMapWindow(){
     auto now=GetTickCount64();
     CHECK(frame->render(model,active,1101,650,model.air.stamp,now));
     CHECK(v.current() && v.current()->item.name==L"UPDATED" && frame->picks.marks.size()==26);
+    CHECK(!IsRectEmpty(&frame->picks.inspector) && !frame->picks.maxScroll);
+    // Arriving registry fields automatically extend the selected report.
+    for(int i=0;i<15;++i)v.manual.registry.push_back({L"Extra "+std::to_wstring(i),L"A long value to wrap across multiple lines",L""});
+    CHECK(frame->render(model,active,700,427,model.air.stamp,now+10));
+    CHECK(frame->picks.maxScroll>0 && frame->picks.inspector.left>=frame->picks.plot.right);
+    const auto scrollTrack=frame->picks.scrollTrack;
+    CHECK(!IsRectEmpty(&scrollTrack) && frame->picks.scrollThumb.top==scrollTrack.top);
+    v.manual.scroll=frame->picks.maxScroll;
+    double pinnedZoom=v.radius;
+    CHECK(frame->render(model,active,700,427,model.air.stamp,now+20));
+    CHECK(std::abs(frame->picks.scrollThumb.bottom-scrollTrack.bottom)<=1 && v.radius==pinnedZoom);
+    auto scrolled=v.manual.scroll;
+    v.manual.registry.push_back({L"Reported destination",L"A new destination",L""});
+    CHECK(frame->render(model,active,700,427,model.air.stamp,now+30));
+    CHECK(frame->picks.maxScroll>scrolled && v.manual.scroll==scrolled);
+    v.manual.setSelection(v.manual.selected);
+    CHECK(v.manual.scroll==0 && v.manual.registry.empty());
     auto home=active.place;
     active.place=offsetPlace(home,9,-6);
     CHECK(frame->render(model,active,1101,650,model.air.stamp,now+100));
     CHECK(v.current() && v.current()->item.trackId==4242 && !v.current()->cachedPin);
+    CHECK(frame->picks.marks.size()==26 && frame->picks.maxScroll==0);
     model.air.feed.ok=false;
     active.place=offsetPlace(home,85,20);
     CHECK(frame->render(model,active,1101,650,model.air.stamp,now+200));
@@ -2232,7 +2469,7 @@ static int testMarine(){
     CHECK(marineQueries({L"Polar",89.8,-35}).size()>1);
     CHECK(!parseMarine("{}",port,utc).ok);
     const std::string body=R"({"type":"FeatureCollection","features":[
-      {"geometry":{"type":"Point","coordinates":[0.1,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":111111111,"name":"  DAWN@@ ","sog":12.4,"cog":359.9,"heading":3,"type":74,"length":218,"seen":"2026-12-16T09:58:20.8Z"}},
+      {"geometry":{"type":"Point","coordinates":[0.1,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":111111111,"name":"  DAWN@@ ","callsign":"ALPHA","destination":"  PORT@ ","eta":"12-17 18:00","draught":9.8,"beam":31,"sog":12.4,"cog":359.9,"heading":3,"type":74,"length":218,"seen":"2026-12-16T09:58:20.8Z"}},
       {"geometry":{"type":"Point","coordinates":[0,0.2]},"properties":{"kind":"vessel","source":"aishub","mmsi":222222222,"name":"@@","callsign":" TEST ","sog":0,"cog":360,"heading":29,"type":52,"seen":"2026-12-16T09:45:00Z"}},
       {"geometry":{"type":"Point","coordinates":[0.3,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":333333333,"sog":102.3,"cog":360,"heading":511,"type":0,"seen":"2026-12-16T09:59:50Z"}},
       {"geometry":{"type":"Point","coordinates":[0.4,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":444444444,"sog":2.5,"nav_status":5,"seen":"2026-12-16T09:59:50Z"}},
@@ -2244,6 +2481,10 @@ static int testMarine(){
     auto feed=parseMarine(body,port,utc);
     CHECK(feed.ok && feed.nearest.size()==4 && feed.moving.size()==1);
     const auto& ship=feed.moving.front();
+    CHECK(ship.destination==L"PORT" && ship.callsign==L"ALPHA" && ship.draught==9.8 && ship.beam==31);
+    Contact selected;shipDetails(selected,ship);
+    CHECK(selected.glyph==Glyph::Cargo && selected.extraFields.size()>=4);
+    CHECK(selected.extraFields[1].title==L"Reported ETA" && selected.extraFields[1].unit==L"UTC");
     CHECK(ship.call==L"DAWN" && ship.speed==12.4 && ship.length==218 && wstring(ship.category())==L"CARGO");
     CHECK(ship.miles>6.8 && ship.miles<7 && std::abs(ship.bearing-90)<.01);
     CHECK(feed.nearest[1].stationary && feed.nearest[1].call==L"TEST" && feed.nearest[1].track<0);
@@ -3520,6 +3761,8 @@ int main(int argc,char** argv){
     Gdiplus::GdiplusStartupInput in;ULONG_PTR token;
     CHECK(Gdiplus::GdiplusStartup(&token,&in,nullptr)==Gdiplus::Ok);
     CHECK(testMapWindow()==0);
+    CHECK(testReadingWindow()==0);
+    CHECK(testObjectDetails()==0);
     CHECK(testMapComments()==0);
     std::cout<<"Manual zoom, selection, windowed layers and APRS comment cards passed."<<std::endl;
     CHECK(testHiddenSettings()==0);
@@ -3567,17 +3810,24 @@ int main(int argc,char** argv){
             CHECK(loadConfig(path,before) && before.windowed && before.mode==legacy[i] && !before.on(Zulu) && !before.useUtc);
         }
         Config selection,restored;
+        {
+            auto f=_wfopen(path.c_str(),L"wb");CHECK(f);
+            fputs(R"({"mask":0,"explicitReadings":true,"instruments":{"Cruise ships":true},"lockedReadings":{"Cruise ships":true}})",f);
+            fclose(f);
+            CHECK(loadConfig(path,restored) && restored.on(Marine) && restored.locks[Marine] && !restored.on(Parks));
+            restored.setReading(Marine,false);CHECK(saveConfig(path,restored) && loadConfig(path,restored) && !restored.on(Marine));
+        }
         // Keep custom switches and locks when the old Local or Global
         // category disappears. Bit 11 still identifies Infrastructure.
         for(int id:{3,13}){
             auto f=_wfopen(path.c_str(),L"wb");CHECK(f);
             fprintf(f,R"({"operationMode":%d,"windowed":false,"windowGroups":%d,)",id,2048+(id==3?512:256));
-            fputs(R"("explicitReadings":true,"instruments":{"Passenger trains":true,"Airport weather":false,"Reservoirs":true,"Quake count":false},"lockedReadings":{"Reservoirs":true}})",f);
+            fputs(R"("explicitReadings":true,"instruments":{"Passenger trains":true,"Airport weather":false,"Reservoirs":true,"Quake count":false},"lockedReadings":{"Passenger trains":true,"Reservoirs":true}})",f);
             fclose(f);
             Config migrated;
             CHECK(loadConfig(path,migrated) && migrated.mode==AllMode && !migrated.windowed);
             CHECK(migrated.on(Rail) && !migrated.on(Metar) && migrated.on(Water) && !migrated.on(TotalQuakes));
-            CHECK(migrated.locks[Water] && (migrated.windowGroups&(1u<<InfrastructureMode)));
+            CHECK(migrated.locks[Rail] && migrated.locks[Water] && (migrated.windowGroups&(1u<<InfrastructureMode)));
             CHECK(migrated.windowGroups&(1u<<(id==3?TrafficMode:NetworkMode)));
             CHECK(saveConfig(path,migrated) && loadConfig(path,restored) && !restored.windowed);
             CHECK(restored.windowGroups==migrated.windowGroups && restored.locks==migrated.locks);
@@ -3624,13 +3874,13 @@ int main(int argc,char** argv){
         CHECK(restored.mode==SpaceMode && restored.on(Cpu) && restored.on(Dsn));
         restored.selectMode(TrafficMode);
         CHECK(!restored.on(Moon) && restored.on(Aircraft) && restored.on(Marine) && !restored.timeEnabled());
-        CHECK(restored.on(FlightRestrictions) && restored.on(CruiseShips));
-        restored.enabled.reset(CruiseShips);
+        CHECK(restored.on(FlightRestrictions) && restored.on(Marine));
+        restored.setReading(Marine,false);
         CHECK(saveConfig(path,restored) && loadConfig(path,restored));
-        CHECK(restored.on(FlightRestrictions) && !restored.on(CruiseShips));
+        CHECK(restored.on(FlightRestrictions) && !restored.on(Marine));
         restored.setAllReadings(false);
         CHECK(saveConfig(path,restored) && loadConfig(path,restored));
-        CHECK(!restored.on(FlightRestrictions) && !restored.on(CruiseShips));
+        CHECK(!restored.on(FlightRestrictions) && !restored.on(Marine));
         restored.selectMode(AllMode);
         CHECK(restored.enabled==defaultChannels() && restored.mask==defaults && restored.publicIp);
         CHECK(!restored.on(Fires) && restored.on(Wildfires));

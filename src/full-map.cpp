@@ -63,7 +63,9 @@ double FullMapView::Target::remaining(Tick now)const{
 // The estimated point is separate from the recorded wake.
 void FullMapView::Target::start(Tick now,Tick utc){
     buffered=0;lead={};moveStart=now;
-    if(trail.empty() || item.speedKt==0)return;
+    // A train can turn at a switch. Draw only measured fixes, never a
+    // synthetic lead-in or an estimated position on another track.
+    if(trail.empty() || item.speedKt==0 || type==Rail)return;
     auto& fix=trail.back();
     if(fix.stamp>utc || utc-fix.stamp>(type==Aircraft?flightHistory:120))return;
     const double span=type==Aircraft?(trail.size()==1?16.:12.):64.;
@@ -79,11 +81,11 @@ void FullMapView::Target::start(Tick now,Tick utc){
 
 // At harbor speeds several minutes of observations can still fit under
 // the ship icon. Keep longer histories on the manual map, in RAM only.
-static Tick historySeconds(Metric id){return id==Aircraft?12*60:45*60;}
+static Tick historySeconds(Metric id){return id==Aircraft?12*60:id==Rail?20*60:45*60;}
 void FullMapView::Target::record(Tick now,Tick utc,bool active,bool watching){
     if(!item.trackId || !item.utc)return;
-    watching=watching && (type==Aircraft || type==Marine || type==CruiseShips);
-    const Tick lifetime=watching?historySeconds(type):type==Aircraft?flightHistory:300;
+    watching=watching && (type==Aircraft || type==Marine || type==Rail);
+    const Tick lifetime=type==Rail?1200:watching?historySeconds(type):type==Aircraft?flightHistory:300;
     while(!trail.empty() && trail.front().stamp+lifetime<utc)trail.erase(trail.begin());
     if(trail.empty()){buffered=0;segment=0;plotted={east,north,item.utc,heading};}
     if(item.utc+lifetime<utc || (!trail.empty() && item.utc<=trail.back().stamp))return;
@@ -94,8 +96,11 @@ void FullMapView::Target::record(Tick now,Tick utc,bool active,bool watching){
         Tick dt=item.utc-last.stamp;
         // Cruise reports arrive about five minutes apart, often with
         // different AIS ages. Break the line on long gaps or jumps.
-        Tick maximum=watching?(type==CruiseShips?900:360):(type==Aircraft?30:180);
-        if(dt>maximum || gap>.05+dt*(type==Aircraft?.36:.04))trail.clear();
+        Tick maximum=watching?(item.glyph==Glyph::Cruise?900:360):(type==Aircraft?30:180);
+        if(type==Rail)maximum=660;
+        if(dt>maximum || gap>.05+dt*(type==Aircraft?.36:type==Rail?.10:.04))trail.clear();
+        else if(type==Rail && heading<0 && gap>.02)
+            heading=std::fmod(360.+std::atan2(east-last.east,north-last.north)/deg,360.);
     }
     if(trail.size()>=(watching?48u:8u))trail.erase(trail.begin());
     // Add the unplayed fraction so an update never jumps to the end of
@@ -183,7 +188,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
                 t.east=t.item.miles*std::sin(t.item.bearing*deg);
                 t.north=t.item.miles*std::cos(t.item.bearing*deg);
                 // Polygon vertices belong to the old projection.
-                t.item.restriction.reset();
+                t.item.restriction.reset();t.item.park.reset();
             }
             for(auto& t:targets)if(!t.trail.empty()){
                 for(auto& fix:t.trail)move(fix);
@@ -259,6 +264,14 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         for(auto& flight:planes.mapPlanes.empty()?planes.planes:planes.mapPlanes){
             if(c.governmentAircraftOnly && !flight.government)continue;
             Contact p;p.name=flight.call;p.miles=flight.miles;p.bearing=flight.bearing;p.utc=model.air.stamp-std::min<Tick>(model.air.stamp,flight.age);
+            p.glyph=flight.glyph;
+            if(windowed){
+                if(flight.address && flight.address<=0xffffff)p.more(L"ICAO",format(L"%06X",flight.address));
+                p.more(L"Registration",flight.registration);p.more(L"Type code",flight.typeCode);
+                p.more(L"Squawk",flight.squawk);p.more(L"Emitter class",flight.category);
+                if(flight.airspeed)p.more(L"True airspeed",std::to_wstring(*flight.airspeed),L"KT");
+                if(flight.selectedAltitude)p.more(L"Selected altitude",std::to_wstring(*flight.selectedAltitude),L"FT");
+            }
             if(!sameAir)relocateReport(model.air.center,c.place,p.miles,p.bearing);
             if(flight.altitudeFt)p.fields.push_back({L"ALTITUDE",std::to_wstring(*flight.altitudeFt),L"FT"});
             if(flight.groundSpeedKt)p.fields.push_back({L"GRND SPEED",std::to_wstring(*flight.groundSpeedKt),L"KT"});
@@ -273,12 +286,13 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     const bool sameSea=sea.center.lat==c.place.lat && sea.center.lon==c.place.lon;
     if(c.on(Marine) && sea.feed.ok && (sameSea || (windowed && sea.center.valid()))){
         auto& all=c.hideStationary?sea.feed.mapMoving:sea.feed.mapShips;
-        for(auto& ship:all.empty()?sea.ships():all){
-            if(c.hideStationary && (ship.stationary || ship.speed<1))continue;
+        auto addShip=[&](const Vessel& ship){
+            if(c.hideStationary && (ship.stationary || ship.speed<1))return;
             Contact p;p.name=ship.call;p.miles=ship.miles;p.bearing=ship.bearing;p.utc=ship.seen?ship.seen:sea.stamp;
             if(!sameSea)relocateReport(sea.center,c.place,p.miles,p.bearing);
             double course=ship.track>=0?ship.track:ship.heading;
             p.responder=ship.emergencyService();
+            shipDetails(p,ship);
             if(auto category=ship.category())p.subtitle=category;
             if(ship.speed>=0)p.fields.push_back({L"SPEED",format(L"%.1f",ship.speed),L"KT"});
             if(course>=0)p.fields.push_back({L"COURSE",format(L"%03u",unsigned(course+.5)%360),L"°"});
@@ -286,6 +300,12 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             p.fields.push_back({L"MMSI",format(L"%09u",ship.mmsi),L""});
             p.trackId=ship.mmsi;p.speedKt=ship.stationary?0:ship.speed;
             add(Marine,std::move(p),course);
+        };
+        for(auto& ship:all.empty()?sea.ships():all)addShip(ship);
+        if(windowed)for(auto& ship:sea.feed.distantLiners){
+            if(c.hideStationary && std::any_of(all.begin(),all.end(),
+                [&](const Vessel& v){return v.mmsi==ship.mmsi;}))continue;
+            addShip(ship);
         }
     }
     const auto& sky=model.satellites.sky;
@@ -298,13 +318,18 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             passesAt=utc;hasPaths=paths;
         }
         for(auto& pass:stations){
-            if(c.on(CrewStations))add(CrewStations,pass.contact,-1,pass.ahead);
+            if(c.on(CrewStations)){
+                Contact station=pass.contact;
+                station.more(L"NORAD",std::to_wstring(station.trackId));
+                add(CrewStations,std::move(station),-1,pass.ahead);
+            }
             if(c.on(Orbitals))add(Orbitals,pass.contact,-1,pass.ahead);
         }
     }
     for(auto& a:orbitals)for(auto& b:oldStations)
         if(b.item.trackId==a.item.trackId)continueOrbit(a,b);
-    if(c.on(Satellites) && sky.center.lat==c.place.lat && sky.center.lon==c.place.lon &&
+    const bool sameSky=sky.center.lat==c.place.lat && sky.center.lon==c.place.lon;
+    if(c.on(Satellites) && (sameSky || (windowed && sky.center.valid())) &&
        sky.hideStarlink==c.hideStarlink && sky.hideNorad==c.hideNorad && sky.computed){
         for(const auto& sat:sky.mapObjects.empty()?sky.objects:sky.mapObjects){
             if(sat.elevation<=0)continue;
@@ -314,7 +339,12 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             p.fields.push_back({L"ELEVATION",format(L"%.1f",sat.elevation),L"°"});
             p.fields.push_back({L"RANGE",distance(sat.miles),L"MI"});
             p.fields.push_back({L"NORAD",std::to_wstring(sat.id),L""});
-            p.trackId=sat.id;add(Satellites,std::move(p),-1,sat.ahead);
+            if(windowed){
+                double radius=std::hypot(earthRadius+sat.miles*std::sin(sat.elevation*deg),sat.miles*std::cos(sat.elevation*deg));
+                p.more(L"Est. altitude",format(L"%.0f",(radius-earthRadius)*1.609344),L"km");
+            }
+            if(!sameSky)relocateReport(sky.center,c.place,p.miles,p.bearing);
+            p.trackId=sat.id;add(Satellites,std::move(p),-1,sameSky?sat.ahead:std::nullopt);
         }
     }
     for(const auto& [id,data]:model.instruments){
@@ -358,11 +388,13 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             if(id==Aprs && p.utc+900<=utc)continue;
             if(id==Fires && p.utc && p.utc+86400<=utc)continue;
             if(data.kind==Instrument::World)atLocation(p,c.place,p.lat,p.lon);
-            double course=id==CruiseShips?p.strength:-1;
+            double course=p.course;
             if(p.restriction){
                 auto slot=p.restriction->next(utc);
                 if(!slot)continue;
                 bool live=slot->start<=utc;
+                p.extraFields.push_back({L"Starts",L"",L"",slot->start,true});
+                p.extraFields.push_back({L"Ends",L"",L"",slot->end,true});
                 p.fields={{live?L"ACTIVE":L"UPCOMING",remaining(live?slot->end:slot->start,utc),L""},
                           {L"ALTITUDE",p.restriction->altitude,L""},{L"ID",p.restriction->id,L""}};
             }
@@ -377,6 +409,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             if(launch.utc<utc || !sites.insert(launch.site).second)continue;
             Contact p;p.name=launch.site;p.subtitle=launch.provider;
             atLocation(p,c.place,launch.lat,launch.lon);
+            p.more(L"Status",launch.status);p.more(L"Precision",launch.precision);
             p.fields={{L"LAUNCH",L"",L"",launch.utc,true},{L"VEHICLE",launch.vehicle,L""},{L"MISSION",launch.mission,L""}};
             add(LaunchBar,std::move(p));
         }
@@ -389,7 +422,16 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     if(windowed){
         std::array<int,ReadingEnd> retained{};
         int limit=std::clamp(c.windowDensity,10,maxDensity);
+        // A busy harbor can fill every slot before we reach a liner
+        // offshore. Reserve at most one eighth, only for liners on screen.
+        auto linerInView=[&](const Target& t){
+            return t.type==Marine && t.item.glyph==Glyph::Cruise &&
+                std::abs(t.north)<=manual.miles && std::abs(t.east)*mapHeight<=manual.miles*mapWidth;
+        };
+        int liners=std::min(limit/8,int(std::count_if(targets.begin(),targets.end(),linerInView)));
+        retained[Marine]=liners;
         targets.erase(std::remove_if(targets.begin(),targets.end(),[&](const Target& t){
+            if(liners && linerInView(t)){--liners;return false;}
             bool pinned=t.type==manual.selected.type && t.key()==manual.selected;
             return ++retained[t.type]>limit && !pinned;
         }),targets.end());
@@ -455,7 +497,7 @@ void FullMapView::resize(int w,int h,int stripCount,int cell,bool multipleRows){
         bars=0;stripHeight=0;
         // Keep labels compact on large monitors and respect Windows DPI.
         unit=std::clamp(std::min(h/680.f,w/1210.f),.82f,1.06f*manual.dpi);
-        sideWidth=210;sideGap=17;
+        sideWidth=210*manual.dpi/unit;sideGap=17;
         left=top=std::max(3,int(5*unit));
         mapWidth=std::max(8,int((width-2*left-(sideWidth+sideGap)*unit)/2)*2);
         mapHeight=std::max(8,(height-2*top)/2*2);
@@ -703,7 +745,7 @@ MapKey FullMapView::Target::key() const {
     if(!id.track){
         id.name=item.incidentId.empty()?item.name:item.incidentId;
         if(item.incidentId.empty() && type!=Aircraft && type!=Marine && type!=Rail &&
-           type!=CruiseShips && type!=Aprs && type!=CrewStations){
+           type!=Aprs && type!=CrewStations){
             id.longitude=int(std::round(std::remainder(item.lon,360.)*100000));
             id.latitude=int(std::round(item.lat*100000));
         }
@@ -1021,7 +1063,8 @@ Color dim(Color value,BYTE alpha){return Color(alpha,value.GetR(),value.GetG(),v
 Color tint(Metric id,Color hot){
     switch(id){
     case Aircraft:return ice;
-    case Marine:case CruiseShips:case Ocean:case Water:return signal;
+    case Marine:case Ocean:case Water:return signal;
+    case Parks:return Color(140,226,156);
     case Satellites:case CrewStations:case LaunchBar:return Color(251,211,123);
     case Fires:case Wildfires:return Color(255,51,47);
     case Lightning:case Volcano:case Quakes:case FlightRestrictions:return Color(255,111,85);
@@ -1176,6 +1219,18 @@ struct Plot {
                 }
             }
         }
+        if(c.on(Parks)){
+            vector<PointF> path;
+            for(auto& t:view.targets)if(t.item.park){
+                const bool focus=&t==view.current();
+                Pen edge(dim(tint(Parks,hot),focus?240:158),u*(focus?1.7f:1.05f));
+                for(auto& line:t.item.park->outlines){
+                    path.clear();
+                    for(auto& p:line)path.emplace_back(cx+p.east*scale,cy-p.north*scale);
+                    if(path.size()>=2)g.DrawLines(&edge,path.data(),int(path.size()));
+                }
+            }
+        }
         for(auto& t:view.targets)if(auto area=t.item.restriction){
             for(auto& outline:area->outlines){
                 vector<PointF> poly;
@@ -1190,26 +1245,31 @@ struct Plot {
             }
         }
     }
-    void symbol(Metric id,float x,float y,float heading,Color color,float size){
-        marker(g,scope,id,x,y,heading,color,size);
+    void symbol(Metric id,float x,float y,float heading,Color color,float size,Glyph glyph=Glyph::Generic){
+        marker(g,scope,id,x,y,heading,color,size,glyph);
     }
-    static void marker(Graphics& g,bool scope,Metric id,float x,float y,float heading,Color color,float size){
+    static void marker(Graphics& g,bool scope,Metric id,float x,float y,float heading,Color color,float size,Glyph glyph){
         auto state=g.Save();
         g.TranslateTransform(x,y);
         g.ScaleTransform(size,size);
         if(heading>=0)g.RotateTransform(heading);
         if(scope && (id==Aircraft || id==Marine))g.SetSmoothingMode(SmoothingModeNone);
         Pen pen(color,1.25f);SolidBrush brush(color),dark(Color(4,14,23));
-        switch(id){
+        if(glyph==Glyph::Train && heading<0){
+            g.DrawRectangle(&pen,-2,-5,4,10);g.DrawLine(&pen,-2,0,2,0);
+        }else if(!geography::vehicle(g,glyph,color))switch(id){
         case Aircraft:{
             PointF shape[]={{0,-7},{1,-5},{1,-2},{6,1},{6,2},{1,1},{1,4},{2.5f,5.5f},{2.5f,6},{0,5.5f},{-2.5f,6},{-2.5f,5.5f},{-1,4},{-1,1},{-6,2},{-6,1},{-1,-2},{-1,-5}};
             g.FillPolygon(&brush,shape,int(std::size(shape)));
             break;
         }
-        case Marine:case CruiseShips:{
+        case Parks:{
+            PointF tree[]={{0,-7},{4,-1},{2,-1},{5,3},{-5,3},{-2,-1},{-4,-1}};
+            g.FillPolygon(&brush,tree,7);g.DrawLine(&pen,0,2,0,6);break;
+        }
+        case Marine:{
             PointF hull[]={{0,-7},{3,-2},{3,5},{-3,5},{-3,-2}};
             g.FillPolygon(&brush,hull,5);
-            if(id==CruiseShips)g.DrawEllipse(&pen,-8,-8,16,16);
             break;
         }
         case CrewStations:
@@ -1225,15 +1285,48 @@ struct Plot {
         case Fires:g.FillEllipse(&brush,-3,-3,6,6);break;
         case Wildfires:
             g.DrawEllipse(&pen,-6,-6,12,12);g.FillRectangle(&brush,-3,-3,6,6);break;
-        case Quakes:case Volcano:
+        case Volcano:{
+            PointF peak[]={{-6,5},{-2,-2},{2,-2},{6,5}};
+            g.DrawPolygon(&pen,peak,4);g.FillEllipse(&brush,-1,-6,2,2);break;
+        }
+        case Quakes:
             g.DrawEllipse(&pen,-5,-5,10,10);g.FillEllipse(&brush,-2,-2,4,4);break;
         case Aprs:case Towers:case Repeater:case RadioWx:case Broadcast:
             g.DrawLine(&pen,0,-1,0,5);g.FillEllipse(&brush,-2,-3,4,4);
             g.DrawArc(&pen,-5,-6,10,10,130,100);g.DrawArc(&pen,-5,-6,10,10,-50,100);break;
-        case LaunchBar:case Plants:{
-            PointF tri[]={{0,-5},{5,4},{-5,4}};
-            g.DrawPolygon(&pen,tri,3);break;
+        case LaunchBar:{
+            PointF rocket[]={{0,-7},{2,-3},{2,1},{4,4},{-4,4},{-2,1},{-2,-3}};
+            g.FillPolygon(&brush,rocket,7);g.DrawLine(&pen,0,5,0,7);break;
         }
+        case Plants:case Lightning:{
+            PointF bolt[]={{1,-6},{-4,1},{0,1},{-1,6},{4,-1},{1,-1}};
+            g.FillPolygon(&brush,bolt,6);
+            if(id==Plants)g.DrawEllipse(&pen,-7,-7,14,14);
+            break;
+        }
+        case Ocean:case Water:
+            g.DrawArc(&pen,-6,-3,12,8,10,160);g.DrawLine(&pen,-6,6,6,6);
+            if(id==Ocean){g.DrawLine(&pen,0,-5,0,4);g.FillEllipse(&brush,-2,-6,4,4);}
+            else g.DrawLine(&pen,-5,0,5,0);
+            break;
+        case FlightRestrictions:case Outages:
+            g.DrawEllipse(&pen,-6,-6,12,12);
+            if(id==Outages)g.DrawLine(&pen,-4,0,4,0);
+            else g.DrawLine(&pen,-4,4,4,-4);
+            break;
+        case Radiation:
+            for(int start:{0,120,240})g.DrawArc(&pen,-5,-5,10,10,start,60);
+            g.FillEllipse(&brush,-2,-2,4,4);break;
+        case Stations:case Metar:
+            g.DrawEllipse(&pen,-3,-3,6,6);
+            if(id==Metar){g.DrawLine(&pen,2,-2,6,-6);g.DrawLine(&pen,3,-6,6,-6);}
+            else for(int a:{-1,1}){g.DrawLine(&pen,0,a*4,0,a*6);g.DrawLine(&pen,a*4,0,a*6,0);}
+            break;
+        case Road:
+            for(int a:{-1,1})g.DrawLine(&pen,a*2,-5,a*5,5);
+            g.DrawLine(&pen,0,0,0,3);break;
+        case Cables:
+            g.DrawLine(&pen,-4,3,4,-3);g.FillEllipse(&brush,-6,1,4,4);g.FillEllipse(&brush,2,-5,4,4);break;
         default:
             g.RotateTransform(45.f);g.FillRectangle(&dark,-3,-3,6,6);g.DrawRectangle(&pen,-3,-3,6,6);
         }
@@ -1326,7 +1419,7 @@ struct Plot {
                 if(len<.35f)continue;
                 float span=std::min(limit-used,len);
                 float age=float(view.utc-std::min(view.utc,t.trail[j].stamp));
-                float lifetime=view.windowed?float(historySeconds(t.type)):(t.type==Aircraft?50.f:300.f);
+                float lifetime=(view.windowed || t.type==Rail)?float(historySeconds(t.type)):(t.type==Aircraft?50.f:300.f);
                 float strength=std::max(0.f,1-age/lifetime);
                 // Leave a small fix dot at the previous report when it
                 // clears the icon. Do not stretch short movements on screen.
@@ -1413,11 +1506,11 @@ struct Plot {
                 if(!view.inFrame(t)){
 #ifndef __APPLE__
                     if(picks && std::abs(x-cx)<3*cx && std::abs(y-cy)<3*cy)
-                        picks->neighbors.push_back({x-cx,y-cy,float(t.plotted.heading),t.type,t.item.responder,t.item.unmeasuredFire});
+                        picks->neighbors.push_back({x-cx,y-cy,float(t.plotted.heading),t.type,t.item.responder,t.item.unmeasuredFire,t.item.glyph});
 #endif
                     continue;
                 }
-                if(picks)picks->marks.push_back({x+view.left,y+view.top,float(t.plotted.heading),t.key(),t.item.responder,t.item.unmeasuredFire});
+                if(picks)picks->marks.push_back({x+view.left,y+view.top,float(t.plotted.heading),t.key(),t.item.responder,t.item.unmeasuredFire,t.item.glyph});
                 if(t.type!=Fires && t.type!=Wildfires){
                     float r=std::max(1.1f,1.65f*symbolScale);
                     box(x-r,y-r,2*r,2*r,dim(t.item.responder?Color(255,61,51):scope?hot:tint(t.type,hot),144));
@@ -1447,7 +1540,7 @@ struct Plot {
         // foreground symbols to cross dimmer layers without forcing a reflow.
         auto level=[&](Metric type){
             switch(type){
-            case Aircraft:case Marine:case CruiseShips:case Rail:case Aprs:
+            case Aircraft:case Marine:case Rail:case Aprs:
             case Satellites:case CrewStations:return view.windowed?1:type==view.featured?2:1;
             default:return 0;
             }
@@ -1545,7 +1638,7 @@ struct Plot {
             for(auto& mark:marks){
                 auto& t=points[mark.i];
                 auto color=t.item.responder || t.item.cautionUntil>view.utc?Color(255,73,53):scope?hot:tint(t.type,hot);
-                symbol(t.type,mark.x,mark.y,float(t.plotted.heading),layer(t.type,color),symbolScale);
+                symbol(t.type,mark.x,mark.y,float(t.plotted.heading),layer(t.type,color),symbolScale,t.item.glyph);
                 if(labels<budget/3){
                     if(t.type==Aircraft && flightTag(mark.x,mark.y,t.item,layer(t.type,color),false))++labels;
                     else if(tag(mark.x,mark.y,t.item.name,layer(t.type,color,225),1))++labels;
@@ -1572,7 +1665,7 @@ struct Plot {
             float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
             circle(x,y,13*u,accent,1.4f*u);
             if(!view.windowed)brackets(x-16*u,y-16*u,32*u,32*u,6*u,1.2f*u,highlight(signal));
-            symbol(t.type,x,y,float(t.plotted.heading),t.item.responder?Color(255,61,51):t.type==Wildfires || t.type==Fires?tint(t.type,hot):highlight(scope?signal:paper),1.26f*u);
+            symbol(t.type,x,y,float(t.plotted.heading),t.item.responder?Color(255,61,51):t.type==Wildfires || t.type==Fires?tint(t.type,hot):highlight(scope?signal:paper),1.26f*u,t.item.glyph);
         }else if(selected<points.size()){
             // A distant subject can be beyond the frame during travel.
             // Point along its bearing without giving it a false map position.
@@ -1655,8 +1748,11 @@ struct Plot {
             attribution+=name;
         };
         if(std::any_of(view.targets.begin(),view.targets.end(),[&](auto& t){
-            return (t.type==Marine || t.type==CruiseShips) && view.extent(t)<=view.radius*1.1;
+            return t.type==Marine && view.extent(t)<=view.radius*1.1;
         }))addCredit(L"AISHub contributors · aishub.net");
+        if(c.on(Parks) && std::any_of(view.targets.begin(),view.targets.end(),[](const auto& t){return t.type==Parks;}))
+            addCredit(L"OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors");
+        if(c.on(Rail) && finnishRail(c.place))addCredit(L"Fintraffic / digitraffic.fi · CC BY 4.0");
         if(view.cloudOpacity()>0)addCredit(L"Open-Meteo");
         if(!view.radar.empty() && view.radarRange>0)addCredit(L"RainViewer");
         if(!view.cables.empty())addCredit(L"TeleGeography");
@@ -1752,7 +1848,7 @@ struct Plot {
             double bearing=std::fmod(std::atan2(active->plotted.east,active->plotted.north)/deg+360.,360.);
             fields=active->item.fields;
             if(fields.size()>4)fields.resize(4);
-            if(fields.size()<=2){
+            if(fields.size()<=2 || view.windowed){
                 const double d=miles/earthRadius,a=bearing*deg,lat=c.place.lat*deg;
                 double phi=std::asin(std::clamp(std::sin(lat)*std::cos(d)+std::cos(lat)*std::sin(d)*std::cos(a),-1.,1.));
                 double lon=c.place.lon+std::atan2(std::sin(a)*std::sin(d)*std::cos(lat),std::cos(d)-std::sin(lat)*std::sin(phi))/deg;
@@ -1772,7 +1868,12 @@ struct Plot {
     }
     wstring reportSource(const FullMapView::Target& target,Metric id,const AprsReport* note,Tick now)const{
         if(target.cachedPin)return c.tr(L"Cached");
-        wstring source=id==Aircraft?L"adsb.lol":id==Satellites?L"CelesTrak":id==Marine || id==CruiseShips?L"AISHub contributors":
+        if(id==Rail){
+            for(const auto& row:target.item.extraFields)if(row.title==L"Source")
+                return row.value==L"trains.csv"?row.value:L"Fintraffic / digitraffic.fi";
+            return L"Amtraker";
+        }
+        wstring source=id==Aircraft?L"adsb.lol":id==Satellites?L"CelesTrak":id==Marine?L"AISHub contributors":
             id==LaunchBar?L"The Space Devs":channel(id).source;
         if(note)source=note->source==AprsReport::World?L"APRS World":
             note->source==AprsReport::Stream?L"APRS-IS":L"aprs.csv";
@@ -2005,9 +2106,9 @@ void FullMapView::prepareVicinity(MapPicks& picks){
     double res=std::min(1.25,std::sqrt(1800000./(mapWidth*double(mapHeight))));
     int w=std::max(8,int(mapWidth*res)&~1),h=std::max(8,int(mapHeight*res)&~1);
     if(!vicinity || vicinity->width!=w || vicinity->height!=h ||
-       vicinity->lat!=picks.lat || vicinity->lon!=picks.lon || vicinity->range!=range){
+       vicinity->lat!=picks.lat || vicinity->lon!=picks.lon || vicinity->range!=range || vicinity->transport!=MapLayer::layers(config)){
         auto layer=std::make_shared<MapLayer>();
-        if(layer->prepare(config.place,range,320,false,0,{},w,h))vicinity=std::move(layer);
+        if(layer->prepare(config.place,range,320,false,0,{},w,h,false,false,false,MapLayer::layers(config)))vicinity=std::move(layer);
         else vicinity.reset();
     }
     picks.vicinity=vicinity;
@@ -2025,7 +2126,7 @@ void MapPicks::drawNeighbors(vector<uint32_t>& pixels,double scale)const{
     for(auto& mark:neighbors){
         Color color=mark.responder?Color(255,61,51):tint(mark.type,Color(255,137,24));
         Plot::marker(canvas,false,mark.unmeasuredFire?Fires:mark.type,float(mark.x*scale),float(mark.y*scale),
-                     mark.heading,dim(color,185),size);
+                     mark.heading,dim(color,185),size,mark.glyph);
     }
     SolidBrush dot(Color(144,216,246));
     for(auto& c:m.cities)canvas.FillRectangle(&dot,c.x-.6f,c.y-.6f,1.2f,1.2f);
@@ -2036,7 +2137,7 @@ void MapPicks::Mark::highlight(HDC dc,float x,float y,float size,bool scope)cons
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Plot::marker(g,scope,unmeasuredFire?Fires:key.type,x,y,heading,
-                 responder || unmeasuredFire?Gdiplus::Color(255,61,51):Gdiplus::Color(250,250,250),size);
+                 responder || unmeasuredFire?Gdiplus::Color(255,61,51):Gdiplus::Color(250,250,250),size,glyph);
 }
 #endif
 
@@ -2235,9 +2336,10 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     auto air=(windowed?manual.layer:featured)==PollutionMap && !moving?pollution:nullptr;
     int range=air?int(std::ceil(radius)):scale(step);
     const bool wire=config.selectedSkin().terminal,pixelMap=config.selectedSkin().scope;
+    const unsigned networks=MapLayer::layers(config);
     auto matches=[&](const MapLayer& b){
         return b.width==mapWidth && b.height==mapHeight && b.lat==config.place.lat &&
-               b.lon==config.place.lon && b.range==range && b.airField==air && b.outlines==wire && b.scope==pixelMap;
+               b.lon==config.place.lon && b.range==range && b.airField==air && b.outlines==wire && b.scope==pixelMap && b.transport==networks;
     };
     if(!aheadOnly){
         if(matches(base))return;
@@ -2245,7 +2347,7 @@ void FullMapView::prepareTerrain(bool aheadOnly){
             auto ready=preparing.get();
             if(matches(ready))base=std::move(ready);
         }
-        if(!matches(base))base.prepare(config.place,range,320,false,0,air,mapWidth,mapHeight,false,wire,pixelMap);
+        if(!matches(base))base.prepare(config.place,range,320,false,0,air,mapWidth,mapHeight,false,wire,pixelMap,networks);
         return;
     }
 
@@ -2278,9 +2380,9 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     }
     nextRange=ahead;nextAir=overlay;
     try{
-        preparing=std::async(std::launch::async,[p=config.place,w=mapWidth,h=mapHeight,ahead,overlay,wire,pixelMap]{
+        preparing=std::async(std::launch::async,[p=config.place,w=mapWidth,h=mapHeight,ahead,overlay,wire,pixelMap,networks]{
             MapLayer next;
-            try{next.prepare(p,ahead,320,false,0,overlay,w,h,false,wire,pixelMap);}catch(...){next.range=0;}
+            try{next.prepare(p,ahead,320,false,0,overlay,w,h,false,wire,pixelMap,networks);}catch(...){next.range=0;}
             return next;
         });
     }catch(const std::system_error&){ /* The synchronous path still works. */ }
@@ -2289,6 +2391,10 @@ void FullMapView::prepareTerrain(bool aheadOnly){
 void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
     if(picks){
         picks->marks.clear();
+#ifndef __APPLE__
+        picks->inspector={};picks->scrollTrack={};picks->scrollThumb={};
+        picks->maxScroll=picks->scrollPage=0;
+#endif
         picks->plot={left,top,left+mapWidth,top+mapHeight};
     }
     auto before=featured;

@@ -64,7 +64,7 @@ struct Context {
     bool wall;
     MapLayer& map;
     std::map<int,ReliefTile> relief;
-    GraphicsPath trunk,roads;
+    GraphicsPath trunk,roads,localRail,mainRail,lanes,corridors;
     Context(const Projection& p,int x,int y,int range,bool full,MapLayer& layer):
         project(p),halfWidth(x),halfHeight(y),miles(range),wall(full),map(layer){}
     void landmark(char type,double lat,double lon,int priority,std::string_view name){
@@ -103,6 +103,32 @@ struct Context {
             landmark(pt.type,pt.lat,pt.lon,pt.priority,pt.name);
         }
     }
+    // The optional atlas has an independent path per tile. Decode only
+    // intersecting tiles and never paint a chord between unrelated tracks.
+    void addTransport(Reader r,int row,int col,bool global=false){
+        const int levels[]={wall?230:100,wall?650:250,wall?250:110,global?(wall?3600:1150):(wall?950:350)};
+        const unsigned switches[]={MapLayer::RailLines,MapLayer::RailLines,MapLayer::Highways,MapLayer::Shipping};
+        GraphicsPath* paths[]={&localRail,&mainRail,&roads,global?&corridors:&lanes};
+        while(r.left()>=2){
+            unsigned record=r.word(),n=record&16383,kind=record>>14;
+            if(n<2 || 2*n>r.left())return;
+            bool show=(map.transport&switches[kind]) && miles<levels[kind];
+            int x=0,y=0;
+            PointF last{};bool connected=false;
+            for(unsigned i=0;i<n;i++){
+                if(!r.delta(x) || !r.delta(y) || x>2048 || y>2048)return;
+                if(!show)continue;
+                auto pt=project(row*step-90+3.*y/2048,col*step-180+3.*x/2048);
+                bool visible=i && std::max(last.X,pt.X)>=-halfWidth && std::min(last.X,pt.X)<=halfWidth &&
+                                  std::max(last.Y,pt.Y)>=-halfHeight && std::min(last.Y,pt.Y)<=halfHeight;
+                if(visible){
+                    if(!connected)paths[kind]->StartFigure();
+                    paths[kind]->AddLine(last,pt);
+                }
+                connected=visible;last=pt;
+            }
+        }
+    }
     void add(Reader r,int row,int col){
         if(r.left()<4 || miles>1500)return;
         double south=row*step-90,west=col*step-180;
@@ -118,7 +144,7 @@ struct Context {
             landmark('p',south+3.*y/2048,west+3.*x/2048,height,{reinterpret_cast<const char*>(r.p),len});
             r.p+=len;
         }
-        if(miles>(wall?650:250))return;
+        if(miles>(wall?650:250) || (map.transport&MapLayer::HideRoads))return;
         while(r.left()>=2){
             unsigned header=r.word(),n=header&32767;
             bool main=header&32768;
@@ -182,6 +208,18 @@ struct Context {
             }
         }
     }
+    // Draw the generalized routes before the land fill. Small differences
+    // between the network and the shoreline cannot create inland shortcuts.
+    void drawSea(Graphics& g){
+        if(!corridors.GetPointCount())return;
+        const float zoom=float(miles)/(wall?3600:1150);
+        const float fade=std::min(1.f,4.f*(1-zoom));
+        const float alpha=(wall?165.f:138.f)*fade/(1+zoom*2);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        Pen pen(Color(BYTE(alpha),68,193,203),wall?1.45f:.95f);
+        pen.SetDashStyle(DashStyleDash);
+        g.DrawPath(&pen,&corridors);
+    }
     void draw(Graphics& g,const GraphicsPath& land,vector<uint32_t>& pixels){
         if(!map.outlines && !relief.empty() && land.GetPointCount()){
             int h=std::clamp(miles,10,wall?220:100);
@@ -216,12 +254,26 @@ struct Context {
         auto route=[&](GraphicsPath& path,bool major,int cutoff){
             if(!path.GetPointCount())return;
             float fade=std::clamp(1.5f-1.5f*miles/cutoff,0.f,1.f);
-            BYTE alpha=BYTE((major?106:76)*fade);
+            BYTE alpha=BYTE(((map.transport&MapLayer::Highways)?(major?160:98):(major?106:76))*fade);
             Pen pen(Color(alpha,193,142,85),wall?(major?1.35f:.92f):(major?.78f:.55f));
             pen.SetLineJoin(LineJoinRound);
             g.DrawPath(&pen,&path);
         };
         route(roads,false,wall?250:110);
         route(trunk,true,wall?650:250);
+        auto rail=[&](GraphicsPath& path,int cutoff,int opacity){
+            if(!path.GetPointCount())return;
+            float fade=std::clamp(1.6f-1.6f*miles/cutoff,0.f,1.f);
+            Pen p(Color(BYTE(opacity*fade),188,177,224),wall?1.35f:.85f);
+            p.SetDashStyle(DashStyleDash);
+            g.DrawPath(&p,&path);
+        };
+        rail(localRail,wall?230:100,110);
+        rail(mainRail,wall?650:250,155);
+        if(lanes.GetPointCount()){
+            float fade=std::clamp(1.6f-1.6f*miles/(wall?950:350),0.f,1.f);
+            Pen edge(Color(BYTE(191*fade),71,221,203),wall?1.45f:.94f);
+            g.DrawPath(&edge,&lanes);
+        }
     }
 };

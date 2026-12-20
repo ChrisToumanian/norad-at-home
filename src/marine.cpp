@@ -1,10 +1,40 @@
-#include "hud.hpp"
+#include "instruments.hpp"
 
 namespace hud {
+Glyph Vessel::glyph() const{
+    if(type>=60 && type<=69)return cruiseMmsi(mmsi)?Glyph::Cruise:Glyph::Ferry;
+    if(type>=70 && type<=79)return Glyph::Cargo;
+    if(type>=80 && type<=89)return Glyph::Tanker;
+    if(type==52 || type==31 || type==32)return Glyph::Tug;
+    if(type==36)return Glyph::Sail;
+    if(type==37 || (type>=40 && type<=49))return Glyph::Yacht;
+    if(type==30)return Glyph::Fishing;
+    if(type==50 || emergencyService())return Glyph::Patrol;
+    return Glyph::Generic;
+}
+void shipDetails(Contact& point,const Vessel& vessel){
+    point.glyph=vessel.glyph();
+    point.more(L"Reported destination",vessel.destination);
+    if(!vessel.destination.empty() && vessel.eta.size()==11 && vessel.eta[2]=='-' && vessel.eta[5]==' ' && vessel.eta[8]==':'){
+        int m,d,h,n;
+        if(swscanf(vessel.eta.c_str(),L"%d-%d %d:%d",&m,&d,&h,&n)==4 &&
+           m>=1 && m<=12 && d>=1 && d<=31 && h>=0 && h<24 && n>=0 && n<60)
+            point.more(L"Reported ETA",vessel.eta,L"UTC");
+    }
+    static const wchar_t* modes[]={L"Under way",L"At anchor",L"Not under command",L"Restricted maneuverability",
+        L"Constrained by draught",L"Moored",L"Aground",L"Fishing",L"Under sail"};
+    if(vessel.nav>=0 && vessel.nav<int(std::size(modes)))point.more(L"Navigation",modes[vessel.nav]);
+    point.more(L"Flag",vessel.flag);
+    if(vessel.callsign!=point.name)point.more(L"Call sign",vessel.callsign);
+    if(vessel.imo)point.more(L"IMO",std::to_wstring(vessel.imo));
+    if(vessel.beam)point.more(L"Beam",std::to_wstring(vessel.beam),L"m");
+    if(vessel.draught>0)point.more(L"Draught",format(L"%.1f",vessel.draught),L"m");
+    if(vessel.heading>=0)point.more(L"Heading",format(L"%03u",unsigned(vessel.heading+.5)%360),L"°");
+}
 const wchar_t* Vessel::category() const {
     // AIS ship and cargo type. The last digit of the larger families
     // describes cargo hazards, not the vessel's function.
-    if(type>=60 && type<=69)return L"PASSENGER";
+    if(type>=60 && type<=69)return cruiseMmsi(mmsi)?L"CRUISE SHIP":L"PASSENGER";
     if(type>=70 && type<=79)return L"CARGO";
     if(type>=80 && type<=89)return L"TANKER";
     if(type>=40 && type<=49)return L"FAST CRAFT";
@@ -40,11 +70,23 @@ bool Vessel::emergencyService() const{
     return false;
 }
 
-vector<wstring> marineQueries(const Place& p){
+// One centered area query, up to the anonymous 100-square-degree limit.
+// Reduce the radius at high latitudes instead of requesting a grid of boxes.
+int marineRadius(const Place& p,double miles){
+    const double cosLat=std::cos(p.lat*deg);
+    int r=int(std::clamp(std::ceil(miles),double(MarineGrid::radius),340.));
+    while(r>MarineGrid::radius){
+        double arc=r/3958.76;
+        if(cosLat>std::sin(arc) && 4*(arc/deg)*(std::asin(std::sin(arc)/cosLat)/deg)<98)break;
+        --r;
+    }
+    return r;
+}
+vector<wstring> marineQueries(const Place& p,int radius){
     if(!p.valid())return {};
     // Enclose a spherical cap, then discard the corners when parsing.
     constexpr double rad=3.14159265358979323846/180;
-    double angle=MarineGrid::radius/3958.76;
+    double angle=radius/3958.76;
     double south=std::max(-90.,p.lat-angle/rad-.0001);
     double north=std::min(90.,p.lat+angle/rad+.0001);
     double span=north==90 || south==-90?180:
@@ -52,7 +94,7 @@ vector<wstring> marineQueries(const Place& p){
     vector<wstring> requests;
     auto add=[&](double west,double east){
         // Open Waters permits 100 square degrees per anonymous area request.
-        // Only near the poles can a 50-mile circle need several queries.
+        // Near a pole even the minimum 50-mile circle may need several queries.
         int parts=int(std::ceil((north-south)*(east-west)/99));
         for(int i=0;i<parts;++i){
             double a=west+(east-west)*i/parts,b=west+(east-west)*(i+1)/parts;

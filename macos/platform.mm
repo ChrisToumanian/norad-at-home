@@ -55,7 +55,7 @@ std::string_view resource(int id){
     static const char* files[]={nullptr,nullptr,"picojson-LICENSE.txt","world.bin","catalog.bin",
         "Astronomy.txt","Sky.txt","plants.bin","Skins/Evangelion.json","context.bin",
         "Skins/Polar.json","Skins/Techtronic.json","Skins/Frutiger Aero.json",
-        "Skins/Amp.json","Skins/Jet.json","borders.bin"};
+        "Skins/Amp.json","Skins/Jet.json","borders.bin","transport.bin","marnet.bin","SeaRoute-LICENSE.txt","parks.bin"};
     static std::string data[std::size(files)];
     static std::once_flag loaded[std::size(files)];
     if(id<2 || unsigned(id)>=std::size(files))return {};
@@ -106,7 +106,7 @@ std::string download(const wchar_t* host,const std::wstring& suffix,size_t limit
     auto curl=curl_easy_init();
     if(!curl)return {};
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
-    curl_easy_setopt(curl,CURLOPT_USERAGENT,"norad-at-home/1.22 (https://github.com/ChrisToumanian/norad-at-home)");
+    curl_easy_setopt(curl,CURLOPT_USERAGENT,"norad-at-home/1.25 (https://github.com/ChrisToumanian/norad-at-home)");
     curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,5L);
@@ -114,7 +114,15 @@ std::string download(const wchar_t* host,const std::wstring& suffix,size_t limit
     curl_easy_setopt(curl,CURLOPT_ACCEPT_ENCODING,"gzip");
     curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,Response::append);
     curl_easy_setopt(curl,CURLOPT_WRITEDATA,&response);
+    curl_slist* headers=nullptr;
+    if(!wcscmp(host,L"rata.digitraffic.fi") && suffix==L"/api/v2/graphql/graphql"){
+        headers=curl_slist_append(headers,"Content-Type: application/json");
+        headers=curl_slist_append(headers,"Digitraffic-User: ZIPFX/NORAD-at-home");
+        curl_easy_setopt(curl,CURLOPT_HTTPHEADER,headers);
+        curl_easy_setopt(curl,CURLOPT_POSTFIELDS,hud::railQuery);
+    }
     auto result=curl_easy_perform(curl);
+    curl_slist_free_all(headers);
     long code=0;
     curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&code);
     if(retry && code==429){

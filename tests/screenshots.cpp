@@ -198,18 +198,20 @@ bool captureTrafficAndRadio(){
     if(!save(FlightRestrictions,zones,L"docs/flight-restrictions.png"))return false;
 
     c.place={L"Miami",25.76,-80.19};
-    Instrument ships;ships.kind=Instrument::Map;ships.stamp=now;ships.range=180;
-    auto ship=[&](const wchar_t* name,double miles,double bearing,int course){
-        Contact p;p.name=name;p.miles=miles;p.bearing=bearing;p.strength=course;
-        p.fields={{L"MMSI",format(L"%09u",unsigned(ships.points.size()+1)),L""},{L"SPEED",L"16.5",L"KT"},
-                  {L"COURSE",format(L"%03d",course),L"°"},{L"LENGTH",L"320",L"m"}};
-        ships.points.push_back(p);
-    };
-    ship(L"OCEAN AURORA",43,59,160);ship(L"SEA LIGHT",62,142,190);
-    ship(L"TIDAL",87,24,15);ship(L"ORCHID",93,218,223);
-    ship(L"BLUE STAR",108,104,84);ship(L"VOYAGER",135,170,357);
-    ship(L"HORIZON",142,54,299);ship(L"DAYBREAK",157,16,89);
-    if(!save(CruiseShips,ships,L"docs/cruise-ships.png"))return false;
+    {
+        Model m;m.viewUtc=now;m.layout.grid=Grid{400,1,1};
+        MarineFeed ships;ships.ok=true;
+        auto sample=[&](unsigned id,const wchar_t* name,int type,double miles,double bearing,double course){
+            Vessel v;v.mmsi=id;v.call=name;v.type=type;v.miles=miles;v.bearing=bearing;
+            v.track=course;v.speed=16.5;v.length=type==60?299:110;ships.include(v);
+        };
+        sample(308457000,L"OCEAN AURORA",60,11,61,160);
+        sample(123000001,L"TIDAL",80,23,122,28);
+        sample(123000002,L"BLUE STAR",70,34,171,94);
+        m.marine.select(c.place,false);m.marine.accept(std::move(ships),c.place,GetTickCount64());
+        m.showMarine(GetTickCount64());m.arrange(c);
+        if(!captureHud(m,c,L"docs/cruise-ships.png"))return false;
+    }
 
     c.selectMode(RadioMode);c.place={L"Murrieta",33.55,-117.21};
     auto v=aprsPositions("TEST-7>APRS:!3342.00N/11705.40W>278/021Field team checking in from the north ridge. Clear skies and light winds. Next report at 21:00.\n"

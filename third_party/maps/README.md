@@ -1,6 +1,6 @@
 # Offline HUD maps
 
-The Windows resource compiler embeds `world.bin`, `context.bin` and `borders.bin` in the portable EXE. No map service, external runtime files or Python install are needed to run the widget or build it from this checkout.
+The Windows resource compiler embeds `world.bin`, `context.bin`, `borders.bin` and `transport.bin` in the portable EXE. No map service, external runtime files or Python install are needed to run the widget or build it from this checkout.
 
 ## Data and credits
 
@@ -9,6 +9,68 @@ The Windows resource compiler embeds `world.bin`, `context.bin` and `borders.bin
 - The [Natural Earth roads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/), [shaded relief](https://www.naturalearthdata.com/downloads/10m-raster-data/10m-shaded-relief/) and [elevation points](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-physical-labels/) are public domain. The context layer keeps a selection of main roads, four levels of hillshade and named mountains. Roads are generalized and coverage varies by region.
 - [Natural Earth 1:10m cultural vectors](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/) supply generalized country and first-level administrative boundaries, names and label positions. We simplify and tile these public domain layers for display. The boundaries reflect the source snapshot and are approximate.
 - The [station catalog](../stations/README.md) supplies [OurAirports](https://ourairports.com/data/) airport codes, plus US peaks and fire lookouts from GeoNames under CC BY 4.0. Airport labels favor longer runways and summit labels favor higher elevations. Some lookout sites are historical.
+
+## Transport layers
+
+These overlays are simplified snapshots for orientation. Coverage varies by region and zoom. They are unsuitable for navigation or routing.
+
+| Map switch | Drawing | Data |
+| --- | --- | --- |
+| Trains | Dashed lavender rail lines | [Natural Earth railroads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/railroads/) with additional North American lines |
+| Highway traffic | Amber roads | [Natural Earth roads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/), including secondary highways beyond the original main roads in `context.bin` |
+| Marine traffic | Dashed international connections | [Eurostat SeaRoute](#international-shipping-routes) |
+| Marine traffic | Solid teal lane and fairway outlines | [US Coast Guard shipping lanes and regulations via NOAA](https://gis.charttools.noaa.gov/arcgis/rest/services/NavigationChartData/MarineTransportation/MapServer/0). Only traffic lanes and shipping fairways, lanes and zones are included. |
+
+The Natural Earth data is public domain. The packer clips the line work to tiles, simplifies it and rounds coordinates. A line can be visible with zero reports. Trains and vessels use reported positions independently of the lines.
+
+To refresh the optional transport snapshot, use Node.js 22 and PowerShell 7 from the repository root. Keep the extracted shapefiles together. The NOAA service can change between builds. Check for a transfer limit warning before packing.
+
+```powershell
+$dir = 'build/transport-inputs'
+New-Item -ItemType Directory -Force -Path $dir
+foreach ($file in 'ne_10m_roads', 'ne_10m_railroads', 'ne_10m_railroads_north_america') {
+    Invoke-WebRequest "https://naturalearth.s3.amazonaws.com/10m_cultural/$file.zip" -OutFile "$dir/$file.zip"
+    Expand-Archive -LiteralPath "$dir/$file.zip" -DestinationPath $dir -Force
+}
+$service = 'https://gis.charttools.noaa.gov/arcgis/rest/services/NavigationChartData/MarineTransportation/MapServer/0'
+$filter = [uri]::EscapeDataString("THEMELAYER IN ('Traffic Separation Schemes/Traffic Lanes','Shipping Fairways Lanes and Zones')")
+Invoke-WebRequest "$service/query?where=$filter&outFields=THEMELAYER&outSR=4326&geometryPrecision=5&f=geojson" -OutFile "$dir/lanes.geojson"
+$lanes = Get-Content -Raw "$dir/lanes.geojson" | ConvertFrom-Json -AsHashtable
+if (!$lanes.features.Count -or $lanes.exceededTransferLimit -or $lanes.properties.exceededTransferLimit) {
+    throw 'Incomplete shipping lane response'
+}
+node tools/pack-map-context.mjs build/transport-inputs third_party/maps/transport.bin --transport
+```
+
+### International shipping routes
+
+The separate `marnet.bin` layer adapts the 5 km maritime network from [Eurostat SeaRoute](https://github.com/eurostat/searoute/tree/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901) under the [EUPL 1.2](SeaRoute-LICENSE.txt). Dashed teal lines indicate possible shipping connections. Use the solid outlines for the US lane and fairway overlay. Actual ship positions come from AIS. The app reads both line layers offline.
+
+To reproduce this adaptation, use Node.js 22.13 or later with `node:sqlite`. The [packer](../../tools/pack-map-context.mjs) joins consecutive edges between intersections, simplifies the paths, and writes a `SEA1` index with the `NET1` tile layout.
+
+```powershell
+$dir = 'build/transport-inputs'
+New-Item -ItemType Directory -Force -Path $dir
+$file = "$dir/marnet_plus_5km.gpkg"
+Invoke-WebRequest "https://raw.githubusercontent.com/eurostat/searoute/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901/modules/core/src/main/resources/marnet/marnet_plus_5km.gpkg" -OutFile $file
+if ((Get-FileHash -LiteralPath $file).Hash -ne "75CA6CC130B3748F568196A9CAF62889E9F096EC358F65223B4095AC070BE0E7") { throw "Unexpected network snapshot" }
+node tools/pack-map-context.mjs build/transport-inputs third_party/maps/marnet.bin --sea
+```
+
+## Parks
+
+The standalone `parks.bin` database contains 4,684 distinct mapped park features from the 20261214_190122_pt snapshot. It covers large parks worldwide, with extra detail in parts of the US and Japan. The outlines are simplified. Some parks and smaller features are missing. A pin identifies a spot in the polygon and does not locate an entrance.
+
+Data from [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The [adapted park database](parks.bin) is available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [schema](https://openmaptiles.org/schema/) is credited under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The [build tool](../../tools/pack-parks.mjs) uses the existing land index, filters park polygons, keeps supported names and groups features by their source ID. It serializes a `PRK1` header followed by records with one byte each for zoom, column and row, then the little-endian 32-bit payload length and a compact vector-tile layer. This snapshot used 624 tiles in a single 35.5 MB download. The app only reads the local database.
+
+To generate a new snapshot, use Node.js 22 or later. Run the first command once for fresh inputs in an empty directory. The second rebuilds from cached files with no network requests. The tool uses a unique app user agent, three concurrent requests and a 48 MB transfer ceiling. Check [offline download limits](https://openfreemap.org/quick_start/) before updating.
+
+```powershell
+node tools/pack-parks.mjs build/park-inputs --download
+node tools/pack-parks.mjs build/park-inputs
+```
 
 ## Optional data refresh
 
@@ -48,8 +110,13 @@ GeoNames updates its archive periodically. The SHA-256 values of the input archi
 | ne_10m_admin_0_countries.zip | `CE1AC7036499A0EDD641FBC093CD209A98F96A49D2ECA8480AAACAD35138A7F6` |
 | ne_10m_admin_1_states_provinces_lines.zip | `86ACD56CE6C0E47F5FA79725591533B5766F26D6ED1437B086F2B8D4028FE456` |
 | ne_10m_admin_1_states_provinces.zip | `EFC59726337323058F9446210ADC96673179CD344E053666EE3D28CB58BA2B05` |
+| `ne_10m_railroads_north_america.zip` | `13D6888338DD2C5453FA3A8E48EFC3286ACF3D4A51A71FCDADE809D099261B2B` |
+| `ne_10m_railroads.zip` | `0BCE64D1BB7CE1178810F0A341322B0459ACB0689A61016259EF38F75ABED0A4` |
+| `lanes.geojson` | `4694B934A2BF41DEC93F8B158FAC2A97EF990AC4744FCAC4A65EECEC82B6F382` |
 
 ## Binary format
+
+The `NET1` transport index uses the same tile layout and coordinate deltas as `GEO1`. Each polyline starts with a 16-bit word. The upper two bits select local rail, main rail, secondary highway or shipping lane in that order. The remaining 14 bits give the vertex count.
 
 The `ADM1` index uses the same offsets and deltas as `HUD1`. Three 16-bit byte counts precede open paths for country borders, major state lines and local divisions. The remaining records follow the city format, with the high bit of the rank marking country labels.
 

@@ -12,7 +12,7 @@ constexpr wchar_t windowClass[]=L"NORAD@home.Map";
 constexpr COLORREF canvas=RGB(24,24,24),rail=RGB(31,27,29),ink=RGB(239,238,240),
     text=RGB(209,205,208),muted=RGB(149,144,147),over=RGB(43,40,42),selected=RGB(48,45,48);
 enum { MenuItem=1000,PanelButton=1,FileButton,ModeButton,Minimize,Maximize,Close,SettingsButton,
-       MapPage,ReadingsPage,ScrollThumb,Density,ReturnHome,GroupButton=40,RowButton=100,SwitchButton=RowButton+ReadingEnd };
+       MapPage,ReadingsPage,ScrollThumb,Density,ReturnHome,ReportThumb,GroupButton=40,RowButton=100,SwitchButton=RowButton+ReadingEnd };
 constexpr Mode groups[]={TrafficMode,EnvironmentMode,SpaceMode,RadioMode,
                          NetworkMode,InfrastructureMode};
 bool belongs(Mode group,Metric id,bool readings){
@@ -43,6 +43,20 @@ void pill(HDC dc,RECT r,int radius,COLORREF color){
 }
 
 bool MapWindow::supports(Metric id){return id==LaunchBar || (mapSource(id) && !FullMapView::isScene(id));}
+void MapWindow::toggleGroup(Config& config,Mode group){
+    // Use the same membership as the rail, even when a category is folded.
+    // A Map click must leave the other readings in that category alone.
+    ReadingSet members;
+    bool any=false;
+    for(int i=0;i<ReadingEnd;++i){
+        auto id=Metric(i);
+        if(!belongs(group,id,readings))continue;
+        members.set(i);
+        any|=config.readingOn(id);
+    }
+    for(int i=0;i<ReadingEnd;++i)if(members[i])config.setReading(Metric(i),!any);
+    focus=Count;
+}
 // Fit whole widget cells at the current DPI. Density changes the space
 // allotted to each cell without overwriting the desktop grid settings.
 Grid MapWindow::readingGrid() const {
@@ -57,16 +71,30 @@ Grid MapWindow::fitReadings(int w,int h,int dpi,int density,const Config& source
     // brings them to the rail's 14 px, with a narrow range for density.
     int target=std::max(1,MulDiv(int(390-60*fraction),dpi,96));
     int ceiling=MulDiv(int(413-48*fraction),dpi,96);
-    int count=int(std::bitset<Count>(source.mask).count()+source.enabled.count())+
-              source.launches+source.graph+source.meter+source.nowPlaying;
-    Grid g{320,std::clamp(w/target,1,std::clamp(count,1,maxGrid)),1,0};
-    while(g.rows<maxGrid && (g.capacity()<count || g.columns*g.lanes()<count)){
-        Grid next=g;
-        ++next.rows;
-        if(next.height()*target>320*h)break;
-        g=next;
+    int panels=0;
+    ReadingSet strips;
+    for(int i=0;i<ReadingEnd;++i){
+        auto id=Metric(i);
+        if(id==Count || id==EndMetric || !source.readingOn(id))continue;
+        if(source.wideReading(id))strips.set(barGroup(id));
+        else ++panels;
     }
-    g.cell=std::max(1,std::min({w/g.columns,h*320/g.height(),ceiling}));
+    int count=panels+int(strips.count());
+    Grid g{320,std::clamp(w/target,1,std::clamp(count,1,maxGrid)),1,0};
+    int panelRows=std::clamp((panels+g.columns-1)/g.columns,1,maxGrid);
+    int barRows=(int(strips.count())+g.columns-1)/g.columns;
+    // Leave room for both shapes in a crowded window. If all the panels
+    // fit, spend the remaining height on as many short rows as possible.
+    int budget=std::max(8+176+50,320*h/target);
+    auto needed=[&](int rows){return 8+176*rows+50*std::min(barRows,std::max(1,rows-1));};
+    while(g.rows<panelRows && needed(g.rows+1)<=budget)++g.rows;
+    int height=needed(g.rows);
+    if(g.rows==panelRows){
+        int body=8+(panels?176*g.rows:0);
+        height=std::max(height,body+50*std::min(barRows,(budget-body)/50));
+    }
+    g.cell=std::max(1,std::min({w/g.columns,h*320/height,ceiling}));
+    g.dashboardHeight=std::min(8+176*g.rows+50*barRows,320*h/g.cell);
     return g;
 }
 Config MapWindow::selection(const Config& source) const {
@@ -76,6 +104,7 @@ Config MapWindow::selection(const Config& source) const {
         c.columns=grid.columns;c.rows=grid.rows;c.corner=0;
         c.skin=Skin::Default;c.color=ink;c.brightness=100;
         c.fullMap=c.browsingMap=false;
+        c.shuffle=false;
         return c;
     }
     Config c=source;
@@ -83,7 +112,7 @@ Config MapWindow::selection(const Config& source) const {
     // The map window has its own neutral inspector. Keep the saved HUD
     // skin and custom tint for the widget and the screen saver.
     c.skin=Skin::Default;c.color=orange;c.brightness=100;
-    c.fullMap=true;c.browsingMap=true;
+    c.fullMap=true;c.browsingMap=true;c.windowRadius=manual.miles;
     if(location.valid()){c.place=location;c.mapPanned=true;}
     if(window)c.windowDensity=density;
     c.priority=c.tones=false;
@@ -192,11 +221,11 @@ void MapWindow::submit(const Model& model,const Config& active){
 }
 void MapWindow::refresh(){
     if(home.lat!=prefs->place.lat || home.lon!=prefs->place.lon || home.name!=prefs->place.name){
-        home=prefs->place;location={};manual.miles=ManualMap::homeRadius;manual.selected={};pan={};
+        home=prefs->place;location={};manual.miles=ManualMap::homeRadius;manual.setSelection();pan={};
     }
     if(focus!=Count && (!supports(focus) || !prefs->readingOn(focus)))focus=Count;
     auto id=manual.selected.type;
-    if(id!=Count && (!prefs->readingOn(id) || (focus!=Count && id!=focus)))manual.selected={};
+    if(id!=Count && (!prefs->readingOn(id) || (focus!=Count && id!=focus)))manual.setSelection();
     fonts();layout();
     InvalidateRect(window,nullptr,FALSE);
 }
@@ -207,20 +236,75 @@ wstring MapWindow::estimate(const Config& c,Tick deadline,Tick utc){
         format(L"%llu:%02llu:%02llu",left/3600,(left/60)%60,left%60):
         format(L"%llu:%02llu",left/60,left%60));
 }
-void MapWindow::indicate(const ReadingSet& pending,const ReadingSet& queued,const Deadlines& times){
+wstring MapWindow::sources(Metric id){
+    switch(id){
+    case Aircraft:return L"adsb.lol";
+    case Marine:return L"Open Waters AIS";
+    case Satellites:case CrewStations:return L"CelesTrak / SGP4";
+    case LaunchBar:return L"Launch Library 2";
+    case Radar:return L"RainViewer / Open-Meteo";
+    default:return extra(id)?channel(id).source:L"";
+    }
+}
+void MapWindow::updateFacts(ReadingSet& pending,ReadingSet& queued,Deadlines& times){
+    const Tick now=utcSeconds();
+    baseBusy=pending;
+    factBusy.reset();
+    // A late response belongs to its original ID, even after a selection
+    // change. Only a cache hit on the current key can populate the panel.
+    if(lookup.valid() && lookup.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        RegistryFacts reply;
+        try{reply=lookup.get();}catch(...){reply.retry=30;}
+        lookupAt=std::max(lookupAt,now+reply.retry);
+        Tick until=now+std::max(reply.retry,reply.fields.empty()?600u:21600u);
+        if(facts.size()>=128)facts.erase(std::min_element(facts.begin(),facts.end(),
+            [](auto& a,auto& b){return a.second.until<b.second.until;}));
+        facts[looking]={std::move(reply),until};
+    }
+    if(lookup.valid()){
+        pending.set(looking.first);factBusy.set(looking.first);
+    }
+    auto id=manual.selected.type;
+    unsigned track=manual.selected.track;
+    if(readings || !track || !prefs || !prefs->readingOn(id))return;
+    if(id==Aircraft?track>0xffffff:(id!=Marine || track<100000000 || track>999999999))return;
+    FactKey key{id,track};
+    auto cached=facts.find(key);
+    if(cached!=facts.end() && cached->second.until>now){
+        manual.registry=cached->second.facts.fields;
+        manual.attribution=cached->second.facts.source;
+        return;
+    }
+    if(lookup.valid() && looking==key)return;
+    factBusy.set(id);
+    if(lookup.valid() || now<lookupAt){
+        if(!queued[id] || times[id]>lookupAt)times[id]=lookupAt;
+        queued.set(id);return;
+    }
+    lookupAt=now+5;
+    looking=key;
+    try{
+        lookup=std::async(std::launch::async,[=]{return lookupFacts(id,track);});
+        pending.set(id);
+    }catch(...){lookupAt=now+30;queued.set(id);times[id]=lookupAt;}
+}
+void MapWindow::indicate(ReadingSet pending,ReadingSet queued,Deadlines times){
+    auto previous=factBusy,previousBase=baseBusy;
+    updateFacts(pending,queued,times);
+    queued&=~pending;
     deadlines=times;
-    if(fetching==pending && waiting==queued){
+    if(fetching==pending && waiting==queued && previous==factBusy && previousBase==baseBusy){
         // The feed timer ticks once per second. Repaint a countdown only
         // while someone is looking at it.
-        if(clockHover && queued.any()){
-            RECT list{0,first,side,last};InvalidateRect(window,&list,FALSE);
+        if(clockHover){
+            RECT list{0,0,side,last};InvalidateRect(window,&list,FALSE);
         }
         return;
     }
     fetching=pending;waiting=queued;
     if(fetching.any())SetTimer(window,3,65,nullptr);
     else KillTimer(window,3);
-    RECT railArea{0,first,side,last};InvalidateRect(window,&railArea,FALSE);
+    RECT railArea{0,0,side,last};InvalidateRect(window,&railArea,FALSE);
 }
 void MapWindow::fonts(){
     for(auto f:{normal,bold,icons})if(f)DeleteObject(f);
@@ -280,6 +364,21 @@ void MapWindow::scroll(int y){
     thumb={side-px(6),pos,side-px(2),pos+size};
     RECT r{0,first,side,last};InvalidateRect(window,&r,FALSE);
 }
+void MapWindow::scrollReport(int y){
+    const int next=std::clamp(y,0,map.image.picks.maxScroll);
+    if(next==manual.scroll)return;
+    manual.scroll=next;
+    PostMessageW(host,mapEvent,RedrawMap,0);
+}
+void MapWindow::dragReport(int y){
+    const auto& image=map.image;
+    const auto& track=image.picks.scrollTrack;
+    const auto& grip=image.picks.scrollThumb;
+    int travel=track.bottom-track.top-(grip.bottom-grip.top);
+    if(travel<=0 || area.bottom<=area.top)return;
+    int pos=MulDiv(y-area.top,image.height,area.bottom-area.top)-track.top-grab;
+    scrollReport(MulDiv(pos,image.picks.maxScroll,travel));
+}
 int MapWindow::hit(POINT p) const {
     if(openMenu && p.y>=top-px(5) && PtInRect(&dropdown,p)){
         int i=(p.y-dropdown.top-px(5))/px(29);
@@ -297,6 +396,7 @@ int MapWindow::hit(POINT p) const {
     RECT track=slider;InflateRect(&track,px(8),0);
     if(PtInRect(&track,p))return Density;
     if(!readings && PtInRect(&homeButton,p))return ReturnHome;
+    if(inInspector(p,map.image.picks.scrollTrack))return ReportThumb;
     if(p.x<0 || p.x>=side)return -1;
     if(p.y>=last+px(4))return SettingsButton;
     if(p.y>=first-px(72) && p.y<first)return p.y<first-px(36)?MapPage:ReadingsPage;
@@ -328,7 +428,7 @@ void MapWindow::act(int id){
             map.reset();pan={};cards.reset();KillTimer(window,4);
             indicate({},{},{});
             offset=0;hover=-1;layout();
-        }else if(!readings)manual.selected={};
+        }else if(!readings)manual.setSelection();
     }
     else if(id>=GroupButton && id<GroupButton+ModeCount){
         expanded.flip(id-GroupButton);
@@ -348,7 +448,7 @@ void MapWindow::act(int id){
             return;
         }
         focus=focus==reading?Count:reading;
-        manual.selected={};
+        manual.setSelection();
         if(!prefs->readingOn(reading)){
             PostMessageW(host,mapEvent,ChangeReading,reading);
             return;
@@ -491,17 +591,42 @@ void MapWindow::chrome(HDC dc){
     page(ReadingsPage,first-px(36),L"\ue9d2",L"Readings",readings);
     auto saved=SaveDC(dc);
     IntersectClipRect(dc,0,first,side,last);
-    // A clock means queued or cooling down. Only network activity spins.
+    // While the camera is still, every enabled layer retains a hover
+    // target for its source and next scheduled check.
+    auto offline=[](Metric id){return id==Parks || id==Plants || id==RadioWx || id==Repeater;};
+    auto paused=[&](Metric id){return focus!=Count && focus!=id;};
+    auto scheduled=[&](Metric id){return !readings && !paused(id) && !offline(id);};
     int tipY=-1;
     Tick tipTime=0;
-    auto status=[&](int y,bool busy,Tick deadline){
+    bool tipBusy=false,tipPaused=false,tipOffline=false;
+    vector<wstring> tipSources;
+    auto status=[&](int y,bool busy,Tick deadline,const Row& row){
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         float x=float(side-px(65)),r=5.f*dpi/96;
         Gdiplus::Pen pen(busy?Gdiplus::Color(166,164,169):Gdiplus::Color(116,114,120),
                          (busy?1.45f:1.f)*dpi/96);
-        if(!busy && !openMenu && clockHover && std::abs(pointer.y-y)<=px(10)){
-            tipY=y;tipTime=deadline;
+        if(!openMenu && clockHover && std::abs(pointer.y-y)<=px(10)){
+            tipY=y;tipTime=deadline;tipBusy=busy;
+            tipPaused=!busy && (row.id==Count?deadline==~Tick(0) && focus!=Count && !belongs(row.group,focus,false):paused(row.id));
+            tipOffline=!busy && !tipPaused && (row.id==Count?deadline==~Tick(0):offline(row.id));
+            auto addSource=[&](wstring s){
+                if(!s.empty() && std::find(tipSources.begin(),tipSources.end(),s)==tipSources.end())tipSources.push_back(s);
+            };
+            for(int i=0;i<ReadingEnd;++i){
+                auto id=Metric(i);
+                if(row.id==Count?!belongs(row.group,id,readings):id!=row.id)continue;
+                if(!prefs->readingOn(id) || (busy && !fetching[i]))continue;
+                if(row.id==Count && !busy && !tipOffline && !tipPaused &&
+                    (!scheduled(id) || deadlines[i]!=deadline))continue;
+                if(!factBusy[i] || baseBusy[i]){
+                    const auto& center=location.valid()?location:prefs->place;
+                    if(id==Rail)addSource(finnishRail(center)?L"Fintraffic / digitraffic.fi":
+                        northAmericanRail(center)?L"Amtraker":L"trains.csv");
+                    else addSource(sources(id));
+                }
+                if(factBusy[i])addSource(id==Aircraft?L"ADSBdb":L"Open Waters / Wikidata");
+            }
         }
         if(busy)g.DrawArc(&pen,x-r,y-r,2*r,2*r,float(GetTickCount64()%1120)*360/1120,240.f);
         else{
@@ -519,14 +644,14 @@ void MapWindow::chrome(HDC dc){
             if(hot)pill(dc,{px(8),y,side-px(10),y+px(33)},px(7),over);
             icon(expanded[row.group]?L"\ue70d":L"\ue76c",px(25),y+px(17),hot?ink:muted);
             int enabled=0;
-            bool pending=false,queued=false;
+            bool pending=false;
             Tick earliest=~Tick(0);
             for(int i=0;i<ReadingEnd;++i)
                 if(belongs(row.group,Metric(i),readings) && prefs->readingOn(Metric(i))){
-                    ++enabled;pending|=fetching[i];queued|=waiting[i];
-                    if(waiting[i])earliest=std::min(earliest,deadlines[i]);
+                    ++enabled;pending|=fetching[i];
+                    if(scheduled(Metric(i)))earliest=std::min(earliest,deadlines[i]);
                 }
-            if((pending||queued) && !expanded[row.group])status(y+px(17),pending,earliest);
+            if(!readings && enabled && !expanded[row.group])status(y+px(17),pending,earliest,row);
             label(dc,bold,tr(modes[row.group]),{px(44),y,side-px(76),y+px(34)},hot?ink:RGB(187,183,186));
             label(dc,normal,std::to_wstring(enabled).c_str(),{side-px(44),y,side-px(23),y+px(34)},muted,DT_RIGHT);
             continue;
@@ -537,9 +662,9 @@ void MapWindow::chrome(HDC dc){
         if(active||hot)pill(dc,r,px(7),active?selected:over);
         // The row focuses a feed. Only the switch can turn an enabled one off.
         r.left=px(34);r.right=side-px(57);
-        if(enabled && (fetching[row.id] || waiting[row.id])){
+        if(!readings && enabled){
             r.right=side-px(75);
-            status(y+px(15),fetching[row.id],deadlines[row.id]);
+            status(y+px(15),fetching[row.id],deadlines[row.id],row);
         }
         label(dc,active?bold:normal,tr(readingName(row.id)),r,active?ink:enabled?text:muted);
         int a=side-px(49),b=side-px(21),cy=y+px(15),h=px(8),k=h-px(2);
@@ -548,13 +673,20 @@ void MapWindow::chrome(HDC dc){
         pill(dc,{cx-k,cy-k,cx+k,cy+k},k,enabled?RGB(40,39,42):RGB(206,204,209));
     }
     if(tipY>=0){
-        auto tip=estimate(*prefs,tipTime,utcSeconds());
-        SIZE extent{};SelectObject(dc,normal);
-        GetTextExtentPoint32W(dc,tip.c_str(),int(tip.size()),&extent);
-        int y=tipY<first+px(48)?tipY+px(17):tipY-px(45);
-        RECT tipBox{std::max<int>(px(8),side-px(40)-extent.cx),y,side-px(17),y+px(28)};
-        pill(dc,tipBox,px(6),RGB(57,56,60));
-        label(dc,normal,tip.c_str(),tipBox,ink,DT_CENTER);
+        wstring tip=tipBusy?prefs->tr(L"Loading"):tipPaused?prefs->tr(L"Paused"):
+            tipOffline?prefs->tr(L"Local data"):estimate(*prefs,tipTime,utcSeconds());
+        for(const auto& source:tipSources)tip+=L"\n"+source;
+        SelectObject(dc,normal);
+        constexpr UINT flags=DT_CENTER|DT_WORDBREAK|DT_NOPREFIX;
+        RECT measured{0,0,side-px(47),0};
+        DrawTextW(dc,tip.c_str(),-1,&measured,flags|DT_CALCRECT);
+        int h=std::min<int>(measured.bottom+px(14),std::max(1,last-first));
+        int y=tipY-h-px(15);
+        if(y<first)y=std::min(last-h,tipY+px(15));
+        RECT box{px(11),y,side-px(14),y+h};
+        pill(dc,box,px(7),RGB(57,56,60));
+        InflateRect(&box,-px(10),-px(7));SetTextColor(dc,ink);
+        DrawTextW(dc,tip.c_str(),-1,&box,flags|DT_END_ELLIPSIS);
     }
     if(limit)pill(dc,thumb,px(2),dragging?muted:RGB(72,69,74));
     RestoreDC(dc,saved);
@@ -567,12 +699,15 @@ void MapWindow::chrome(HDC dc){
 // Convert to the displayed bitmap, including interim stretch during resizing.
 // The details column never participates in hit testing or wheel zoom.
 bool MapWindow::insidePlot(POINT p) const{
+    return inInspector(p,map.image.picks.plot);
+}
+bool MapWindow::inInspector(POINT p,const RECT& bounds)const{
     if(readings)return false;
     const auto& image=map.image;
     if(!PtInRect(&area,p) || image.pixels.empty())return false;
     POINT local{MulDiv(p.x-area.left,image.width,area.right-area.left),
                 MulDiv(p.y-area.top,image.height,area.bottom-area.top)};
-    return PtInRect(&image.picks.plot,local);
+    return PtInRect(&bounds,local);
 }
 const MapPicks::Mark* MapWindow::pick(POINT p) const{
     if(!insidePlot(p))return nullptr;
@@ -600,7 +735,7 @@ void MapWindow::moveSlider(int x){
     SetTimer(window,2,35,nullptr);
 }
 void MapWindow::recenter(){
-    location={};manual.miles=ManualMap::homeRadius;manual.selected={};pan={};pointer={-1,-1};
+    location={};manual.miles=ManualMap::homeRadius;manual.setSelection();pan={};pointer={-1,-1};
     InvalidateRect(window,nullptr,FALSE);
     PostMessageW(host,mapEvent,RefreshMap,0);
 }
@@ -735,7 +870,7 @@ void MapWindow::panTo(POINT pt){
 }
 void MapWindow::select(POINT p){
     auto mark=pick(p);
-    manual.selected=mark && !(manual.selected==mark->key)?mark->key:MapKey{};
+    manual.setSelection(mark && !(manual.selected==mark->key)?mark->key:MapKey{});
     PostMessageW(host,mapEvent,RedrawMap,0);
 }
 void MapWindow::highlight(HDC dc) const{
@@ -844,11 +979,15 @@ void MapWindow::key(UINT k){
     }
     if(k==VK_ESCAPE){
         cursor=-1;
-        if(!readings && manual.selected.type!=Count){manual.selected={};PostMessageW(host,mapEvent,RedrawMap,0);}
+        if(!readings && manual.selected.type!=Count){manual.setSelection();PostMessageW(host,mapEvent,RedrawMap,0);}
         else if(!readings)act(MapPage);
         return;
     }
     if(k==VK_F10){popup(FileButton);return;}
+    if(!readings && (k==VK_PRIOR || k==VK_NEXT) && map.image.picks.maxScroll){
+        int page=std::max(1,map.image.picks.scrollPage-28);
+        scrollReport(manual.scroll+(k==VK_NEXT?page:-page));return;
+    }
     if(collapsed)return;
     if(k==VK_RETURN||k==VK_SPACE){
         if(cursor>=RowButton && k==VK_SPACE)act(cursor-RowButton+SwitchButton);
@@ -961,7 +1100,9 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         }
         if(wp==3){
             if(!collapsed && !IsIconic(window)){
-                RECT railArea{side-px(73),first,side-px(57),last};InvalidateRect(window,&railArea,FALSE);
+                // GDI+ arcs draw in the backing bitmap's coordinates. Keep
+                // its origin at (0,0) even without a full map repaint.
+                RECT railArea{0,0,side,last};InvalidateRect(window,&railArea,FALSE);
             }
             return 0;
         }
@@ -975,6 +1116,11 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     case WM_MOUSEWHEEL:
         if(openMenu || sliding || mapPressed)return 0;
         ScreenToClient(window,&pt);
+        if(inInspector(pt,map.image.picks.inspector)){
+            int current=std::min(manual.scroll,map.image.picks.maxScroll);
+            scrollReport(current-MulDiv(GET_WHEEL_DELTA_WPARAM(wp),69,WHEEL_DELTA));
+            return 0;
+        }
         if(insidePlot(pt)){
             const auto& r=map.image.picks.plot;
             manual.zoom(GET_WHEEL_DELTA_WPARAM(wp)/double(WHEEL_DELTA),ManualMap::limit(r.right-r.left,r.bottom-r.top));
@@ -987,6 +1133,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         }
         return 0;
     case WM_MOUSEMOVE:{
+        if(pressed==ReportThumb){dragReport(pt.y);return 0;}
         if(mapPressed){panTo(pt);return 0;}
         if(sliding){moveSlider(pt.x);return 0;}
         if(dragging){
@@ -1004,14 +1151,14 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         }
         auto before=pick(pointer);
         bool nearClock=!collapsed && pt.y>=first && pt.y<last && std::abs(pt.x-(side-px(65)))<=px(10);
-        if((nearClock || clockHover) && waiting.any()){
-            RECT list{0,first,side,last};InvalidateRect(window,&list,FALSE);
+        if(!readings && (nearClock || clockHover)){
+            RECT list{0,0,side,last};InvalidateRect(window,&list,FALSE);
         }
         clockHover=nearClock;
         pointer=pt;
         auto after=pick(pointer);
         if(before!=after)InvalidateRect(window,&area,FALSE);
-        if(after || id==Density || id==ReturnHome)SetCursor(LoadCursorW(nullptr,IDC_HAND));
+        if(after || id==ReportThumb || id==Density || id==ReturnHome)SetCursor(LoadCursorW(nullptr,IDC_HAND));
         if(hover!=id || cursor!=-1){
             if(id==Density || hover==Density || id==ReturnHome || hover==ReturnHome){
                 RECT controls{side,top,width,area.top};InvalidateRect(window,&controls,FALSE);
@@ -1025,7 +1172,25 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_MOUSELEAVE:
         clockHover=false;pointer={-1,-1};hover=-1;InvalidateRect(window,nullptr,FALSE);return 0;
+    case WM_RBUTTONDOWN:{
+        if(openMenu){dismiss();return 0;}
+        int id=hit(pt);
+        if(id>GroupButton && id<GroupButton+ModeCount && GetCapture()!=window){
+            rightPressed=id;
+            SetCapture(window);
+        }
+        return 0;
+    }
+    case WM_RBUTTONUP:{
+        int id=rightPressed;
+        if(id>=0){
+            ReleaseCapture();
+            if(id==hit(pt))PostMessageW(host,mapEvent,ToggleGroup,id-GroupButton);
+        }
+        return 0;
+    }
     case WM_LBUTTONDOWN:
+        if(rightPressed>=0)return 0;
         pressed=hit(pt);
         if(openMenu && pressed<MenuItem && pressed!=FileButton && pressed!=ModeButton){
             pressed=-1;dismiss();return 0;
@@ -1037,6 +1202,13 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
             sliding=true;SetCapture(window);moveSlider(pt.x);return 0;
         }
         if(pressed>=0)SetCapture(window);
+        if(pressed==ReportThumb){
+            const auto& image=map.image;
+            const auto& grip=image.picks.scrollThumb;
+            int y=MulDiv(pt.y-area.top,image.height,area.bottom-area.top);
+            grab=inInspector(pt,grip)?y-grip.top:(grip.bottom-grip.top)/2;
+            dragReport(pt.y);
+        }
         if(pressed==ScrollThumb){
             dragging=true;grab=PtInRect(&thumb,pt)?pt.y-thumb.top:(thumb.bottom-thumb.top)/2;
             SendMessageW(window,WM_MOUSEMOVE,0,lp);
@@ -1066,6 +1238,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
             InvalidateRect(window,nullptr,FALSE);
             return 0;
         }
+        if(pressed==ReportThumb)dragReport(pt.y);
         int id=pressed;ReleaseCapture();
         if(id>=0 && id==hit(pt))act(id);
         return 0;
@@ -1077,7 +1250,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
             mapPressed=panning=sliding=false;
             InvalidateRect(window,nullptr,FALSE);
         }
-        pressed=-1;dragging=false;return 0;
+        pressed=rightPressed=-1;dragging=false;return 0;
     case WM_NCLBUTTONDOWN:dismiss();break;
     case widgetMapReady:
         if(readings)return 0;

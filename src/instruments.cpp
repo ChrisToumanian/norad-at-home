@@ -10,7 +10,7 @@ Channels defaultChannels(){
     for(auto& ch:channels)result.set(ch.id);
     // First run and Auto share the same selection. Named modes keep their full category.
     for(auto id:{Broadcast,Aprs,Metar,Towers,Quakes,Fires,Repeater,Road,Lightning,
-                 Ocean,Rail,Plants,Water,TrainsSky,RadioWx,Stations,Outages,FlightRestrictions})result.reset(id);
+                 Ocean,Rail,Plants,Water,TrainsSky,RadioWx,Stations,Outages,FlightRestrictions,Parks})result.reset(id);
     return result;
 }
 bool inMode(Mode mode,Metric id){
@@ -166,15 +166,18 @@ static bool relocateLayer(Instrument& data,const Place& from,const Place& to){
     if(data.kind!=Instrument::Map && data.kind!=Instrument::World)return false;
     for(auto* list:{&data.points,&data.mapExtras})for(auto& p:*list){
         relocateReport(from,to,p.miles,p.bearing);
-        if(p.restriction){
-            auto copy=std::make_shared<FlightArea>(*p.restriction);
+        auto moveOutline=[&](auto& shape){
+            using Shape=std::remove_const_t<typename std::decay_t<decltype(shape)>::element_type>;
+            auto copy=std::make_shared<Shape>(*shape);
             for(auto& line:copy->outlines)for(auto& v:line){
                 double d=std::hypot(v.east,v.north),b=std::atan2(v.east,v.north)/deg;
                 relocateReport(from,to,d,b);
                 v={float(d*std::sin(b*deg)),float(d*std::cos(b*deg))};
             }
-            p.restriction=std::move(copy);
-        }
+            shape=std::move(copy);
+        };
+        if(p.restriction)moveOutline(p.restriction);
+        if(p.park)moveOutline(p.park);
     }
     return true;
 }
@@ -296,7 +299,7 @@ bool mapSource(Metric id){
         case Broadcast:case RadioWx:case Aprs:case Towers:case Quakes:case Fires:
         case Wildfires:case Lightning:case Radar:case Volcano:case Ocean:case Radiation:
         case Outages:case Cables:case Water:case Rail:case Road:case Stations:
-        case Metar:case Plants:case FlightRestrictions:case CruiseShips:case PollutionMap:
+        case Metar:case Plants:case FlightRestrictions:case Parks:case PollutionMap:
             return true;
         default:return false;
     }
@@ -381,11 +384,10 @@ void Instruments::refreshMapFeeds(const Config& c,Tick utc,bool moved){
         if(newArea)waitingForArea.set(feed);
         Tick age=std::min<Tick>(channel(feed).seconds,300);
         switch(feed){
-        case Plants:case RadioWx:case Repeater:age=0;break; // Bundled catalogs.
+        case Parks:case Plants:case RadioWx:case Repeater:age=0;break; // Bundled catalogs.
         case Aprs:case Rail:case Road:case Lightning:case Metar:case Quakes:
         case Towers:case Broadcast:case Water:case Wildfires:age=60;break;
         case Fires:case Cables:case PollutionMap:age=900;break;
-        case CruiseShips:age=300;break; // Multiple vessel lookups per refresh.
         default:break;
         }
         Tick earliest=lastRequest[feed]+age;
@@ -431,7 +433,8 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         if(!pan)nextClouds=nextBoundaries=0;
         for(auto& spec:channels)if(spec.id!=Dsn && spec.id!=Juno){
             auto id=spec.id;
-            if(pan && id!=Repeater && id!=RadioWx && id!=Plants){
+            if(pan){
+                if(id==Repeater || id==RadioWx || id==Plants || id==Parks)due[spec.feed]=0;
                 auto old=views.find(id);
                 if(old!=views.end() && !relocateLayer(old->second,before,place))views.erase(old);
                 if(due[spec.feed]>utc && notices[id].empty())notices[id]=c.tr(L"Updating…");
@@ -462,11 +465,12 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             auto found=result.find(id);
             if(found!=result.end() && found->second.offline){
                 notices[id]=c.tr(found->second.headline);
-                views.erase(id);continue;
+                if(!c.browsingMap || !mapSource(id) || !views.count(id) || utc>=expires[id])views.erase(id);
+                continue;
             }
             if(found==result.end() || found->second.empty()){
                 notices[id]=c.tr(id==Iss?L"No visible pass":id==TrainsSky?L"No group pass":L"No reports");
-                if(!views.count(id) || views[id].offline || id==Alerts || id==Lightning || id==Wildfires || id==Dsn || id==FlightRestrictions || id==CruiseShips || id==Aprs)views.erase(id);
+                if(!views.count(id) || views[id].offline || id==Alerts || id==Lightning || id==Wildfires || id==Dsn || id==FlightRestrictions || id==Aprs || id==Parks)views.erase(id);
                 continue;
             }
             auto& v=found->second;
@@ -512,6 +516,15 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             }
             if(!result.empty())publish(std::move(result),task.feed);
         }else due[task.feed]=0;
+    }
+    // Parks are local. Do not queue them behind slow network requests.
+    if(c.on(Parks) && c.place.valid() && (utc>=due[Parks] || parkLanguage!=c.language ||
+        nearParkRange!=c.windowRadius || parkWindow!=c.browsingMap)){
+        nearParkRange=c.windowRadius;parkLanguage=c.language;parkWindow=c.browsingMap;
+        due[Parks]=utc+channel(Parks).seconds;
+        lastRequest[Parks]=utc;requestCenters[Parks]={place.lat,place.lon};
+        waitingForArea.reset(Parks);
+        publish(getViews(Parks,c,utc),Parks);
     }
     plan(m,c,tick,hidden,wall);
     if(c.on(Juno) && demand[Juno]){
@@ -596,7 +609,12 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         auto id=it->first;auto& v=it->second;
         // Modes only change visibility. Retain fresh samples across mode changes
         // to avoid polling a provider again when switching back.
-        if((v.offline && id!=requested && !c.locks[id]) || (expires[id] && utc>=expires[id] && !v.offline)){
+        // Bridge the short interval between expiry and a replacement.
+        // Hard age limits and valid empty responses still take precedence.
+        bool refreshing=c.browsingMap && mapSource(id) && c.on(id) && expires[id] &&
+            utc>=expires[id] && utc<expires[id]+30 && std::any_of(tasks.begin(),tasks.end(),
+                [&](const auto& task){return task.feed==channel(id).feed && task.work.valid();});
+        if((v.offline && id!=requested && !c.locks[id]) || (expires[id] && utc>=expires[id] && !v.offline && !refreshing)){
             it=views.erase(it);continue;
         }
         if(v.alertUntil && utc>v.alertUntil)v.warning=false;
@@ -661,7 +679,7 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         Metric target=Count;int best=-1;
         for(auto& spec:channels){
             Metric feed=spec.feed;
-            if(!c.on(spec.id) || hardware(feed)||feed==Zulu||feed==EventLog||feed==CrewStations||utc<due[feed])continue;
+            if(!c.on(spec.id) || hardware(feed)||feed==Zulu||feed==EventLog||feed==Parks||feed==CrewStations||utc<due[feed])continue;
             if(feed==Iss && !m.satellites.sky.computed)continue;
             // Shared sources are requested once if any enabled consumer needs
             // them. Local calculations and bundled data incur no network calls.

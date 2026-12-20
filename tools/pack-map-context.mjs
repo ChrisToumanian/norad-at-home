@@ -25,6 +25,103 @@ function table(name,each){
     }
 }
 const coordinate=(x,cell)=>Math.round(clamp((x-cell*3)/3,1)*2048);
+// The optional transport atlas uses the same grid and quantization as
+// roads. Keep it separate so normal terrain builds need no new inputs.
+// Keep the global route network in a separately credited data resource.
+// The GeoPackage contains short edges. Join only two-way nodes so we
+// preserve every junction and avoid a break in the dash pattern per edge.
+if(process.argv[4]==='--sea'){
+    const {DatabaseSync}=await import('node:sqlite');
+    const db=new DatabaseSync(path.join(folder,'marnet_plus_5km.gpkg'),{readOnly:true});
+    const nodes=new Map(),edges=[];
+    function node(x,y){
+        const key=x+','+y;
+        if(!nodes.has(key))nodes.set(key,{xy:[x+180,y+90],edges:[]});
+        return nodes.get(key);
+    }
+    for(const {geometry} of db.prepare('SELECT geometry FROM type ORDER BY fid').iterate()){
+        const b=Buffer.from(geometry);
+        const start=8+[0,32,48,48,64][(b[3]>>1)&7];
+        const order=b[start]?'LE':'BE';
+        const count=b['readUInt32'+order](start+5);
+        if(b['readUInt32'+order](start+1)!==2 || start+9+count*16!==b.length)
+            throw Error('Expected a 2D LineString');
+        let prev;
+        for(let i=0;i<count;i++){
+            const offset=start+9+i*16;
+            const p=node(b['readDouble'+order](offset),b['readDouble'+order](offset+8));
+            if(prev && prev!==p && Math.abs(prev.xy[0]-p.xy[0])<180){
+                const edge={a:prev,b:p};
+                edges.push(edge);prev.edges.push(edge);p.edges.push(edge);
+            }
+            prev=p;
+        }
+    }
+    db.close();
+    function trace(p,edge){
+        const line=[p.xy];
+        while(edge && !edge.used){
+            edge.used=true;
+            p=edge.a===p?edge.b:edge.a;
+            line.push(p.xy);
+            if(p.edges.length!==2)break;
+            edge=p.edges.find(e=>!e.used);
+        }
+        road(line,3,.004);
+    }
+    for(const p of nodes.values())if(p.edges.length!==2)
+        for(const edge of p.edges)if(!edge.used)trace(p,edge);
+    for(const edge of edges)if(!edge.used)trace(edge.a,edge);
+    writeRoutes('SEA1');
+    process.exit(0);
+}
+if(process.argv[4]==='--transport'){
+    table('ne_10m_railroads',(get,shp)=>{
+        if(get('featurecla')==='Railroad')readLines(shp,+get('scalerank')<=7?1:0);
+    });
+    table('ne_10m_railroads_north_america',(get,shp)=>{
+        if(get('featurecla')==='Railroad')readLines(shp,0);
+    });
+    table('ne_10m_roads',(get,shp)=>{
+        if(get('featurecla')==='Road' && get('type')==='Secondary Highway' &&
+           +get('scalerank')>4 && get('expressway')!=='1')readLines(shp,2);
+    });
+    const lanes=JSON.parse(read('lanes.geojson'));
+    for(const {geometry:g,properties:p} of lanes.features){
+        if(!['Traffic Separation Schemes/Traffic Lanes','Shipping Fairways Lanes and Zones'].includes(p.THEMELAYER))continue;
+        for(const rings of g.type==='MultiPolygon'?g.coordinates:[g.coordinates])
+            for(const points of rings)road(points.map(([x,y])=>[x+180,y+90]),3,.00065);
+    }
+    writeRoutes('NET1');
+    process.exit(0);
+}
+function writeRoutes(magic){
+    const counts=[0,0,0,0];
+    const index=Buffer.alloc(4+4*(tiles.length+1));index.write(magic);
+    const records=[];let size=0;
+    for(const [i,tile] of tiles.entries()){
+        index.writeUInt32LE(size,4+4*i);
+        const bytes=[];
+        function delta(d){
+            const n=d<0?-2*d-1:2*d;
+            if(n<128)bytes.push(n);else bytes.push(128|(n&127),n>>7);
+        }
+        // Two high bits select local rail, trunk rail, secondary road or shipping.
+        for(const {major:kind,part} of tile.roads){
+            if(part.length<2)continue;
+            if(part.length>16383)throw Error('Line too long');
+            const start=bytes.length;
+            bytes.push(...word(part.length|(kind<<14)));
+            let x=0,y=0;
+            for(const [xx,yy] of part){delta(xx-x);delta(yy-y);x=xx;y=yy;}
+            counts[kind]+=bytes.length-start;
+        }
+        if(bytes.length){records.push(Buffer.from(bytes));size+=bytes.length;}
+    }
+    index.writeUInt32LE(size,4+tiles.length*4);
+    fs.writeFileSync(output,Buffer.concat([index,...records]));
+    console.log({counts,total:index.length+size});
+}
 table('ne_10m_geography_regions_elevation_points',(get,shp)=>{
     if(get('featurecla')!=='mountain' || !get('name') || +get('elevation')<=0)return;
     const x=shp.readDoubleLE(4)+180,y=shp.readDoubleLE(12)+90;
@@ -55,11 +152,11 @@ function simplify(pts,first,last,keep,tol){
         simplify(pts,where,last,keep,tol);
     }
 }
-function road(pts,major){
+function road(pts,major,tolerance=major ? .0035 : .006){
     if(pts.length<2)return;
     const keep=new Uint8Array(pts.length);
     keep[0]=keep[pts.length-1]=1;
-    simplify(pts,0,pts.length-1,keep,major ? .0035 : .006);
+    simplify(pts,0,pts.length-1,keep,tolerance);
     let current,part;
     let [x,y]=pts[0];
     for(let n=1;n<pts.length;n++){
@@ -90,6 +187,10 @@ table('ne_10m_roads',(get,shp)=>{
     if(get('featurecla')!=='Road' || shp.readUInt32LE(0)!==3)return;
     const major=type==='Major Highway' || type==='Beltway' || type==='Bypass' || get('expressway')==='1';
     if(!major && !(rank<=4 && (type==='Road'||type==='Secondary Highway')))return;
+    readLines(shp,major || rank===3);
+});
+function readLines(shp,kind){
+    if(shp.readUInt32LE(0)!==3)return;
     const parts=shp.readUInt32LE(36),count=shp.readUInt32LE(40);
     for(let i=0;i<parts;i++){
         const end=i+1===parts?count:shp.readUInt32LE(48+4*i),pts=[];
@@ -97,9 +198,9 @@ table('ne_10m_roads',(get,shp)=>{
             const p=44+4*parts+16*j;
             pts.push([shp.readDoubleLE(p)+180,shp.readDoubleLE(p+8)+90]);
         }
-        road(pts,major || rank===3);
+        road(pts,kind,typeof kind==='boolean'?undefined:kind===1 ? .0018 : .0035);
     }
-});
+}
 
 // SR_HR 3.2 is a single-band, little-endian, uncompressed GeoTIFF.
 // Rows run north to south. The flat land and ocean gray is 206.

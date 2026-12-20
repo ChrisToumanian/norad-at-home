@@ -30,7 +30,7 @@ The [Mac download](https://github.com/ChrisToumanian/norad-at-home/releases/tag/
 
 On a new Windows setup, NORAD@home opens in a resizable window. Upgrades keep your saved choice. Clicking the tray icon or launching the app again restores the window size, position, expanded categories and density.
 
-Choose **Map** to explore geographic layers or **Readings** to see all nine categories. The Readings view arranges the enabled widget panels and strips from the upper left. Enlarge the window or increase **Density** to fit more readings. Click a name to bring a reading into view. The grid uses the saved location and has no map radius.
+Choose **Map** to explore geographic layers or **Readings** to see all nine categories. The Readings view groups the long bars at the top and fills the space below with panels. Readings stay in place while they fit. When space runs out, a waiting reading replaces one visible reading at a time. Enlarge the window or increase **Density** to fit more readings. Click a name to bring a reading into view. The grid uses the saved location and has no map radius.
 
 ![Windows Readings view with sample data, Traffic expanded and nine panels](docs/window-readings.png)
 
@@ -39,12 +39,15 @@ To use the desktop instead, open **Settings → Widget** and turn on **Widget mo
 - The window starts at a 50-mile radius around your chosen city. Scroll over the map to zoom from 1 to 2,000 miles. Very wide windows stop earlier to keep the map inside its projection. Only the widget and screen saver run automatic tours.
 - Hold the left mouse button and drag to explore. The projection adjusts as you move. Release to bring the details into focus. The center coordinates become the search location for enabled feeds. Moving the map or enabling a reading checks whether its data is old enough to refresh. Click the location at the top right or press **Ctrl+Home** to return to your saved city at a 50-mile radius. Panning leaves your widget and screen saver location unchanged.
 - **Density** sets the number of nearby objects to show per reading. It starts at 40 and goes up to 512. A higher setting can widen the next aircraft search. Coverage and available reports vary by source. Crowded markers become small clickable dots.
-- Expand a category to see its readings. Click a name to isolate that layer and enable it if needed. **Map** shows the enabled geographic layers together. Use **Readings** for Planets, Juno and Orbitals.
+- Left-click a category to expand or collapse it. Right-click to turn off all its readings on the current page. If they’re all off, right-click to turn them all on. **Map** changes only the layers listed there.
+- On **Map**, click a name to isolate that layer and enable it if needed. **Map** shows the enabled geographic layers together. Use **Readings** for Planets, Juno and Orbitals.
 - Hover to highlight a marker without covering its normal label. Click to mark the object with a white circle and name tag and pin its details as reports update. Dragging keeps the selection. **Cached** identifies the last report if the selected object leaves feed coverage. Click empty map space or press **Esc** to clear the selection.
 - Red aircraft and vessels indicate a recognized emergency service, such as firefighting, rescue, medical transport or law enforcement. Identification depends on the callsign, operator, vessel name or reported type. It does not establish that a callout is underway. Fires without a reported positive area appear as small red dots. Select one for the available details.
-- Aircraft, ships and cruise ships leave fading trails as new positions arrive. The window keeps up to 48 fixes per track in memory, covering up to 12 minutes for aircraft and 45 minutes for vessels.
+- Aircraft, ships and trains leave fading trails as reports arrive. The window remembers up to 48 fixes per track in memory, covering up to 12 minutes for aircraft, 20 minutes for trains and 45 minutes for vessels. Directional symbols reflect the reported vehicle type when known.
+- Turn on **Marine traffic** for nearby vessels, worldwide cruise reports, dashed international sea routes and solid US shipping lanes, **Trains** for dashed rail lines, and **Highway traffic** for major roads. These [offline layers](third_party/maps/README.md#transport-layers) follow their switches even where live reports are sparse.
 - With **APRS traffic** enabled, new comments appear briefly beside their stations after the initial refresh. Click the icon to read the full message. Repeated beacons with identical text stay quiet.
-- A small clock beside a switch means the reading is waiting for new data. Hover over the clock to see the estimated time until the next check. **Queued** means the check is due and waiting for a slot. A spinning arc means a request is in progress. Both disappear once the data arrives.
+- Each enabled map layer has a clock. Hover for its source and estimated next check. The clock changes to a spinning arc during a refresh, even when the map is still. A folded category shows the earliest check or an active fetch. Local layers such as Parks work offline.
+- Select a marker to open its report. New details appear automatically, including public records for eligible aircraft and ships. Use the wheel over the right panel, its scrollbar, or **Page Up** and **Page Down** to read longer reports. See [map details and coverage](MAP-DETAILS.md) for each layer and what gets sent.
 - The window uses a dedicated monochrome interface and the Default map palette. Skin choices in Settings still apply to the desktop and screen saver.
 - The switches and **Mode** presets affect the widget, map and screen saver together. The Map sidebar lists only geographic readings. The Readings sidebar includes the full selection.
 - **File → Settings** opens the separate settings window. **Ctrl+B** hides or shows the sidebar. Closing the window in Windowed mode leaves the app in the tray. **File → Quit** exits it.
@@ -294,7 +297,7 @@ To add the time bar to any mode, open **Settings → Readings → Time and place
 
 Choose an [operating mode](INSTRUMENTS.md#operating-modes) at the top of **Readings** or in the tray menu. Switches show the active selection. Map options and filters are dimmed while the corresponding reading is off.
 
-Use **System** for PC readings and music, **Hardware** for sensors, **Infrastructure** for power, the grid and reservoirs, and **Network** for adapters, outages, transfer rates and subsea cables. **Traffic** includes aircraft, world flight counts, vessels, passenger trains and highway incidents. **Environment** includes weather stations, airport weather, pressure, snowpack and earthquake counts. Find satellite counts and launches in **Space**, broadcast and amateur stations in **Radio**, and clocks and event history in **Time and place**.
+Use **System** for PC readings and music, **Hardware** for sensors, **Infrastructure** for power, the grid and reservoirs, and **Network** for adapters, outages, transfer rates and subsea cables. **Traffic** includes aircraft, world flight counts, vessels, trains and highway incidents. **Environment** includes weather stations, airport weather, pressure, snowpack and earthquake counts. Find satellite counts and launches in **Space**, broadcast and amateur stations in **Radio**, and clocks and event history in **Time and place**.
 
 ![The wider Readings panel with nine category shortcuts, system switches and hardware sensors](docs/readings.png)
 
@@ -305,7 +308,8 @@ Use **System** for PC readings and music, **Hardware** for sensors, **Infrastruc
 | Fan speeds | Measured RPM when available, or a labeled GPU fan setting in percent |
 | Now playing | Track title, artist, playback progress and recent output levels when available |
 | Flight grid | Up to eight aircraft within 25 miles, with altitude, ground speed, vertical speed and track for the highlighted aircraft |
-| Marine traffic | The nearest eight vessels reporting within 50 miles, with speed, course or heading, length and vessel type when available |
+| Marine traffic | Local vessels and worldwide cruise ship reports with speed, course or heading, length and vessel type when available |
+| Parks | Nearby parks with outlines, type, distance and bearing. Enable **Environment → Parks** to see them |
 | Satellite grid | Up to eight nearby satellites above the horizon, estimated distance, elevation and purpose, with optional Starlink and NORAD filters |
 | System info | A scrolling hardware and Windows summary in the large block |
 | Weather | Current conditions, daily low and high, and precipitation chance for your city |
@@ -417,24 +421,32 @@ The green time is the snapshot time on your PC. Desktop flight reports refresh a
 
 ### Flight restrictions and cruise ships
 
-| FAA flight restrictions | Cruise ships | APRS traffic |
+| FAA flight restrictions | Marine traffic | APRS traffic |
 | :---: | :---: | :---: |
-| ![Sample active and upcoming FAA restrictions with a countdown and altitude range](docs/flight-restrictions.png) | ![Simulated cruise ships off Miami with speed, course and length](docs/cruise-ships.png) | ![A test station’s scrolling APRS comment with speed, course and report age beside the map](docs/aprs-message.png) |
+| ![Sample active and upcoming FAA restrictions with a countdown and altitude range](docs/flight-restrictions.png) | ![Simulated cruise ship, tanker and cargo ship off Miami](docs/cruise-ships.png) | ![A test station’s scrolling APRS comment with speed, course and report age beside the map](docs/aprs-message.png) |
 
 These previews use simulated reports.
 
-In **Settings → Readings → Traffic**, click either map’s name. Both check for updates every five minutes. The highlight changes every four seconds. Numbers on the map show how many reports share a marker at that scale.
+In **Settings → Readings → Traffic**, select **Flight restrictions** or **Marine traffic**. The compact readings check for updates every five minutes.
 
 - **Flight restrictions** starts at 250 miles and zooms out to show up to eight distinct, time-limited [FAA notices](https://tfr.faa.gov/). Red indicates an active restriction. Your primary color indicates an upcoming one. The countdown shows time until the next start or end. Always check the official NOTAM before flying.
-- **Cruise ships** zooms to the closest eight recent [AISHub](https://www.aishub.net/) reports that match the cruise catalog. Coverage varies. This uses [Open Waters AIS](https://openwaters.io/api/ais/) and [Wikidata](https://www.wikidata.org/wiki/Q39804). See [coverage, filtering and data terms](INSTRUMENTS.md#traffic).
+- **Marine traffic** includes a worldwide sample of recent [AISHub](https://www.aishub.net/) reports that match the cruise catalog. Coverage varies. This uses [Open Waters AIS](https://openwaters.io/api/ais/) and [Wikidata](https://www.wikidata.org/wiki/Q39804). See [coverage, filtering and data terms](INSTRUMENTS.md#traffic).
 
 Under **Radio**, **APRS traffic** keeps the station’s comment and available readings together on one page in the widget and the full-size screen saver map. Only the comment scrolls. The full-size map holds the station through the last line before moving on. Right-click the tray icon, choose **APRS packets**, then select a callsign to read or copy the available text at your own pace.
 
 The map can use [APRS World](https://aprs.world/) without a callsign. It expands from 100 to 500 miles when fewer than four stations are nearby. [Local files and APRS-IS](INSTRUMENTS.md#privacy-and-optional-inputs) remain available.
 
+### Parks
+
+Turn on **Environment → Parks** to see green outlines and selectable tree markers around the map center. The compact reading cycles through nearby parks with the type, distance and bearing to a point inside the mapped area. The offline atlas includes over 4,600 mapped parks worldwide. Coverage varies, especially for smaller state and local parks. [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+![Compact park reading showing an example park boundary, distance and bearing](docs/parks.png)
+
 ### Marine traffic
 
-Click **Marine traffic** under **Settings → Readings → Traffic**. The green diamond marks your city. The map shows up to **eight nearby vessels within 50 miles**, closest first. A blue ring moves to the next vessel every four seconds. Choose **Hold layout** to keep the map in place while the highlight cycles.
+The Windows map combines local positions and a worldwide cruise ship sample under one switch. Pan to a region and use **Density** to show up to 512 vessels. The local search follows the map center even at the widest zoom, covering 50 to 340 miles depending on zoom and latitude. Global cruise reports can appear beyond that search area when in view. Dashed lines show general shipping connections. Solid outlines mark US charted lanes and fairways.
+
+Click **Marine traffic** under **Settings → Readings → Traffic**. The green diamond marks your city. The compact map shows up to **eight nearby vessels within 50 miles**, closest first. It can show more distant cruise ships when no local reports are available. A blue ring moves to the next vessel every four seconds. Choose **Hold layout** to keep the map in place while the highlight cycles.
 
 | Simulated traffic off Long Beach | Marine settings |
 | :---: | :---: |
@@ -493,7 +505,7 @@ The feed refreshes hourly. A last-minute delay may reach the HUD after the count
 
 ### Network and privacy
 
-The additional instruments have [separate feed, privacy and refresh details](INSTRUMENTS.md#privacy-and-optional-inputs). A fresh setup uses Tokyo and Celsius. New installs and **Auto** leave 18 readings off. These are AM / FM radio, APRS traffic, Airport weather, Cell towers, Earthquakes, Fire hotspots, Flight restrictions, HAM repeaters, Highway traffic, Internet outages, Lightning, Ocean buoys, Passenger trains, Power plants, Reservoirs, Starlink trains, Weather radio and Weather stations. All other readings start on. Review **Top processes**, **Audio spectrum**, **Network latency** and **Local inference** before sharing your screen. Electricity cost and smart plug data require your own rate or plug address. Saved switches take precedence when you upgrade.
+The additional instruments have [separate feed, privacy and refresh details](INSTRUMENTS.md#privacy-and-optional-inputs). A fresh setup uses Tokyo and Celsius. New installs and **Auto** leave 19 readings off. These are AM / FM radio, APRS traffic, Airport weather, Cell towers, Earthquakes, Fire hotspots, Flight restrictions, HAM repeaters, Highway traffic, Internet outages, Lightning, Ocean buoys, Parks, Trains, Power plants, Reservoirs, Starlink trains, Weather radio and Weather stations. All other readings start on. Review **Top processes**, **Audio spectrum**, **Network latency** and **Local inference** before sharing your screen. Electricity cost and smart plug data require your own rate or plug address. Saved switches take precedence when you upgrade.
 
 **Network adapter** and **Public IP** start on. The HUD requests a plain-text IP address from [ipify](https://www.ipify.org/) over HTTPS when a route is available. It refreshes every 30 minutes, retries after five minutes on failure and checks again when the adapter or local address changes. The request contains no adapter name, local IP or sensor data. Addresses stay in memory and the HUD never writes them to its settings file.
 
@@ -507,7 +519,7 @@ The tracker requests up to 100 upcoming launches from [Launch Library 2](https:/
 
 The flight grid sends the shared location’s coordinates to [adsb.lol](https://www.adsb.lol/docs/open-data/api). It uses the public feed without an account or API key. The full-size screen saver keeps a short position history in memory. A timing file in LocalAppData shares request limits across launches. It contains no locations or aircraft identifiers. Selecting a different city can request a new snapshot immediately. Turn off **Flight grid** to stop requests.
 
-**Marine traffic** sends a rectangular search area around the shared location to [Open Waters AIS](https://openwaters.io/api/ais/). No account or API key is needed. The HUD filters AISHub reports by distance locally and keeps only the nearest results in memory. A new location can trigger a new request. Disable **Marine traffic** in **Readings** or **Marine** to stop these area requests. **Cruise ships** has a separate switch and sends vessel identifiers to the same service.
+**Marine traffic** sends a rectangular search area around the map center or shared location to [Open Waters AIS](https://openwaters.io/api/ais/). No account or API key is needed. The HUD filters AISHub reports by distance locally and keeps only the nearest results in memory. A new location can trigger a new request. Disable **Marine traffic** in **Readings** or **Marine** to stop these area requests. The same switch controls worldwide passenger tiles and cruise ship identifier lookups on that service. **Parks** uses the [bundled offline atlas](third_party/maps/README.md#parks) and sends no location or tile requests.
 
 The satellite grid requests the global active satellite catalog from [CelesTrak](https://celestrak.org/NORAD/documentation/gp-data-formats.php) when a visible or upcoming reading or an enabled pass monitor needs it, **at most once every six hours**. It sends no city or coordinates to CelesTrak. The catalog and retry time are stored in `%LOCALAPPDATA%\norad-at-home.satellites.csv` and the adjacent `.csv.retry` file. A failed download triggers a 24-hour wait. Older data is labeled **CACHED** and expires after three days. ISS visibility, space stations and other pass readings share this catalog even when **Satellite grid** is off.
 

@@ -109,6 +109,8 @@ void repeater(Instrument& card,const Config& config,Contact pt,double hz,double 
     pt.fields={{L"FREQUENCY",format(L"%.4f",hz/1e6),L"MHz"},{L"OFFSET",format(L"%+.3f",offset/1e6),L"MHz"}};
     if(!tone.empty() && tone!=L"0")pt.fields.push_back({L"TONE",tone,L"Hz"});
     pt.fields.push_back({L"MODE",mode,L""});
+    if(offset && hz+offset>0)pt.more(L"Input",format(L"%.4f",(hz+offset)/1e6),L"MHz");
+    if(band!=4)pt.more(L"Band",band==1?L"2 m":L"70 cm");
     card.nearby(config.place,std::move(pt),10,125,config.extraCapacity());
 }
 }
@@ -176,6 +178,21 @@ Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
             if(get("duplex")=="-")shift=-std::abs(shift);
             auto tone=text("tone");if(!get("rtonefreq").empty())tone=text("rtonefreq");
             repeater(out[feed],c,pt,hz,shift,tone,text("mode"));continue;
+        }
+        if(feed==Rail){
+            auto id=text("id");
+            if(id.empty() || id.size()>100 || std::abs(pt.lat)>90 || std::abs(pt.lon)>180)continue;
+            pt.trackId=railId(L"CSV/"+id);pt.glyph=Glyph::Train;
+            double course=0,speed=0;
+            if(number(get("speed"),speed) && speed>=0 && speed<=400)
+                pt.fields.push_back({L"SPEED",format(L"%.1f",speed),L"mph"});
+            if(number(get("course"),course) && course>=0 && course<360){
+                pt.course=course;pt.fields.push_back({L"TRACK",format(L"%.0f",course),L"°"});
+            }
+            if(!get("type").empty())pt.fields.push_back({L"TYPE",text("type"),L""});
+            if(!get("destination").empty())pt.fields.push_back({L"TO",text("destination"),L""});
+            pt.more(L"Operator",text("operator"));pt.more(L"Source",L"trains.csv");
+            out[Rail].nearby(c.place,std::move(pt),10,c.browsingMap?2000:175,c.extraCapacity());continue;
         }
         for(auto key:{"frequency","power","format","carrier","technology","speed","course","temperature","dose","status"})
             if(!get(key).empty() && pt.fields.size()<4)pt.fields.push_back({fromBytes(key),text(key),L""});

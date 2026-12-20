@@ -1,4 +1,6 @@
 #include "instruments.hpp"
+#include "vector-tile.hpp"
+#include <cstring>
 #include <picojson.h>
 #include <sstream>
 #ifndef __APPLE__
@@ -91,6 +93,9 @@ void seismic(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         v.name=L"M"+digits(mag,1)+L"  "+str(prop,"place");v.lat=val(nth(xy,1));v.lon=val(nth(xy,0));
         v.strength=mag;v.utc=t;v.subtitleAt=t;
         put(v,L"MAGNITUDE",digits(mag,1));put(v,L"DEPTH",digits(depth,1),L"km");
+        v.more(L"Review",str(prop,"status"));v.more(L"Scale",str(prop,"magType"));
+        v.more(L"Felt reports",digits(num(prop,"felt")));v.more(L"Intensity",digits(num(prop,"mmi"),1),L"MMI");
+        v.more(L"Network",str(prop,"net"));v.more(L"Event code",str(prop,"code"));
         if(std::abs(v.lat)<=90 && std::abs(v.lon)<=180 && mag>=4.5 && mag>most &&
             recent(t,utc,900) && distanceMiles(p.lat,p.lon,v.lat,v.lon)<=100){
             most=mag;alert=v;
@@ -188,10 +193,26 @@ void airports(Series& out,Load get,const Config& c,Tick utc){
                 put(v,L"FLIGHT",str(s,"fltCat"));
                 double t=num(s,"temp");if(std::isfinite(t))put(v,L"TEMP",digits(c.degrees(t)),c.temperatureUnit());
                 put(v,L"WIND",digits(num(s,"wspd")),L"kt");
-                put(v,L"VISIBILITY",str(s,"visib"),L"mi");
+                auto visibility=str(s,"visib");
+                if(visibility.empty())visibility=digits(num(s,"visib"),1);
+                put(v,L"VISIBILITY",visibility,L"mi");
+                v.more(L"Cloud cover",str(s,"cover"));v.more(L"Sea level",digits(num(s,"slp"),1),L"hPa");
+                v.more(L"Raw report",v.subtitle.substr(0,300));
+                v.more(L"Station",str(s,"name"));v.more(L"Elevation",digits(num(s,"elev")),L"m");
+                double dew=num(s,"dewp");if(std::isfinite(dew))v.more(L"Dew point",digits(c.degrees(dew),1),c.temperatureUnit());
+                if(str(s,"wdir")==L"VRB")v.more(L"Wind from",L"Variable");
+                else v.more(L"Wind from",digits(num(s,"wdir")),L"°");
+                v.more(L"Gusts",digits(num(s,"wgst")),L"kt");v.more(L"Altimeter",digits(num(s,"altim"),1),L"hPa");
             }else{
                 v.subtitle=str(s,"site");put(v,L"ELEVATION",digits(num(s,"elev")),L"m");
                 put(v,L"REGION",str(s,"state"));put(v,L"COUNTRY",str(s,"country"));
+                v.more(L"IATA",str(s,"iataId"));v.more(L"FAA",str(s,"faaId"));v.more(L"WMO",digits(num(s,"wmoId")));
+                wstring products;
+                for(const auto& item:arr(at(s,"siteType")))if(item.is<string>() && products.size()<65){
+                    if(!products.empty())products+=L" / ";
+                    products+=fromBytes(item.get<string>());
+                }
+                v.more(L"Reports",products);
             }
             out[id].nearby(c.place,v,10,90,c.extraCapacity());
         }
@@ -225,6 +246,11 @@ void infrastructure(Series& out,Metric id,Load get,const Place& p,size_t capacit
                 put(v,L"FREQUENCY",freq.substr(0,freq.find(' ')),suffix[0]=='F'?L"MHz":L"kHz");
                 put(v,L"SERVICE",str(a,"SERVICE"));put(v,L"CLASS",str(a,"CLASS"));
             }
+            if(!reservoir){
+                v.more(L"State",str(a,"STATE"));v.more(L"County",str(a,"COUNTY"));
+                if(id==Towers)v.more(L"City",str(a,"CITY"));
+                else v.more(L"Licensee",str(a,"LICENSEE"));
+            }else v.more(L"Station ID",str(a,"CDEC_ID"));
             out[id].nearby(p,v,10,reservoir?140:80,capacity);
         }
     };
@@ -255,6 +281,9 @@ void fires(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         pt.utc=iso(fromBytes(a[5]+"T"+a[6].substr(0,2)+":"+a[6].substr(2)));
         if(!recent(pt.utc,utc,86400))continue;
         pt.name=L"VIIRS / "+fromBytes(a[7]);pt.subtitleAt=pt.utc;pt.withDate=true;
+        pt.more(L"Brightness I4",digits(decimal(a[2]),1),L"K");pt.more(L"Brightness I5",digits(decimal(a[10]),1),L"K");
+        pt.more(L"Scan",digits(decimal(a[3]),2),L"km");pt.more(L"Track",digits(decimal(a[4]),2),L"km");
+        if(a[12]=="D" || a[12]=="N")pt.more(L"Pass",a[12]=="D"?L"Day":L"Night");
         put(pt,L"RADIATIVE",fromBytes(a[11]),L"MW");put(pt,L"CONFIDENCE",fromBytes(a[8]));
         put(pt,L"LAT",digits(pt.lat,3));put(pt,L"LON",digits(pt.lon,3));
         v.nearby(p,pt,10,250,capacity);
@@ -300,6 +329,7 @@ void wildfires(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         }
         auto state=str(a,"POOState");
         pt.subtitle=L"NIFC";
+        pt.more(L"Incident type",str(a,"IncidentTypeCategory"));pt.more(L"State",state);
         if(state.size()==5 && state.rfind(L"US-",0)==0)pt.subtitle+=L" / "+state.substr(3);
         if(pt.name.empty())pt.name=pt.subtitle;
         pt.unmeasuredFire=!(acres>0);
@@ -459,6 +489,11 @@ void volcano(Series& out,Load get,const Place& p,size_t capacity){
     for(auto& row:arr(root)){
         Contact a;a.name=str(row,"vName");a.lat=num(row,"lat");a.lon=num(row,"long");
         a.subtitle=str(row,"alertLevel");put(a,L"AVIATION",str(row,"colorCode"));put(a,L"OBS",str(row,"obs"));
+        a.more(L"Volcano ID",digits(num(row,"vnum")));a.more(L"Previous level",str(row,"alertLevelPrev"));
+        if(auto sent=iso(str(row,"sentUtc")))a.extraFields.push_back({L"Notice",L"",L"",sent,true});
+        auto synopsis=str(row,"noticeSynopsis");
+        if(synopsis.size()>520)synopsis=synopsis.substr(0,519)+L"…";
+        a.more(L"Observatory notice",synopsis);
         put(a,L"LEVEL",a.subtitle);v.nearby(p,a,24,13000,capacity);
     }
     v.kind=Instrument::World;
@@ -480,6 +515,10 @@ void buoys(Series& out,Load get,const Config& c,Tick utc){
         if(temp> -15 && temp<60)put(a,L"WATER",digits(c.degrees(temp)),c.temperatureUnit());
         put(a,L"WAVES",digits(decimal(r[11]),1),L"m");put(a,L"PERIOD",digits(decimal(r[12]),1),L"s");
         put(a,L"WIND",digits(decimal(r[9]),1),L"m/s");
+        a.more(L"Wind from",digits(decimal(r[8])),L"°");a.more(L"Gusts",digits(decimal(r[10]),1),L"m/s");
+        a.more(L"Wave direction",digits(decimal(r[14])),L"°");a.more(L"Pressure",digits(decimal(r[15]),1),L"hPa");
+        double airTemp=decimal(r[17]);
+        if(airTemp>=-90 && airTemp<=65)a.more(L"Air",digits(c.degrees(airTemp),1),c.temperatureUnit());
         if(!a.fields.empty())out[Ocean].nearby(c.place,a,10,200,c.extraCapacity());
     }
     // NDBC separates wind waves and swell in the spectral summary. Bound
@@ -560,6 +599,8 @@ void radiation(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         pt.name=str(a,"name");pt.subtitleAt=pt.utc;
         put(pt,L"GAMMA",digits(num(a,"value"),3),L"µSv/h");
         put(pt,L"COSMIC",digits(num(a,"value_cosmic"),3),L"µSv/h");
+        pt.more(L"Terrestrial",digits(num(a,"value_terrestrial"),3),L"µSv/h");pt.more(L"Station ID",str(a,"id"));
+        pt.more(L"Elevation",digits(num(a,"height_above_sea")),L"m");pt.more(L"Interval",str(a,"duration"));
         out[Radiation].nearby(p,pt,10,125,capacity);
     }
 }
@@ -637,6 +678,7 @@ void outages(Series& out,Load get,Tick utc,const Place& place,size_t capacity){
         pt.name=str(a,"location_name");pt.utc=epoch(num(a,"start"));pt.subtitle=str(a,"datasource");
         if(!pt.utc || !(num(a,"duration")>=0))continue;
         putTime(pt,L"START",pt.utc,true);put(pt,L"DURATION",digits(num(a,"duration")/60),L"min");
+        pt.more(L"Country code",loc.substr(8));
         put(pt,L"SIGNAL",pt.subtitle);v.nearby(place,std::move(pt),25,13000,capacity);
     }
     v.kind=Instrument::World;
@@ -646,6 +688,7 @@ void cables(Series& out,Load get,const Place& p,size_t capacity){
     auto& v=out[Cables];v.caption=L"TeleGeography";
     for(auto& f:arr(at(root,"features"))){
         Contact pt;pt.name=str(at(f,"properties"),"name");double best=13000;
+        pt.more(L"Cable ID",str(at(f,"properties"),"id"));
         for(auto& line:arr(at(at(f,"geometry"),"coordinates"))){
             vector<POINT> path;
             for(auto& xy:arr(line)){
@@ -729,17 +772,88 @@ void grid(Series& out,Load get){
         }
     }
 }
+#include "parks.inc"
 void trains(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
-    if(p.lon> -60||p.lon< -133||p.lat>56||p.lat<22)return;
+    // A local telemetry export can also supply freight, maintenance or
+    // transit runs where a railroad does not offer an open position feed.
+    if(get==downloadFeed){
+        Config local;local.place=p;local.browsingMap=capacity!=0;
+        auto supplied=parseTelemetry(telemetryPath()+L"trains.csv",Rail,local,utc);
+        if(supplied.count(Rail))out[Rail]=std::move(supplied.at(Rail));
+    }
+    if(finnishRail(p)){
+        auto root=json(get(L"rata.digitraffic.fi",L"/api/v2/graphql/graphql"));
+        auto& running=at(at(root,"data"),"currentlyRunningTrains");
+        if(!running.is<Arr>() && !out.count(Rail)){
+            out[Rail].offline=true;out[Rail].headline=L"Feed unavailable";return;
+        }
+        for(const auto& train:arr(running)){
+            auto& fixes=at(train,"trainLocations");
+            auto& fix=nth(fixes,0);
+            auto& xy=at(fix,"location");
+            Contact pt;pt.utc=iso(str(fix,"timestamp"));
+            pt.lon=val(nth(xy,0));pt.lat=val(nth(xy,1));
+            if(!recent(pt.utc,utc,900) || !(pt.lat>55 && pt.lat<73 && pt.lon>14 && pt.lon<38))continue;
+            auto& kind=at(train,"trainType");
+            auto op=str(at(train,"operator"),"shortCode");
+            auto number=digits(num(train,"trainNumber"));
+            auto day=str(train,"departureDate");
+            if(number.empty() || day.size()!=10)continue;
+            pt.name=str(kind,"name")+L" "+number;
+            pt.subtitle=str(at(kind,"trainCategory"),"name");
+            pt.trackId=railId(L"FI/"+op+L"/"+day+L"/"+number);
+            auto speed=num(fix,"speed");
+            if(speed>=0 && speed<500)put(pt,L"SPEED",digits(speed),L"km/h");
+            put(pt,L"TYPE",pt.subtitle);put(pt,L"Operator",op);
+            auto& prior=nth(fixes,1);
+            auto& before=at(prior,"location");
+            double lat=val(nth(before,1)),lon=val(nth(before,0));
+            Tick then=iso(str(prior,"timestamp"));
+            auto gap=distanceMiles(lat,lon,pt.lat,pt.lon);
+            if(speed>0 && then<pt.utc && pt.utc-then<=120 && gap>.003 && gap<.02+.09*(pt.utc-then)){
+                pt.course=bearingTo({L"",lat,lon},pt.lat,pt.lon);
+                put(pt,L"TRACK",digits(pt.course),L"°");
+            }
+            pt.glyph=Glyph::Train;
+            pt.more(L"Service date",day);pt.more(L"Source",L"Fintraffic / digitraffic.fi · CC BY 4.0");
+            out[Rail].nearby(p,pt,10,capacity?2000:175,capacity);
+        }
+        return;
+    }
+    if(!northAmericanRail(p))return;
     auto root=json(get(L"api-v3.amtraker.com",L"/v3/trains"));
+    if(!root.is<picojson::object>() && !out.count(Rail)){
+        out[Rail].offline=true;out[Rail].headline=L"Feed unavailable";return;
+    }
     if(!root.is<picojson::object>())return;
     for(auto& line:root.get<picojson::object>())for(auto& a:arr(line.second)){
         if(str(a,"trainState")!=L"Active")continue;
         Contact pt;pt.lat=num(a,"lat");pt.lon=num(a,"lon");pt.utc=iso(str(a,"updatedAt"));
         if(!recent(pt.utc,utc,1800))continue;
         pt.name=str(a,"trainNum")+L" "+str(a,"routeName");pt.subtitle=str(a,"destName");
+        auto service=str(a,"trainID");
+        if(service.empty())service=pt.name+L"/"+str(a,"origCode");
+        pt.trackId=railId(L"NA/"+str(a,"provider")+L"/"+service);
+        pt.glyph=Glyph::Train;
         put(pt,L"SPEED",digits(num(a,"velocity")),L"mph");put(pt,L"HEADING",str(a,"heading"));
-        put(pt,L"TO",pt.subtitle);putTime(pt,L"",pt.utc);out[Rail].nearby(p,pt,10,175,capacity);
+        static const wchar_t* compass[]={L"N",L"NNE",L"NE",L"ENE",L"E",L"ESE",L"SE",L"SSE",L"S",L"SSW",L"SW",L"WSW",L"W",L"WNW",L"NW",L"NNW"};
+        for(unsigned i=0;i<std::size(compass);++i)if(str(a,"heading")==compass[i]){
+            pt.course=i*22.5;break;
+        }
+        pt.more(L"Origin",str(a,"origName"));pt.more(L"Reported stop",str(a,"eventName"));
+        auto status=str(a,"statusMsg");
+        if(status.find_first_not_of(L" \t\n\r")!=wstring::npos)pt.more(L"Status",status.substr(0,120));
+        pt.more(L"Provider",str(a,"provider"));pt.more(L"Service ID",str(a,"trainID"));
+        for(const auto& stop:arr(at(a,"stations"))){
+            if(str(stop,"status")!=L"Enroute")continue;
+            pt.more(L"Next stop",str(stop,"name"));
+            auto scheduled=iso(str(stop,"schArr")),arrival=iso(str(stop,"arr"));
+            if(scheduled)pt.extraFields.push_back({L"Scheduled",L"",L"",scheduled,true});
+            if(arrival && arrival!=scheduled && arrival>=pt.utc)
+                pt.extraFields.push_back({L"Est. arrival",L"",L"",arrival,true});
+            break;
+        }
+        put(pt,L"TO",pt.subtitle);putTime(pt,L"",pt.utc);out[Rail].nearby(p,pt,10,capacity?2000:175,capacity);
     }
 }
 void trafficReports(Series& out,Load get,const Place& p,size_t capacity){
@@ -826,6 +940,7 @@ Instrument publicAprs(const Place& place,Tick utc,Load get,size_t capacity){
                 if(existing!=stations.end() && existing->second.utc>=pt.utc)continue;
                 double speed=num(item,"speed_kmh"),course=num(item,"course_deg"),altitude=num(item,"altitude_m");
                 pt.subtitle=str(item,"symbol_code")==L"_"?L"WX":speed>1?L"MOBILE":L"APRS";
+                pt.more(L"Symbol code",str(item,"symbol_code").substr(0,2));
                 const auto& note=at(item,"comment");
                 pt.aprs=std::make_shared<AprsReport>(AprsReport::World,
                     note.is<string>()?aprsText(note.get<string>()):wstring{});
@@ -903,6 +1018,81 @@ RegionalLayers fetchLayers(RegionalLayers current,const Place& place,Tick utc,bo
     current.fires=std::move(polygons);current.firesAt=utc;
     return current;
 }
+// Only the selected transponder ID goes out. No map coordinates, names,
+// or third-party URLs are used to form these optional registry requests.
+RegistryFacts lookupFacts(Metric type,unsigned track,Load get){
+    RegistryFacts result;
+    auto fetch=[&](const wchar_t* host,const wstring& path){
+        return json(get==downloadFeed?downloadLookup(host,path,result.retry):get(host,path));
+    };
+    auto add=[&](const wchar_t* key,wstring value){
+        if(!value.empty() && value.size()<=120)result.fields.push_back({key,std::move(value),L""});
+    };
+    if(type==Aircraft){
+        if(!track || track>0xffffff)return result;
+        const auto hex=format(L"%06X",track);
+        auto root=fetch(L"api.adsbdb.com",L"/v0/aircraft/"+hex);
+        const auto& data=at(at(root,"response"),"aircraft");
+        if(str(data,"mode_s")!=hex)return result;
+        add(L"Manufacturer",str(data,"manufacturer"));
+        add(L"Model",str(data,"type"));
+        add(L"Registration",str(data,"registration"));
+        add(L"Registered country",str(data,"registered_owner_country_name"));
+        if(!result.fields.empty())result.source=L"ADSBdb";
+        return result;
+    }
+    if(type!=Marine || track<100000000 || track>999999999)return result;
+    auto root=fetch(L"ais.openwaters.io",L"/v1/vessels/"+std::to_wstring(track));
+    const auto& p=at(root,"properties");
+    if(num(p,"mmsi")!=track)return result;
+    const auto& data=at(p,"particulars");
+    const auto& wiki=at(at(p,"sources"),"wikidata");
+    if(str(wiki,"license")!=L"CC0-1.0")return result;
+    auto value=[&](const char* key){
+        if(str(at(p,"provenance"),key)!=L"wikidata")return wstring{};
+        auto s=str(data,key);
+        return s.empty()?digits(num(data,key)):s;
+    };
+    auto kind=value("ship_type");
+    add(L"Ship type",kind);
+    add(L"Operator",value("operator"));
+    add(L"Home port",value("home_port"));
+    add(L"Built",value("year_built"));
+    add(L"Builder",value("builder"));
+    add(L"Gross tonnage",value("gross_tonnage"));
+    add(L"Registry",value("registry"));
+    if(!result.fields.empty())result.source=L"Open Waters / Wikidata";
+    if(!cruiseMmsi(track) && kind.find(L"cruise")==wstring::npos && kind.find(L"passenger")==wstring::npos &&
+       kind.find(L"ferry")==wstring::npos)return result;
+    const wstring prefix=L"https://www.wikidata.org/wiki/";
+    auto url=str(wiki,"url");
+    if(url.rfind(prefix,0)!=0)return result;
+    auto id=url.substr(prefix.size());
+    if(id.size()<2 || id.size()>14 || id[0]!=L'Q' || id.find_first_not_of(L"0123456789",1)!=wstring::npos)return result;
+    auto record=fetch(L"www.wikidata.org",L"/w/api.php?action=wbgetentities&ids="+id+L"&props=claims&format=json");
+    const auto& claims=at(at(at(record,"entities"),string(id.begin(),id.end()).c_str()),"claims");
+    // P1083 may also describe crew or vehicle spaces. Prefer explicit
+    // passenger counts and never present design capacity as occupancy.
+    int capacity=0,passengers=0;
+    for(const auto& claim:arr(at(claims,"P1083"))){
+        if(str(claim,"rank")==L"deprecated")continue;
+        const auto& q=at(at(at(claim,"mainsnak"),"datavalue"),"value");
+        auto unit=str(q,"unit");double amount=num(q,"amount");
+        bool pax=unit==L"http://www.wikidata.org/entity/Q319604";
+        if(!(amount>0 && amount<=20000 && floor(amount)==amount) || (!pax && unit!=L"1" && unit!=L"http://www.wikidata.org/entity/Q5"))continue;
+        const auto& part=arr(at(at(claim,"qualifiers"),"P518"));
+        if(!part.empty()){
+            if(part.size()!=1 || str(at(at(part[0],"datavalue"),"value"),"id")!=L"Q319604")continue;
+            pax=true;
+        }
+        auto& best=pax?passengers:capacity;
+        best=std::max(best,int(amount));
+    }
+    if(passengers)add(L"Passenger capacity",std::to_wstring(passengers));
+    else if(capacity)add(L"Max capacity",std::to_wstring(capacity));
+    if(passengers || capacity)result.source=L"Open Waters / Wikidata";
+    return result;
+}
 wstring recentAprsPackets(const wstring& call,Load get){
     // Only a selected public station can trigger this request. Treat received
     // packets as plain text, never as URLs or commands.
@@ -976,8 +1166,8 @@ Series getViews(Metric id,const Config& c,Tick utc,Load get){
     case Cables:cables(out,get,p,c.extraCapacity());break;
     case PowerGrid:grid(out,get);break;
     case Plants:out[Plants]=powerPlants(p,c.extraCapacity());break;
-    case CruiseShips:out[CruiseShips]=cruiseShips(p,utc,get);break;
     case FlightRestrictions:out[FlightRestrictions]=flightRestrictions(p,utc,get);break;
+    case Parks:out[Parks]=parkmap::nearby(c);break;
     case Rail:trains(out,get,p,utc,c.extraCapacity());break;
     case Road:trafficReports(out,get,p,c.extraCapacity());break;
     case Snow:pressure(out,get,p,utc);break;

@@ -29,6 +29,8 @@ $files = [ordered]@{
 foreach ($lib in 'astronomy','sgp4','sky') {
     $files["licenses/$lib.txt"] = Join-Path $root "third_party\$lib\LICENSE"
 }
+$files['licenses/Parks.txt'] = Join-Path $root 'third_party\maps\Parks-LICENSE.txt'
+$files['licenses/SeaRoute.txt'] = Join-Path $root 'third_party\maps\SeaRoute-LICENSE.txt'
 $files['licenses/picojson.txt'] = Join-Path $root 'third_party\picojson-LICENSE.txt'
 try {
     $archive = [IO.Compression.ZipFile]::Open($temp,[IO.Compression.ZipArchiveMode]::Create)

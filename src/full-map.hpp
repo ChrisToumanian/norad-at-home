@@ -30,6 +30,15 @@ struct ManualMap {
     Metric layer=Count;
     Place startingCity; // Stays at its geographic position while the camera moves.
     MapKey selected;
+    int scroll=0;
+    vector<FieldValue> registry{};
+    wstring attribution{};
+    // A new selection starts at the top. Refreshes of the same report
+    // leave the reader's place alone, including when registry data arrives.
+    void setSelection(MapKey next={}){
+        selected=std::move(next);
+        scroll=0;registry.clear();attribution.clear();
+    }
     // Keep the farthest corner short of the antipode on ultrawide screens.
     static double limit(double w,double h){
         return std::min(2000.,12000./std::hypot(1.,w/std::max(1.,h)));
@@ -44,6 +53,7 @@ struct MapPicks {
         float x,y,heading;
         MapKey key;
         bool responder=false,unmeasuredFire=false;
+        Glyph glyph=Glyph::Generic;
 #ifndef __APPLE__
         void highlight(HDC dc,float x,float y,float size,bool scope) const;
 #endif
@@ -52,7 +62,9 @@ struct MapPicks {
 #ifndef __APPLE__
     // Clean rows beneath the stationary map legend, plus a bounded atlas
     // beyond the visible crop. Only the manual map needs a drag preview.
-    struct Neighbor {float x,y,heading; Metric type; bool responder=false,unmeasuredFire=false;};
+    struct Neighbor {float x,y,heading; Metric type; bool responder=false,unmeasuredFire=false; Glyph glyph=Glyph::Generic;};
+    RECT inspector{},scrollTrack{},scrollThumb{};
+    int maxScroll=0,scrollPage=0;
     vector<Neighbor> neighbors;
     vector<uint32_t> underlay;
     std::shared_ptr<const MapLayer> vicinity;

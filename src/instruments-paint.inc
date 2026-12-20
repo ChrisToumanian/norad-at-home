@@ -267,6 +267,17 @@
                     g.DrawImage(&frame,RectF(cx-2*radius,cy-2*radius,4*radius,4*radius));
                 }
             }
+            if(l.focus==Parks){
+                vector<PointF> line;
+                for(size_t i=0;i<v.points.size();++i)if(auto& area=v.points[i].park){
+                    Pen edge(faded(mint,i==focus?245:149),i==focus?1.2f:.8f);
+                    for(const auto& outline:area->outlines){
+                        line.clear();
+                        for(auto pt:outline)line.emplace_back(cx+radius*pt.east/span,cy-radius*pt.north/span);
+                        if(line.size()>=2)g.DrawLines(&edge,line.data(),int(line.size()));
+                    }
+                }
+            }
             if(l.focus==FlightRestrictions){
                 for(size_t i=0;i<v.points.size();++i){
                     const auto& area=*v.points[i].restriction;
@@ -312,7 +323,7 @@
         // entry in the rotation while drawing one count at each tight group.
         vector<unsigned> counts;
         vector<bool> activeGroup;
-        if(l.focus==CruiseShips || l.focus==FlightRestrictions){
+        if(l.focus==FlightRestrictions){
             counts.resize(dots.size());activeGroup.resize(dots.size());
             for(size_t k=0;k<dots.size();++k){
                 auto i=(focus+k)%dots.size(),group=i;
@@ -342,12 +353,13 @@
                 g.FillEllipse(&shade,x-5,y-5,10.f,10.f);
                 ring(x,y,5,activeGroup[i]?red:tint,.8f);
                 label(std::to_wstring(counts[i]),x-5,y,10,9.4f,tint,false,L"Consolas",true,true);
-            }else if(l.focus==CruiseShips){
-                auto angle=pt.strength*deg;
-                float dx=std::sin(angle),dy=-std::cos(angle);
-                if(pt.strength>=0)polygon({{x+4*dx,y+4*dy},{x-3*dx+2.2f*dy,y-3*dy-2.2f*dx},
-                                           {x-3*dx-2.2f*dy,y-3*dy+2.2f*dx}},tint);
-                else box(x-2,y-2,4,4,tint);
+            }else if(l.focus==Parks){
+                polygon({{x,y-4},{x+3,y+2},{x-3,y+2}},active?hot:mint);
+                stroke(x,y+2,x,y+4,active?hot:mint);
+            }else if(l.focus==Rail && pt.glyph!=Glyph::Generic && pt.course>=0){
+                auto transform=g.Save();
+                g.TranslateTransform(x,y);g.RotateTransform(float(pt.course));
+                g.ScaleTransform(.67f,.67f);geography::vehicle(g,pt.glyph,tint);g.Restore(transform);
             }else if(pt.restriction){
                 polygon({{x,y-3},{x+3,y},{x,y+3},{x-3,y}},tint);
             }else if(l.focus==Quakes||l.focus==Lightning){
@@ -365,9 +377,8 @@
             }
             if(active){ring(x,y,7,tint,1.15f);stroke(x-10,y,x-5,y,tint);stroke(x+5,y,x+10,y,tint);}
         }
-        if(l.focus==CruiseShips || l.focus==FlightRestrictions)
+        if(l.focus==FlightRestrictions)
             if(!terminal())box(19,30,109,12,Color(195,9,16,25));
-        if(l.focus==CruiseShips)label(L"Open Waters AIS",21,36,101,10,ice);
         if(l.focus==FlightRestrictions && !v.points.empty()){
             if(auto slot=v.points[focus].restriction->next(model.viewUtc)){
                 bool live=slot->start<=model.viewUtc;
@@ -963,13 +974,16 @@
             auto dist=format(pt.miles<100?L"%.1f %ls":L"%.0f %ls",pt.miles,config.tr(L"MI"));
             auto desc=pt.description(config);
             if(l.focus==Cables)desc=v.caption;
-            if(l.focus==CruiseShips)desc=L"Data: AISHub contributors";
+            if(l.focus==Parks)desc=L"OpenFreeMap · © OpenMapTiles · © OpenStreetMap";
             else if(pt.restriction)desc=config.tr(pt.subtitle);
             else if(v.kind==Instrument::Map){
                 desc=format(L"%03d°  ",int(pt.bearing+.5)%360)+desc;
             }else if(l.focus!=Cables)dist=v.caption;
-            label(config.tr(desc),10,154,107+moreX,l.focus==CruiseShips?9.3f:10.7f,ice,false,L"Bahnschrift",true);
-            label(dist,117+moreX,154,62,11,ice,true,mono,true);
+            if(l.focus==Parks)label(desc,10,154,169+moreX,7.7f,ice,false,L"Bahnschrift",true);
+            else{
+                label(config.tr(desc),10,154,107+moreX,10.7f,ice,false,L"Bahnschrift",true);
+                label(dist,117+moreX,154,62,11,ice,true,mono,true);
+            }
         }else{
             if(line1.empty())line1=channel(l.focus).source;
             if(line2.empty())line2=config.timeLabel(v.stamp);

@@ -3,9 +3,11 @@
 namespace {
 struct FeedLabel {const wchar_t *host,*match,*provider,*topic;};
 constexpr FeedLabel feeds[]{
+    {L"api.adsbdb.com",L"",L"ADSBdb",L"Aircraft details"},
+    {L"www.wikidata.org",L"",L"Wikidata",L"Ship capacity"},
+    {L"ais.openwaters.io",L"/v1/vessels/",L"Open Waters",L"Ship details"},
     {L"api.adsb.lol",L"",L"adsb.lol",L"Flight grid"},
     {L"www.adsb.lol",L"",L"adsb.lol",L"World flights"},
-    {L"ais.openwaters.io",L"type=60-69",L"OpenWaters",L"Cruise ships"},
     {L"ais.openwaters.io",L"",L"OpenWaters",L"Marine traffic"},
     {L"celestrak.org",L"",L"CelesTrak",L"Satellites"},
     {L"ll.thespacedevs.com",L"",L"Space Devs",L"Rocket launches"},
@@ -51,7 +53,8 @@ constexpr FeedLabel feeds[]{
     {L"www.caiso.com",L"fuelsource",L"CAISO",L"Generation mix"},
     {L"www.caiso.com",L"stats.txt",L"CAISO",L"Grid capacity"},
     {L"www.caiso.com",L"",L"CAISO",L"Grid load"},
-    {L"api-v3.amtraker.com",L"",L"Amtraker",L"Passenger trains"},
+    {L"api-v3.amtraker.com",L"",L"Amtraker",L"Trains"},
+    {L"rata.digitraffic.fi",L"",L"Fintraffic",L"Trains"},
     {L"media.chp.ca.gov",L"",L"CHP",L"Highway traffic"},
     {L"tfr.faa.gov",L"",L"FAA",L"Flight restrictions"},
     {L"local",L"/api/ps",L"Ollama",L"Local inference"},

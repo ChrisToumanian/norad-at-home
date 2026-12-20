@@ -114,6 +114,8 @@ struct App {
     Tick nextFlightRequest=0;
     std::future<MarineFeed> marineTask;
     Place marineRequest;
+    CruiseService liners;
+    int marineRequested=0,marineCoverage=0;
     LaunchTracker tracker;
     std::future<LaunchFeed> launchTask;
     bool scrolling=false,rollingRows=false;
@@ -380,6 +382,8 @@ struct App {
     }
     void preview(Metric id){
         if(!config.readingOn(id))return;
+        // A preview would move an already visible bar to the first slot.
+        if(readingWindow() && !model.layout.overflow && model.layout.shows(id))return;
         if(!readingWindow() && (mapping() || config.windowed)){
             if(MapWindow::supports(id)){
                 monitor.focus=id;
@@ -406,9 +410,9 @@ struct App {
             for(auto& task:board.tasks)if(task.work.valid())
                 for(const auto& spec:channels)if(spec.feed==task.feed && view.on(spec.id))busy.set(spec.id);
             if(aircraftTask.valid() && view.on(Aircraft))busy.set(Aircraft);
-            if(marineTask.valid() && view.on(Marine))busy.set(Marine);
+            if((marineTask.valid() || liners.pending.valid()) && view.on(Marine))busy.set(Marine);
             if(launchTask.valid() && view.launches)busy.set(LaunchBar);
-            if(satelliteTask.valid() && !model.satellites.sky.computed)
+            if(satelliteTask.valid())
                 for(auto id:{Satellites,CrewStations})if(view.on(id))busy.set(id);
             if(board.layerTask.valid())for(auto id:{Radar,Wildfires})
                 if(view.on(id) && board.loadingLayers[id])busy.set(id);
@@ -418,7 +422,7 @@ struct App {
             if(view.on(Aircraft) && (!air.matches(view.place) || !air.feed.ok || now<air.blockedUntil ||
                (now<nextFlightRequest && now>=air.refreshAt)))waiting.set(Aircraft);
             if(view.on(Marine) && (sea.center.lat!=view.place.lat || sea.center.lon!=view.place.lon ||
-               !sea.feed.ok || now<sea.blockedUntil))waiting.set(Marine);
+               marineCoverage<marineRadius(view.place,view.windowRadius) || !sea.feed.ok || now<sea.blockedUntil))waiting.set(Marine);
             if(view.launches && (!tracker.feed.ok || tracker.failed))waiting.set(LaunchBar);
             if(!model.satellites.sky.computed)
                 for(auto id:{Satellites,CrewStations})if(view.on(id))waiting.set(id);
@@ -427,17 +431,26 @@ struct App {
             const Tick utc=utcSeconds();
             auto at=[&](Tick tick){return utc+(tick>now?(tick-now+999)/1000:0);};
             MapWindow::Deadlines times{};
-            for(const auto& spec:channels)if(waiting[spec.id])times[spec.id]=board.due[spec.feed];
+            for(const auto& spec:channels)if(view.on(spec.id))times[spec.id]=board.due[spec.feed];
+            if(board.nextClouds && view.on(Radar))times[Radar]=std::min(times[Radar],board.nextClouds);
+            if(board.nextBoundaries && model.instruments.count(Wildfires) && board.nextBoundaries>utc)
+                times[Wildfires]=std::min(times[Wildfires],board.nextBoundaries);
             Tick flight=air.refreshAt;
             if(!air.matches(view.place) && !flightLedger.empty() && flight>=FlightGrid::interval)
                 flight=flight-FlightGrid::interval+60000;
+            else if(flight>=FlightGrid::interval && !flightLedger.empty() && air.feed.ok &&
+                    monitor.map.image.mapType==Aircraft && (!air.feed.planes.empty() || !air.feed.mapPlanes.empty()))
+                flight=flight-FlightGrid::interval+FlightGrid::burst;
             times[Aircraft]=at(std::max({flight,nextFlightRequest,air.blockedUntil}));
             Tick vessel=sea.refreshAt;
             if(sea.feed.ok && vessel>=MarineGrid::interval)
                 vessel=vessel-MarineGrid::interval+MarineGrid::mapInterval;
             times[Marine]=at(std::max(vessel,sea.blockedUntil));
+            if(liners.next>now)times[Marine]=std::min(times[Marine],at(std::max(liners.next,sea.blockedUntil)));
             times[LaunchBar]=at(tracker.refreshAt);
-            times[Satellites]=times[CrewStations]=model.satellites.nextAt;
+            times[Satellites]=model.satellites.nextAt;
+            times[CrewStations]=view.on(Satellites)?times[Satellites]:
+                std::max(model.satellites.nextAt,model.satellites.sky.computed+1800);
             monitor.indicate(busy,waiting & ~busy,times);
             model.viewUtc=utcSeconds();
             draw();
@@ -445,14 +458,8 @@ struct App {
         }
         auto current=worker.latest();
         auto active=activeView();
-        // Reuse widget sampling, locks and rotation, but give the window
-        // its own surface and never enter the automatic full-map cycle.
-        if(readingWindow()){
-            auto grid=monitor.readingGrid();
-            const auto& old=model.layout.grid;
-            if(grid.columns==old.columns && grid.rows==old.rows)grid.stacks=old.stacks;
-            model.layout.grid=grid;
-        }
+        // Reuse widget samples and locks with the window's own grid.
+        if(readingWindow())model.layout.grid=monitor.readingGrid();
         bool wasMap=widget.showing;
         if(!saver.window && !hidden && !readingWindow())widget.configure(active);
         if(!saver.window)active.fullMap=!readingWindow() && widget.showing;
@@ -537,7 +544,13 @@ struct App {
             auto result=aircraftTask.get();
             if(result.retrySeconds && !flightLedger.empty())
                 flightAllowance(flightLedger,utcSeconds(),result.retrySeconds);
-            air.accept(std::move(result),aircraftRequest,now);
+            if(active.browsingMap && !result.ok && air.feed.ok && air.stamp+600>utcSeconds()){
+                air.refreshAt=now+FlightGrid::interval;
+                air.blockedUntil=now+std::max(FlightGrid::interval,Tick(result.retrySeconds)*1000);
+            }else{
+                if(active.browsingMap)air.select(aircraftRequest,active.governmentAircraftOnly);
+                air.accept(std::move(result),aircraftRequest,now);
+            }
         }
         const bool full=(active.browsingMap || saver.window || widget.showing) && active.fullMap;
         bool visible=active.on(Aircraft)&&!hidden&&(full || board.demand[Aircraft] || (!saver.window && model.layout.shows(Aircraft)));
@@ -556,7 +569,8 @@ struct App {
             auto wait=flightLedger.empty()?0:flightAllowance(flightLedger,utcSeconds());
             nextFlightRequest=now+wait*1000;
             if(!wait){
-                air.select(center,active.governmentAircraftOnly);
+                // Keep the last complete feed at its original coordinates
+                // until its replacement is ready. The map reprojects it.
                 aircraftRequest=center;
                 regionalRequest=active.browsingMap || (full && air.feed.mapPlanes.size()<=FlightGrid::contextLimit);
                 aircraftTask=std::async(std::launch::async,fetchMapAircraft,aircraftRequest,regionalRequest,
@@ -575,13 +589,30 @@ struct App {
         auto& sea=model.marine;
         if(!active.browsingMap || !sea.center.valid())sea.select(center,active.hideStationary);
         else sea.select(sea.center,active.hideStationary);
-        if(ready(marineTask))sea.accept(marineTask.get(),marineRequest,now);
+        bool marineChanged=false;
+        if(ready(marineTask)){
+            auto result=marineTask.get();
+            if(active.browsingMap && !result.ok && sea.feed.ok && sea.stamp+600>utcSeconds()){
+                sea.refreshAt=now+MarineGrid::interval;
+                sea.blockedUntil=now+std::max(MarineGrid::mapInterval,Tick(result.retrySeconds)*1000);
+            }else{
+                if(active.browsingMap)sea.select(marineRequest,active.hideStationary);
+                sea.accept(std::move(result),marineRequest,now);
+                if(sea.center.lat==marineRequest.lat && sea.center.lon==marineRequest.lon){
+                    marineChanged=true;
+                    marineCoverage=marineRequested;
+                }
+            }
+        }
+        const bool showShips=active.on(Marine) && !hidden && (full || board.demand[Marine] || (!saver.window && model.layout.shows(Marine)));
+        const size_t shipLimit=active.browsingMap?maxDensity:mapFeedLimit;
+        liners.update(sea,now,showShips,marineChanged,shipLimit);
         if(active.on(Marine)){
-            const bool showing=active.on(Marine) && !hidden && (full || board.demand[Marine] || (!saver.window && model.layout.shows(Marine)));
+            const bool showing=showShips;
             if(!marineTask.valid() && sea.due(now,showing,full)){
-                sea.select(center,active.hideStationary);
                 marineRequest=center;
-                marineTask=std::async(std::launch::async,fetchMapMarine,marineRequest,active.browsingMap?maxDensity:mapFeedLimit);
+                marineRequested=active.browsingMap?marineRadius(center,active.windowRadius):MarineGrid::radius;
+                marineTask=std::async(std::launch::async,fetchMapMarine,marineRequest,shipLimit,marineRequested);
             }
             auto status=sea.status(now);
             auto stamp=config.displayTime(sea.stamp);
@@ -593,8 +624,17 @@ struct App {
         }
         auto& sat=model.satellites;
         const auto utc=utcSeconds();
-        sat.select(center,config.hideStarlink,config.hideNorad);
-        if(ready(satelliteTask))sat.accept(satelliteTask.get(),now);
+        if(!active.browsingMap || !sat.sky.computed)sat.select(center,config.hideStarlink,config.hideNorad);
+        else sat.select(sat.sky.center,config.hideStarlink,config.hideNorad);
+        if(ready(satelliteTask)){
+            auto result=satelliteTask.get();
+            if(active.browsingMap && result.computed)sat.select(result.center,config.hideStarlink,config.hideNorad);
+            if(active.browsingMap && !result.computed && sat.sky.computed && utc<sat.sky.computed+60)sat.nextAt=utc+5;
+            else{
+                if(active.browsingMap && !result.computed)sat.select(result.center,config.hideStarlink,config.hideNorad);
+                sat.accept(std::move(result),now);
+            }
+        }
         const bool passData=active.on(Iss) || (active.on(HamPass) && board.demand[HamPass]) ||
             (active.on(TrainsSky) && board.demand[TrainsSky]) || (active.on(TotalSats) && board.demand[TotalSats]) ||
             (active.on(CrewStations) && board.demand[CrewStations]) ||
@@ -829,7 +869,7 @@ struct App {
         else if(cmd==Notice){
             auto module=GetModuleHandleW(nullptr);
             auto res=FindResourceW(module,MAKEINTRESOURCEW(2),RT_RCDATA);
-            wstring credits=L"NORAD@home   /   1.24.0   /   ZIPFX\n";
+            wstring credits=L"NORAD@home   /   1.25.0   /   ZIPFX\n";
             credits+=L"Independent project. No affiliation with or endorsement by NORAD.\n";
             credits+=L"github.com/ChrisToumanian/norad-at-home\n\n";
             credits+=config.tr(L"Weather by Open-Meteo.com");
@@ -848,6 +888,8 @@ struct App {
             credits+=L"NOAA  ·  NASA  ·  USGS  ·  NIFC WFIGS  ·  RainViewer  ·  CAMS / Open-Meteo\n";
             credits+=L"TeleGeography  ·  submarinecablemap.com  ·  IODA  ·  CAISO\n";
             credits+=L"FAA TFR  ·  tfr.faa.gov  ·  APRS World  ·  aprs.world  ·  Wikidata CC0\n";
+            credits+=L"OpenFreeMap  ·  © OpenMapTiles  ·  © OpenStreetMap contributors  ·  openstreetmap.org/copyright\n";
+            credits+=L"Sea routes  ·  Eurostat / ORNL  ·  EUPL 1.2  ·  github.com/eurostat/searoute\n";
             credits+=L"Additional sources and licenses in INSTRUMENTS.md\n";
             credits+=L"Open Waters AIS  ·  openwaters.io/ais/  ·  Data: AISHub contributors  ·  www.aishub.net\n";
             credits+=L"adsb.lol  ·  ODbL 1.0  ·  opendatacommons.org/licenses/odbl/1-0/\n\n";
@@ -985,9 +1027,11 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(a.readingWindow())a.update();
             else if(a.mapping())a.draw();
             break;
-        case ChangeReading:case ChangeMode:
-            if(wp==ChangeMode && lp>=0 && lp<ModeCount){
-                a.config.selectMode(Mode(lp));a.monitor.focus=Count;a.monitor.manual.selected={};
+        case ChangeReading:case ChangeMode:case ToggleGroup:
+            if(wp==ToggleGroup && lp>AllMode && lp<ModeCount){
+                a.monitor.toggleGroup(a.config,Mode(lp));
+            }else if(wp==ChangeMode && lp>=0 && lp<ModeCount){
+                a.config.selectMode(Mode(lp));a.monitor.focus=Count;a.monitor.manual.setSelection();
             }else if(wp==ChangeReading && lp>=0 && lp<ReadingEnd && lp!=Count && lp!=EndMetric &&
                      (a.monitor.readings || MapWindow::supports(Metric(lp)))){
                 auto id=Metric(lp);

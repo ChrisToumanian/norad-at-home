@@ -46,6 +46,27 @@ Tick flightAllowance(const wstring& ledger,Tick utc,unsigned retrySeconds){
 // FAA JO 7340.2 chapter 3, sections 3 and 4. Match designators with
 // numeric suffixes and explicit operator names. An aircraft role does
 // not confirm a dispatch, even if a nearby fire is on the map.
+void Flight::classify(){
+    // Use emitter category and ICAO type, never the airline or mission.
+    auto known=[&](const wchar_t* types){
+        return !typeCode.empty() && wstring(types).find(L" "+typeCode+L" ")!=wstring::npos;
+    };
+    auto starts=[&](const wchar_t* code){return typeCode.rfind(code,0)==0;};
+    glyph=Glyph::Generic;
+    if(category==L"A7" || known(L" R22 R44 R66 B06 B407 B412 B429 B505 B212 EC20 EC25 EC30 EC35 EC45 EC55 H125 H130 H135 H145 H160 AS50 AS55 AS65 AS32 UH1 H60 S76 S92 A109 A119 A139 A169 A189 MD52 MD60 H500 CH47 ")){
+        glyph=Glyph::Rotor;
+    }else if(category==L"B1")glyph=Glyph::Glider;
+    else if(known(L" F15 F16 F18 F22 F35 EUFI T38 A10 RAFA "))glyph=Glyph::Fighter;
+    else if(starts(L"A3") || starts(L"B7") || known(L" B38M B39M B3XM ") || starts(L"CRJ") ||
+            known(L" BCS1 BCS3 B37M E135 E145 E170 E175 E75L E75S E190 E195 E290 E295 MD11 DC10 A20N A21N A19N ")){
+        glyph=Glyph::Airliner;
+    }else if(starts(L"GLF") || starts(L"LJ") || known(L" FA10 FA20 FA50 FA7X FA8X F900 ") ||
+        known(L" C25A C25B C25C C500 C510 C525 C550 C560 C56X C650 C680 C68A C700 C750 E50P E55P E545 E550 HDJT PC24 CL30 CL35 CL60 GLEX GL5T GL7T SF50 ")){
+        glyph=Glyph::Jet;
+    }else if(known(L" BE20 B350 BE9L BE58 BE99 DA42 DA62 C310 C402 C414 C421 C425 C441 PA31 PA34 PA44 AT43 AT45 AT72 AT75 AT76 DH8A DH8B DH8C DH8D DHC6 P180 "))glyph=Glyph::Twin;
+    else if(known(L" C150 C152 C162 C170 C172 C177 C180 C182 C185 C206 C208 C210 C240 P28A P28B P28R PA18 PA24 PA32 PA46 SR20 SR22 BE36 DA20 DA40 PC12 PC6 TBM7 TBM8 TBM9 "))glyph=Glyph::Prop;
+}
+
 void Flight::identify(wstring owner,wstring model,wstring code,bool military){
     auto clean=[](wstring s,size_t limit){
         s.erase(std::remove_if(s.begin(),s.end(),[](wchar_t ch){return ch<32;}),s.end());
@@ -61,6 +82,7 @@ void Flight::identify(wstring owner,wstring model,wstring code,bool military){
     if(typeCode.size()>4 || typeCode.find_first_not_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")!=wstring::npos)
         typeCode.clear();
     airframe=clean(model,46);
+    classify();
     const auto id=upper(call),agency=L" "+upper(clean(owner,80))+L" ";
     auto prefix=[&](const wchar_t* name){
         size_t len=wcslen(name);

@@ -158,7 +158,7 @@ void MotionLayer::restore(uint32_t* pixels,int width){
 Surface::~Surface()=default;
 bool Surface::resize(Grid next){
     if(next.cell<=0 || next.columns<1 || next.columns>maxGrid || next.rows<1 || next.rows>maxGrid)return false;
-    if(size!=next.cell || grid.columns!=next.columns || grid.rows!=next.rows){
+    if(size!=next.cell || grid.columns!=next.columns || grid.height()!=next.height()){
         motion.clear();
         titles.clear();
         backing.resize(size_t(next.width())*next.height());
@@ -174,7 +174,7 @@ Surface::~Surface(){
 }
 bool Surface::resize(Grid next){
     if(next.cell<=0 || next.columns<1 || next.columns>maxGrid || next.rows<1 || next.rows>maxGrid)return false;
-    if(size==next.cell && grid.columns==next.columns && grid.rows==next.rows && dc){
+    if(size==next.cell && grid.columns==next.columns && grid.height()==next.height() && dc){
         grid=next;
         return true;
     }
@@ -447,7 +447,7 @@ struct Painter {
         }
     }
     bool backdrop(MapLayer& map,int miles,bool satellite,const Place* center=nullptr){
-        if(!map.prepare(center?*center:config.place,miles,surface.size,satellite,int(moreX),{},0,0,false,terminal(),isScope()))return false;
+        if(!map.prepare(center?*center:config.place,miles,surface.size,satellite,int(moreX),{},0,0,false,terminal(),isScope(),MapLayer::layers(config)))return false;
         Bitmap patch(map.width,map.height,map.width*4,PixelFormat32bppPARGB,
                      reinterpret_cast<BYTE*>(map.pixels.data()));
         g.DrawImage(&patch,RectF(8,satellite?31.f:30.f,172+moreX,moreY+(satellite?94.f:108.f)));
@@ -464,7 +464,7 @@ struct Painter {
             busy.emplace_back(9,123+moreY,123+moreX,14);
             busy.emplace_back(23,29,105+moreX,14);
         }
-        if(l.focus==FlightRestrictions || l.focus==CruiseShips)busy.emplace_back(19,29,112,15);
+        if(l.focus==FlightRestrictions)busy.emplace_back(19,29,112,15);
         if(satellite && (l.focus==Marine || model.satellites.sky.cached))busy.emplace_back(7,109+moreY,45,16);
         for(size_t i=0;i<count;++i)busy.emplace_back(points[i].X-10,points[i].Y-10,20,20);
         auto clear=[&](const RectF& r){
@@ -479,7 +479,7 @@ struct Painter {
         unsigned placed=0;
         for(const auto& city:map.cities){
             float x=cx+city.x,y=cy+city.y;
-            if((l.focus==CruiseShips || l.focus==FlightRestrictions) && map.range>=1000 && count &&
+            if((l.focus==Marine || l.focus==FlightRestrictions) && map.range>=1000 && count &&
                std::none_of(points,points+count,[&](const auto& p){return std::hypot(p.X-x,p.Y-y)<14;}))continue;
             if(!clear(RectF(x-2,y-2,4,4)))continue;
             RectF bounds;
@@ -551,6 +551,7 @@ struct Painter {
         if(!status && !contacts.empty()){
             double farthest=0;
             for(auto& flight:contacts)farthest=std::max(farthest,flight.miles);
+            if constexpr(marine)if(farthest>range)range=std::min(12438,int(std::ceil(farthest/25.))*25);
             for(int r:{2,5,10,15,20,25,35})if(r<range && farthest<=r){range=r;break;}
         }
         auto& map=featureMap?*featureMap:marine?surface.seaMap:surface.airMap;
@@ -631,7 +632,12 @@ struct Painter {
             if constexpr(marine){
                 if(contact.heading>=0 && (contact.stationary || direction<0))direction=contact.heading;
             }
-            if(direction<0 || (!active && nearest<6*6)){
+            auto glyph=[&](){if constexpr(marine)return contact.glyph();else return contact.glyph;}();
+            if(direction>=0 && (active || nearest>=6*6) && glyph!=Glyph::Generic){
+                g.RotateTransform(float(direction));
+                g.ScaleTransform(.9f,.9f);
+                geography::vehicle(g,glyph,tint);
+            }else if(direction<0 || (!active && nearest<6*6)){
                 SolidBrush dot(tint);
                 g.FillEllipse(&dot,-2.7f,-2.7f,5.4f,5.4f);
             }else if constexpr(marine){

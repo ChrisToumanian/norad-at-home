@@ -257,12 +257,13 @@ bool loadConfig(const wstring& path, Config& c){
         const auto& flags=obj.get("instruments");
         if(c.mode!=AllMode || modeId==3 || modeId==13 || !c.mask)
             for(int i=PcPower;i<=SolarPotential;++i)c.enabled.reset(i);
+        // Fold cruise-only configurations into the existing Marine traffic switch.
+        if(flags.get("Cruise ships").is<bool>() && flags.get("Cruise ships").get<bool>())c.setReading(Marine,true);
         // Older Traffic and Auto presets gain the maps. Saved per-reading
         // flags below still take precedence over these initial values.
         bool traffic=c.mode==TrafficMode && (c.mask&(bit(Aircraft)|bit(Marine)));
         if(!traffic && !(c.mode==AllMode && c.mask)){
             c.enabled.reset(FlightRestrictions);
-            c.enabled.reset(CruiseShips);
         }
         // Preserve older custom selections outside the two relevant presets.
         if((c.mode!=AllMode && c.mode!=SpaceMode) || (!c.mask && !c.launches && !c.meter && !c.graph && !c.nowPlaying)){
@@ -274,7 +275,8 @@ bool loadConfig(const wstring& path, Config& c){
         }
         for(auto& spec:channels){
             const auto& v=spec.id==Zulu && !flags.get("24-hour clock").is<bool>()?
-                flags.get("UTC clock"):flags.get(utf8(spec.name));
+                flags.get("UTC clock"):spec.id==Rail && !flags.get("Trains").is<bool>()?
+                flags.get("Passenger trains"):flags.get(utf8(spec.name));
             if(v.is<bool>())c.enabled[spec.id]=v.get<bool>();
         }
         // Older configurations gain Orbitals only if they followed the
@@ -314,9 +316,12 @@ bool loadConfig(const wstring& path, Config& c){
     if(locks.is<picojson::object>())for(int i=0;i<ReadingEnd;i++){
         auto id=Metric(i);
         if(!c.readingOn(id))continue;
-        const auto& flag=locks.get(utf8(readingName(id)));
+        const auto& flag=id==Rail && !locks.get("Trains").is<bool>()?
+            locks.get("Passenger trains"):locks.get(utf8(readingName(id)));
         if(flag.is<bool>() && flag.get<bool>())c.locks.set(id);
     }
+    if(c.on(Marine) && locks.is<picojson::object>() && locks.get("Cruise ships").is<bool>() &&
+       locks.get("Cruise ships").get<bool>())c.locks.set(Marine);
     // The original top-level weather location is now shared by all four
     // readings. Fall back to an older tracker location if it was missing.
     auto p=location(obj);
@@ -517,7 +522,8 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
     WinHttpSetTimeouts(session.get(),4000,4000,5000,schedule?45000:slow?35000:cap?10000:6000);
     Handle conn(WinHttpConnect(session.get(),host,INTERNET_DEFAULT_HTTPS_PORT,0),WinHttpCloseHandle);
     if(!conn)return {};
-    Handle req(WinHttpOpenRequest(conn.get(),L"GET",path.c_str(),nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE),WinHttpCloseHandle);
+    const bool trains=!wcscmp(host,L"rata.digitraffic.fi") && path==L"/api/v2/graphql/graphql";
+    Handle req(WinHttpOpenRequest(conn.get(),trains?L"POST":L"GET",path.c_str(),nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE),WinHttpCloseHandle);
     if(!req)return {};
     DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     WinHttpSetOption(req.get(),WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy));
@@ -525,7 +531,10 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
         DWORD compression=WINHTTP_DECOMPRESSION_FLAG_GZIP;
         WinHttpSetOption(req.get(),WINHTTP_OPTION_DECOMPRESSION,&compression,sizeof(compression));
     }
-    if(!WinHttpSendRequest(req.get(),nullptr,0,nullptr,0,0,0)||!WinHttpReceiveResponse(req.get(),nullptr))return {};
+    const wchar_t* headers=trains?L"Content-Type: application/json\r\nDigitraffic-User: ZIPFX/NORAD-at-home\r\n":nullptr;
+    DWORD bytes=trains?sizeof(railQuery)-1:0;
+    if(!WinHttpSendRequest(req.get(),headers,trains?DWORD(-1):0,trains?const_cast<char*>(railQuery):nullptr,bytes,bytes,0) ||
+       !WinHttpReceiveResponse(req.get(),nullptr))return {};
     DWORD status=0,len=sizeof(status);
     if(!WinHttpQueryHeaders(req.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&status,&len,nullptr))return {};
     if(status==429 && retrySeconds){
@@ -548,6 +557,9 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
     }
     return {};
 #endif
+}
+string downloadLookup(const wchar_t* host,const wstring& path,unsigned& retry){
+    return download(host,path,false,&retry,1024*1024);
 }
 string downloadFeed(const wchar_t* host,const wstring& path){
     // Fixed provider allowlist at call sites. Never follow externally supplied URLs.
@@ -609,6 +621,12 @@ AircraftFeed parseAircraft(const string& body,bool regional,int density){
         plane.verticalFpm=reading("baro_rate",-30000,30000);
         if(!plane.verticalFpm)plane.verticalFpm=reading("geom_rate",-30000,30000);
         int flags=reading("dbFlags",0,65535).value_or(0);
+        plane.category=str(row,"category").substr(0,2);
+        plane.registration=str(row,"r").substr(0,16);
+        plane.squawk=str(row,"squawk").substr(0,4);
+        plane.airspeed=reading("tas",1,2500);
+        plane.selectedAltitude=reading("nav_altitude_mcp",0,65000);
+        if(!plane.selectedAltitude)plane.selectedAltitude=reading("nav_altitude_fms",0,65000);
         plane.identify(str(row,"ownOp"),str(row,"desc"),str(row,"t"),(flags&1)!=0);
         // The Air Traffic panel ranks by role. The full map must retain
         // the nearest reports even when a busy feed exceeds the marker cap.
@@ -648,7 +666,7 @@ AircraftFeed fetchMapAircraft(Place center,bool regional,int density){
     feed.retrySeconds=delay;
     return feed;
 }
-static MarineFeed readMarine(const string& body,const Place& center,Tick utc,const vector<unsigned>* cruise,size_t capacity=mapFeedLimit){
+static MarineFeed readMarine(const string& body,const Place& center,Tick utc,const vector<unsigned>* cruise,size_t capacity=mapFeedLimit,int radius=MarineGrid::radius){
     Json root;
     if(!center.valid() || !picojson::parse(root,body).empty() || !root.is<picojson::object>() ||
        str(root,"type")!=L"FeatureCollection" || !root.get("features").is<picojson::array>())return {};
@@ -675,7 +693,7 @@ static MarineFeed readMarine(const string& body,const Place& center,Tick utc,con
         ship.miles=distanceMiles(center.lat,center.lon,lat,lon);
         if(cruise){
             if(std::find(cruise->begin(),cruise->end(),ship.mmsi)==cruise->end())continue;
-        }else if(ship.miles>MarineGrid::radius)continue;
+        }else if(ship.miles>radius)continue;
         constexpr double rad=3.14159265358979323846/180;
         double phi=center.lat*rad,d=(lon-center.lon)*rad,t=lat*rad;
         ship.bearing=std::atan2(std::sin(d)*std::cos(t),
@@ -699,6 +717,19 @@ static MarineFeed readMarine(const string& body,const Place& center,Tick utc,con
         auto length=num(props,"length",0),type=num(props,"type",0),nav=num(props,"nav_status",-1);
         if(length>=1 && length<=1022)ship.length=int(std::round(length));
         if(type>=1 && type<=99 && std::floor(type)==type)ship.type=int(type);
+        auto clean=[&](const char* key,size_t limit){
+            auto value=str(props,key).substr(0,limit);
+            for(auto& ch:value)if(ch<32)ch=L' ';
+            auto first=value.find_first_not_of(L" @");
+            return first==wstring::npos?wstring{}:value.substr(first,value.find_last_not_of(L" @")-first+1);
+        };
+        ship.destination=clean("destination",40);ship.eta=clean("eta",16);
+        ship.flag=clean("flag",3);ship.callsign=clean("callsign",12);
+        auto beam=num(props,"beam",0),draft=num(props,"draught",0),imo=num(props,"imo",0);
+        if(beam>0 && beam<=126)ship.beam=int(std::round(beam));
+        if(draft>0 && draft<25.5)ship.draught=draft;
+        if(imo>=1000000 && imo<=9999999 && std::floor(imo)==imo)ship.imo=unsigned(imo);
+        if(nav>=0 && nav<15 && std::floor(nav)==nav)ship.nav=int(nav);
         ship.stationary=nav==1 || nav==5 || nav==6 || (ship.speed>=0 && ship.speed<1);
         if(cruise && (ship.type<60 || ship.type>69))continue;
         result.include(ship,capacity);
@@ -714,13 +745,13 @@ MarineFeed parseCruiseReports(const string& body,const Place& center,Tick utc,co
 MarineFeed fetchMarine(Place center){
     return fetchMapMarine(center,mapFeedLimit);
 }
-MarineFeed fetchMapMarine(Place center,size_t capacity){
+MarineFeed fetchMapMarine(Place center,size_t capacity,int radius){
     MarineFeed all;
-    for(const auto& path:marineQueries(center)){
+    for(const auto& path:marineQueries(center,radius)){
         unsigned retry=0;
         auto body=download(L"ais.openwaters.io",path,false,&retry);
         if(body.empty()){MarineFeed failed;failed.retrySeconds=retry;return failed;}
-        auto part=parseMarine(body,center,utcSeconds(),capacity);
+        auto part=readMarine(body,center,utcSeconds(),nullptr,capacity,radius);
         if(!part.ok)return {};
         if(!all.ok)all=std::move(part);
         else{

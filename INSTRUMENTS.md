@@ -29,10 +29,10 @@ Choose **Mode** in the Windows app, **Operating mode** in the tray menu or at th
 | [System](READINGS.md#system) | PC activity, drives, audio, music, battery, meter and history graph |
 | [Hardware](READINGS.md#hardware) | Temperatures, fans, drive health, latency, connectivity and local services |
 | [Network](READINGS.md#network) | Download, upload, adapter, public IP, Internet outages and subsea cables |
-| [Traffic](READINGS.md#traffic) | Aircraft, marine traffic, cruise ships, temporary flight restrictions, world flight counts, passenger trains and highway incidents |
+| [Traffic](READINGS.md#traffic) | Aircraft, marine traffic including cruise ships, temporary flight restrictions, world flight counts, trains and highway incidents |
 | [Radio](READINGS.md#radio) | Radio stations, propagation, cell towers and amateur passes |
 | [Space](READINGS.md#space) | Launches, satellites and counts above the horizon, crewed stations, Orbitals, star chart, solar activity, astronomy, Voyager, the Deep Space Network and Juno |
-| [Environment](READINGS.md#environment) | Local and airport weather, weather stations, pressure, snowpack, earthquakes and counts, air, fire and ocean conditions |
+| [Environment](READINGS.md#environment) | Local and airport weather, weather stations, parks, pressure, snowpack, earthquakes and counts, air, fire and ocean conditions |
 | [Time and place](READINGS.md#time-and-place) | Time bar, clocks, coordinates, magnetic north and event history |
 | [Infrastructure](READINGS.md#infrastructure) | PC and plug watts, energy, cost, battery health, UPS, California grid, nearby plants, local solar potential and reservoirs |
 
@@ -60,7 +60,7 @@ Open **Settings → Readings → Traffic** and click the name of either reading.
 
 The HUD includes mapped events with explicit start and end times spanning at most 90 days. It skips indefinite restrictions and notices without usable geometry or schedules. A notice with several areas counts once. Its outlines show the combined footprint and its status reflects any active window for that notice. Read the FAA notice for exact boundaries, altitude limits, exceptions and conditions. A temporary event may occur near a base.
 
-**Cruise ships** uses [Open Waters AIS](https://openwaters.io/api/ais/) passenger map tiles and [AISHub contributors](https://www.aishub.net/) for recent position reports. The HUD requests matching maritime mobile service identities (MMSIs) in batches of ten and ranks the returned coordinates on your PC. These requests send ship identifiers, without your city. Only passenger types 60–69 with reports at most 15 minutes old at retrieval qualify. Coverage depends on receivers, the map sample and the catalog. Ferries and other passenger ships without a cruise match are excluded. Personal, noncommercial display only. See [provider credits](https://openwaters.io/ais/faq/license/) and [AISHub terms](https://www.aishub.net/terms).
+**Marine traffic** merges the freshest report for each vessel with a worldwide cruise sample. The local search follows the center of the Windows map even at a 2,000-mile zoom. Its radius is 50 to 340 miles, adjusted for latitude and provider limits. The cruise survey uses [Open Waters AIS](https://openwaters.io/api/ais/) passenger map tiles and [AISHub contributors](https://www.aishub.net/) for recent position reports. The HUD requests matching maritime mobile service identities (MMSIs) in batches of ten and ranks the returned coordinates on your PC. These requests send ship identifiers, without your city. Only passenger types 60–69 with reports at most 15 minutes old at retrieval qualify. Coverage depends on receivers, the map sample and the catalog. Ferries and other passenger ships without a cruise match can still appear in the local search. Personal, noncommercial display only. See [provider credits](https://openwaters.io/ais/faq/license/) and [AISHub terms](https://www.aishub.net/terms).
 
 The bundled [identifier list](src/cruise-mmsi.inc) uses [Wikidata](https://www.wikidata.org/wiki/Q39804) structured data under [CC0](https://creativecommons.org/publicdomain/zero/1.0/). To refresh it, run this [Wikidata query](https://query.wikidata.org/) and keep unique nine-digit vessel MMSIs starting with 2 through 7.
 
@@ -75,7 +75,7 @@ ORDER BY ?mmsi
 | Reading | Data and coverage | Refresh |
 | --- | --- | --- |
 | World flights | [adsb.lol](https://www.adsb.lol/live) tracked aircraft and ground count. Totals depend on receiver coverage and the provider’s public statistics page. | 15 min |
-| Passenger trains | [Amtraker](https://amtraker.com/) active US passenger services with route, speed, heading and destination. | 5 min |
+| Trains | [Amtraker](https://amtraker.com/) passenger services in North America, [Fintraffic / digitraffic.fi](https://www.digitraffic.fi/en/railway-traffic/) in Finland and optional local train reports. Includes freight where reported. | 5 min |
 | Highway traffic | [California Highway Patrol](https://media.chp.ca.gov/) reported highway incidents, construction and traffic notices. This feed does not measure travel speeds on every road. | 10 min |
 
 ### Radio
@@ -141,6 +141,7 @@ Once an hour, the map sends an 11 × 7 grid of coordinates around your chosen lo
 | Air pollution map | Regional US AQI estimates from [CAMS](https://atmosphere.copernicus.eu/) via [Open-Meteo](https://open-meteo.com/en/docs/air-quality-api), interpolated locally over the built-in coastline and city atlas. | Hourly |
 | Weather radar | [RainViewer](https://www.rainviewer.com/api.html) up to four recent radar frames where covered. The timestamp follows the current frame. The map projection is approximate. The full-size map also requests a 77-point [Open-Meteo cloud cover](https://open-meteo.com/en/docs) grid for the selected region while this reading is enabled. Cloud cover is a model estimate. | 15 min for radar, hourly for clouds |
 | Volcanoes | [USGS Volcano Hazards Program](https://volcanoes.usgs.gov/) monitored US volcanoes at elevated alert levels. | Hourly |
+| Parks | [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The [offline atlas](third_party/maps/README.md#parks) supplies simplified outlines and names. Small parks may be missing. No network requests are made for this reading. The pin represents a point in the mapped area and may be far from an entrance. |
 | Ocean buoys | [NOAA NDBC](https://www.ndbc.noaa.gov/) latest nearby marine observations including water temperature, waves, period and wind. When available the closest wave buoy uses a separate spectral swell report. | Hourly |
 | Tides | [NOAA CO-OPS](https://tidesandcurrents.noaa.gov/) next high and low and a 48-hour predicted curve in feet relative to MLLW. Uses the nearest supported gauge within 120 miles. | 6 h |
 | Weather alerts | [US National Weather Service](https://www.weather.gov/documentation/services-web-api) active alerts at the selected point. Severe and extreme reports receive priority. | 10 min |
@@ -201,12 +202,15 @@ The 24-hour clock, Julian date, GPS week, local mean sidereal time, Maidenhead g
 
 ## Privacy and optional inputs
 
-New installs and **Auto** leave 18 readings off. These are AM / FM radio, APRS traffic, Airport weather, Cell towers, Earthquakes, Fire hotspots, Flight restrictions, HAM repeaters, Highway traffic, Internet outages, Lightning, Ocean buoys, Passenger trains, Power plants, Reservoirs, Starlink trains, Weather radio and Weather stations. Use **Settings → Readings** to turn individual features off, including local audio analysis, process names, latency checks and local inference queries. Internet providers receive your IP address. Regional queries can include the selected city coordinates, a bounding box, or the nearest station ID. The HUD uses the configured city and does not request GPS. Turn off readings individually to stop polling. Some pairs share a provider. Turn off both to stop their shared request. Downloaded reports are held in memory except for the existing weather and orbital caches.
+New installs and **Auto** leave 19 readings off. These are AM / FM radio, APRS traffic, Airport weather, Cell towers, Earthquakes, Fire hotspots, Flight restrictions, HAM repeaters, Highway traffic, Internet outages, Lightning, Ocean buoys, Parks, Trains, Power plants, Reservoirs, Starlink trains, Weather radio and Weather stations. Use **Settings → Readings** to turn individual features off, including local audio analysis, process names, latency checks and local inference queries. Internet providers receive your IP address. Regional queries can include the selected city coordinates, a bounding box, or the nearest station ID. The HUD uses the configured city and does not request GPS. Turn off readings individually to stop polling. Some pairs share a provider. Turn off both to stop their shared request. Downloaded reports are held in memory except for the existing weather and orbital caches.
+
+In the Windows map, clicking a marker can send the selected aircraft’s Mode S address to [ADSBdb](https://www.adsbdb.com/) or a ship’s MMSI to [Open Waters](https://openwaters.io/api/ais/). For passenger vessels, the linked public item ID can also be sent to [Wikidata](https://www.wikidata.org/). See [map details](MAP-DETAILS.md) for cache duration, source credits and coverage.
 
 Create a folder named `HUD-sources` beside the EXE to supply your own data. Files are UTF-8 CSV with headers, comma separators and a 4 MiB limit per file. Use decimal degrees and UTC ISO timestamps such as `2026-12-16T15:14:00Z`. Use current timestamps for live inputs. The HUD rejects stale rows and rows too far in the future. Replace the file atomically if another program writes it. Only the first four optional fields are displayed.
 
 | File | Columns |
 | --- | --- |
+| `trains.csv` | `utc,id,name,latitude,longitude,type,speed,course,destination,operator` with a stable ID per run, mph and degrees clockwise from north. See [local trains](MAP-DETAILS.md#local-train-reports). |
 | `repeaters.csv` | `callsign,latitude,longitude,frequency,offset,tone,mode` in MHz, or Hz for both frequency and offset. Signed offsets are supported. |
 | `broadcast.csv` | `name,latitude,longitude,frequency,power,format` |
 | `towers.csv` | `name,latitude,longitude,carrier,technology` |

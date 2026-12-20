@@ -4,6 +4,69 @@
 namespace hud {
 namespace geography {
 using namespace Gdiplus;
+// Local origin is the report position. The caller rotates the nose or bow
+// toward the reported course, including on hover and during a pan.
+inline bool vehicle(Graphics& g,Glyph glyph,Color color){
+    if(glyph==Glyph::Generic)return false;
+    Pen pen(color,1.2f);
+    SolidBrush ink(color);
+    auto shape=[&](std::initializer_list<PointF> points){g.FillPolygon(&ink,points.begin(),int(points.size()));};
+    auto line=[&](int x,int y,int xx,int yy){g.DrawLine(&pen,x,y,xx,yy);};
+    auto hull=[&](){
+        PointF outline[]={{0,-7},{3,-3},{3,6},{-3,6},{-3,-3}};
+        g.DrawPolygon(&pen,outline,5);
+    };
+    switch(glyph){
+    case Glyph::Prop:case Glyph::Twin:case Glyph::Glider:
+        shape({{0,-6},{1,-4},{1,4},{3,5},{3,6},{-3,6},{-3,5},{-1,4},{-1,-4}});
+        if(glyph==Glyph::Glider)line(-8,-1,8,-1);
+        else g.FillRectangle(&ink,-7,-2,14,2);
+        if(glyph==Glyph::Twin)for(int side:{-3,3})line(side,-4,side,2);
+        if(glyph==Glyph::Prop)line(-2,-5,2,-5);
+        break;
+    case Glyph::Fighter:
+        shape({{0,-8},{2,-1},{6,4},{2,3},{3,6},{-3,6},{-2,3},{-6,4},{-2,-1}});
+        break;
+    case Glyph::Jet:case Glyph::Airliner:
+        shape({{0,-8},{1,-6},{1,-2},{7,2},{7,3},{1,1},{1,4},{3,6},{3,7},{0,6},{-3,7},{-3,6},{-1,4},{-1,1},{-7,3},{-7,2},{-1,-2},{-1,-6}});
+        if(glyph==Glyph::Airliner)for(int side:{-4,4})g.FillRectangle(&ink,side-1,-2,2,4);
+        break;
+    case Glyph::Rotor:
+        g.FillEllipse(&ink,-2,-6,4,8);
+        line(0,1,0,7);line(-2,6,2,6);
+        line(-5,-5,5,2);line(-5,2,5,-5);
+        break;
+    case Glyph::Tanker:case Glyph::Cargo:case Glyph::Cruise:case Glyph::Ferry:
+        hull();
+        if(glyph==Glyph::Tanker){
+            for(int y:{-3,1})g.FillEllipse(&ink,-1,y,2,2);
+            line(-2,5,2,5);
+        }else if(glyph==Glyph::Cruise){
+            g.FillRectangle(&ink,-1,-4,2,9);line(-3,-2,3,-2);line(-3,4,3,4);
+        }else if(glyph==Glyph::Cargo){
+            for(int y:{-2,1,4})line(-3,y,3,y);
+        }else g.FillRectangle(&ink,-2,-2,4,5);
+        break;
+    case Glyph::Sail:
+        shape({{0,-7},{0,4},{-5,4}});shape({{1,-4},{4,3},{1,3}});line(-4,6,4,6);break;
+    case Glyph::Fishing:case Glyph::Tug:
+        shape({{0,-6},{3,-2},{3,4},{-3,4},{-3,-2}});
+        if(glyph==Glyph::Fishing){line(-5,6,0,0);line(5,6,0,0);}
+        else line(-4,6,4,6);
+        break;
+    case Glyph::Yacht:case Glyph::Patrol:
+        shape({{0,-7},{3,4},{0,2},{-3,4}});
+        if(glyph==Glyph::Patrol)line(-3,6,3,6);
+        break;
+    case Glyph::Train:
+        shape({{0,-7},{3,-4},{3,-2},{-3,-2},{-3,-4}});
+        for(int y:{0,4})g.FillRectangle(&ink,-2,y,4,3);
+        break;
+    default:return false;
+    }
+    return true;
+}
+
 // Labels use the same geographic anchor at every scale. Leave existing
 // city and contact labels alone, and never turn a region into a point marker.
 template<class Clear>

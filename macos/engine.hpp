@@ -30,6 +30,7 @@ struct Engine {
     std::future<LaunchFeed> launchTask;
     std::future<AircraftFeed> airTask;
     std::future<MarineFeed> marineTask;
+    CruiseService liners;
     std::future<SatelliteSky> satelliteTask;
     std::future<wstring> ipTask;
     Tick nextFlight=0;
@@ -92,7 +93,9 @@ struct Engine {
         }
         auto& sea=model.marine;
         sea.select(c.place,c.hideStationary);
-        if(ready(marineTask))sea.accept(marineTask.get(),marinePlace,now);
+        bool received=ready(marineTask);
+        if(received)sea.accept(marineTask.get(),marinePlace,now);
+        liners.update(sea,now,wants(Marine),received && marinePlace.lat==sea.center.lat && marinePlace.lon==sea.center.lon,mapFeedLimit);
         if(!marineTask.valid() && sea.due(now,wants(Marine),c.fullMap)){
             marinePlace=c.place;
             marineTask=std::async(std::launch::async,fetchMarine,c.place);
