@@ -12,7 +12,7 @@ Choose a location and the readings you care about. Each feed has its own update 
 
 Windows 10 and 11 x64 · macOS 13 or later on Apple silicon and Intel. See the [Mac setup guide](macos/README.md) for first launch, Settings and supported readings.
 
-[Quick start](#start-here) · [Skins](#choose-a-skin) · [Screensaver](#screensaver) · [Energy](#energy) · [Stations and stars](#space-stations-and-star-chart) · [Planets](#planets) · [Juno dashboard](#juno-dashboard) · [Deep Space Network](#deep-space-network) · [Run at startup](#run-at-startup) · [Temperatures and fans](#temperatures-and-fans) · [Network adapter](#network-adapter) · [Now playing](#now-playing) · [Flight grid](#flight-grid) · [Marine traffic](#marine-traffic) · [Satellite grid](#satellite-grid) · [Nearby launches](#nearby-launches) · [System info](#system-info) · [Language and units](#language-and-temperature-units) · [Readings](#readings) · [Weather](#weather) · [Build from source](#build-from-source) · [Troubleshooting](#troubleshooting) · [Sources and credits](#sources-and-credits)
+[Quick start](#start-here) · [Windowed map](#windowed-map-on-windows) · [Skins](#choose-a-skin) · [Screensaver](#screensaver) · [Energy](#energy) · [Stations and stars](#space-stations-and-star-chart) · [Planets](#planets) · [Juno dashboard](#juno-dashboard) · [Deep Space Network](#deep-space-network) · [Run at startup](#run-at-startup) · [Temperatures and fans](#temperatures-and-fans) · [Network adapter](#network-adapter) · [Now playing](#now-playing) · [Flight grid](#flight-grid) · [Marine traffic](#marine-traffic) · [Satellite grid](#satellite-grid) · [Nearby launches](#nearby-launches) · [System info](#system-info) · [Language and units](#language-and-temperature-units) · [Readings](#readings) · [Weather](#weather) · [Build from source](#build-from-source) · [Troubleshooting](#troubleshooting) · [Sources and credits](#sources-and-credits)
 
 | Upcoming rocket launch | Processor and network activity |
 | :---: | :---: |
@@ -22,7 +22,25 @@ Windows 10 and 11 x64 · macOS 13 or later on Apple silicon and Intel. See the [
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.22.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.22.0)** brings NORAD@home to Mac with a native Settings window, searchable readings and Full size map on the desktop and in the in-app screen saver. [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.23.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.23.0)** adds an interactive map. Drag to explore, scroll to zoom and click an aircraft or ship to follow its details. [Preview Windowed mode](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
+
+The [Mac download](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.22.0) remains at v1.22.0 with the desktop widget and in-app screen saver.
+
+## Windowed map on Windows
+
+Turn on **Windowed mode** at the top of **Settings** to replace the desktop widget with a resizable map. Clicking the tray icon or launching the app restores the window size, position, expanded categories and density. Turn the switch off to return to the desktop. For a temporary look, right-click the tray icon and choose **Map window**. Both ways work with **Full size map** switched off.
+
+- The window starts at a 50-mile radius around your chosen city. Scroll over the map to zoom from 1 to 2,000 miles. Very wide windows stop earlier to keep the map inside its projection. Only the widget and screen saver run automatic tours.
+- Hold the left mouse button and drag to explore. The projection adjusts as you move. Release to bring the details into focus. The center coordinates become the search location for enabled feeds. Moving the map or enabling a reading checks whether its data is old enough to refresh. Click the location at the top right or press **Ctrl+Home** to return to your saved city at a 50-mile radius. Panning leaves your widget and screen saver location unchanged.
+- **Density** sets the number of nearby objects to show per reading. It starts at 40 and goes up to 512. A higher setting can widen the next aircraft search. Coverage and available reports vary by source. Crowded markers become small clickable dots.
+- Expand a category to see its readings. Click a name to isolate that layer and enable it if needed. **Overview** shows the enabled geographic layers together. Planets, Juno and Orbitals stay in the widget and screen saver.
+- Hover to highlight a marker without covering its normal label. Click to mark the object with a white circle and name tag and pin its details as reports update. Dragging keeps the selection. **Cached** identifies the last report if the selected object leaves feed coverage. Click empty map space or press **Esc** to clear the selection.
+- Aircraft, ships and cruise ships leave fading trails as new positions arrive. The window keeps up to 48 fixes per track in memory, covering up to 12 minutes for aircraft and 45 minutes for vessels.
+- With **APRS traffic** enabled, new comments appear briefly beside their stations after the initial refresh. Click the icon to read the full message. Repeated beacons with identical text stay quiet.
+- A small clock beside a switch means the reading is waiting for new data. Hover over the clock to see the estimated time until the next check. **Queued** means the check is due and waiting for a slot. A spinning arc means a request is in progress. Both disappear once the data arrives.
+- The window uses a dedicated monochrome interface and the Default map palette. Skin choices in Settings still apply to the desktop and screen saver.
+- The switches and **Mode** presets affect the widget, map and screen saver together. The sidebar lists only readings that can appear on the map.
+- **File → Settings** opens the separate settings window. **Ctrl+B** hides or shows the sidebar. Closing the window in Windowed mode leaves the app in the tray. **File → Quit** exits it.
 
 ## Choose what rotates
 
@@ -134,12 +152,12 @@ This release uses an ad hoc signature and has no Apple notarization. If macOS bl
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
-**Verify your download.** The Windows package from [GitHub v1.22.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.22.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
+**Verify your download.** The Windows package from [GitHub v1.23.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.23.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
 
 | File | SHA-256 |
 | --- | --- |
-| `norad-at-home.zip` | `37ef5e9362c04ba12a431ad2866506381d150da04a1d5030e853ee890aef0191` |
-| `norad-at-home.exe` and `NORAD@home.scr` | `d4a55d452094e26b21dfe43098bb8808c7b7c4e5987f3ed1dc0ff3817933f344` |
+| `norad-at-home.zip` | `e4f83e2c94a10eb5452db5bfcbd269dc3eb5cc551fdc878c2ac1fc6e2ad06478` |
+| `norad-at-home.exe` and `NORAD@home.scr` | `54509af27e0d3e8683cea04e56eec1da637dab875ddfdf48f2fa20e61303b70f` |
 
 1. Extract the ZIP into a folder you can write to. Keep the two programs and the `Skins` folder together. If you downloaded source code, [build it first](#build-from-source).
 2. Double-click the executable. There is no installer. Look in the **upper-left corner of your desktop**. Minimize any windows covering it.

@@ -244,6 +244,7 @@ bool parseSkin(const std::string& json,Skin& skin);
 
 // Compact panels keep their original limit. Only the full map is adjustable.
 constexpr size_t mapHighlightLimit=8, mapFeedLimit=64;
+constexpr int defaultDensity=40, maxDensity=512;
 struct Config {
     size_t skin=Skin::Default;
     const Skin* theme() const {return skin && skin<skins().size()?&skins()[skin]:nullptr;}
@@ -284,6 +285,18 @@ struct Config {
     int columns=1, rows=1;
     int switchSeconds=defaultSwitchSeconds;
     bool shuffle=true, animate=true, fahrenheit=false, fullMap=false;
+#ifndef __APPLE__
+    bool windowed=false,windowMaximized=false;
+    int windowWidth=1400,windowHeight=866; // Device-independent pixels, excluding maximization.
+#endif
+    int windowDensity=defaultDensity;
+    // Offsets are relative to the saved monitor's usable area, in DIPs.
+    wstring windowDisplay;
+    int windowLeft=0,windowTop=0;
+    unsigned windowGroups=0;
+    // Only copies sent to the interactive map and its feed workers use these flags.
+    bool browsingMap=false,mapPanned=false;
+    size_t extraCapacity()const{return browsingMap?maxDensity:0;}
     int mapHighlights=int(mapHighlightLimit);
     size_t mapStopLimit() const {return size_t(std::clamp(mapHighlights,1,int(mapFeedLimit)));}
     bool spaceXOnly=false, hideEmptyLaunches=true;
@@ -364,7 +377,8 @@ struct AircraftFeed {
     vector<Flight> alternatePlanes{},alternateMap{};
     void swapFilter(){planes.swap(alternatePlanes);mapPlanes.swap(alternateMap);}
 };
-AircraftFeed parseAircraft(const std::string& body,bool regional=false);
+AircraftFeed parseAircraft(const std::string& body,bool regional=false,int density=0);
+AircraftFeed fetchMapAircraft(Place center,bool regional,int density);
 AircraftFeed fetchAircraft(Place center,bool regional=false);
 // Reserve an anonymous ADS-B request, or record a provider cooldown.
 // Returns the number of seconds to wait (zero means reserved).
@@ -404,7 +418,7 @@ struct MarineFeed {
     bool ok=false;
     unsigned retrySeconds=0;
     vector<Vessel> mapShips{},mapMoving{};
-    void include(const Vessel& ship);
+    void include(const Vessel& ship,size_t capacity=mapFeedLimit);
 };
 struct MarineGrid {
     static constexpr int radius=50;
@@ -424,7 +438,8 @@ struct MarineGrid {
     const wchar_t* status(Tick now) const;
 };
 vector<wstring> marineQueries(const Place& center);
-MarineFeed parseMarine(const std::string& body,const Place& center,Tick utc);
+MarineFeed parseMarine(const std::string& body,const Place& center,Tick utc,size_t capacity=mapFeedLimit);
+MarineFeed fetchMapMarine(Place center,size_t capacity);
 MarineFeed fetchMarine(Place center);
 
 struct Satellite {
@@ -462,6 +477,7 @@ class OrbitCatalog {
     std::unique_ptr<Impl> impl;
 public:
     static constexpr Tick interval=6*3600, expiry=3*86400;
+    size_t markerLimit=mapFeedLimit;
     explicit OrbitCatalog(std::string (*fetch)()=fetchOrbits);
     ~OrbitCatalog();
     size_t load(const std::string& csv);
@@ -678,7 +694,7 @@ struct Instrument {
         return warning || (!points.empty() && links.empty() && points[pick(utc)].cautionUntil>utc);
     }
     void add(wstring key,wstring value,wstring unit=L"");
-    void nearby(const Place& p,Contact entry,size_t limit=10,double range=100);
+    void nearby(const Place& p,Contact entry,size_t limit=10,double range=100,size_t capacity=0);
     size_t highlightCount() const {
         return kind==Map || kind==World?std::min(points.size(),mapHighlightLimit):points.size();
     }

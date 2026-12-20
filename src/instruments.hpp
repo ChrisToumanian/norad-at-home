@@ -13,6 +13,9 @@ void recordReceipt(std::wstring_view host,std::wstring_view path,size_t bytes);
 wstring fromBytes(string_view s);
 wstring remaining(Tick t,Tick utc);
 double bearingTo(const Place& p,double lat,double lon);
+std::pair<double,double> coordinatesAtOffset(const Place& origin,double east,double north);
+Place offsetPlace(const Place& origin,double east,double north);
+void relocateReport(const Place& from,const Place& to,double& miles,double& bearing);
 vector<string> columns(string_view s,char sep=',');
 string tile(char tag,const Place& p={});
 const vector<vector<POINT>>& continents();
@@ -127,7 +130,7 @@ struct EnergyMeter {
     void update(Series& out,const Config& c,Tick utc,double cpu,double gpu,double wall);
 };
 double shellyWatts(const string& json);
-Instrument powerPlants(const Place& place);
+Instrument powerPlants(const Place& place,size_t capacity=0);
 struct FlightArea {
     struct Window { Tick start,end; };
     struct Point { float east,north; }; // Miles from the configured location.
@@ -175,6 +178,7 @@ struct Instruments {
     struct Task {
         std::future<Series> work;
         Metric feed=Count;
+        Place origin;
         unsigned revision=0;
     };
     std::array<Task,2> tasks;
@@ -185,6 +189,12 @@ struct Instruments {
     std::array<wstring,EndMetric> notices{};
     std::array<wstring,EndMetric> seen{};
     Place place;
+    bool panned=false;
+    ReadingSet mapFeeds,waitingForArea,loadingLayers,failedRequests;
+    std::array<std::pair<double,double>,EndMetric> requestCenters{};
+    ReadingSet waitingOnMap(const Config& c)const;
+    std::array<Tick,EndMetric> lastRequest{};
+    void refreshMapFeeds(const Config& c,Tick utc,bool moved);
     unsigned revision=0,filters=0;
     Metric requested=Count,last=Count;
     Tick requestedUntil=0,now=0,priorityAt=0,soundAt=0,clockAt=0;

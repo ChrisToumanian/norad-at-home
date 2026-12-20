@@ -50,7 +50,8 @@ vector<wstring> marineQueries(const Place& p){
     return requests;
 }
 
-void MarineFeed::include(const Vessel& ship){
+void MarineFeed::include(const Vessel& ship,size_t capacity){
+    capacity=std::clamp<size_t>(capacity,1,maxDensity);
     auto insert=[&](vector<Vessel>& list,size_t limit){
         if(list.size()==limit && ship.miles>=list.back().miles)return;
         for(auto& other:list)if(other.mmsi==ship.mmsi)return;
@@ -59,9 +60,9 @@ void MarineFeed::include(const Vessel& ship){
         list.insert(pos,ship);
         if(list.size()>limit)list.pop_back();
     };
-    insert(nearest,MarineGrid::limit);insert(mapShips,mapFeedLimit);
+    insert(nearest,MarineGrid::limit);insert(mapShips,capacity);
     if(!ship.stationary && ship.speed>=1){
-        insert(moving,MarineGrid::limit);insert(mapMoving,mapFeedLimit);
+        insert(moving,MarineGrid::limit);insert(mapMoving,capacity);
     }
 }
 

@@ -97,7 +97,7 @@ void EnergyMeter::update(Series& out,const Config& c,Tick utc,double cpu,double 
     if(c.on(PowerCost) && c.energyRate>0)summary(out[PowerCost],true);
 }
 
-Instrument powerPlants(const Place& p){
+Instrument powerPlants(const Place& p,size_t capacity){
     Instrument v;
 #ifdef __APPLE__
     if(!p.valid())return v;
@@ -124,7 +124,7 @@ Instrument powerPlants(const Place& p){
         pt.subtitle=fuel<std::size(fuels)?fuels[fuel]:L"Other";
         pt.fields={{L"FUEL",pt.subtitle,L""},{L"CAPACITY",format(L"%.1f",pos[2]),L"MW"},
                    {L"CATALOG",L"WRI 2021",L""}};
-        v.nearby(p,std::move(pt),10,250);
+        v.nearby(p,std::move(pt),10,250,capacity);
     }
     return v;
 }

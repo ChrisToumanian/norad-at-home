@@ -206,7 +206,7 @@ Instrument aprsPositions(string_view data,const Config& c,Tick utc){
     for(auto& [call,pt]:stations){
         auto message=messages.find(call);
         if(message!=messages.end())pt.aprs=message->second;
-        card.nearby(c.place,std::move(pt),10,500);
+        card.nearby(c.place,std::move(pt),10,500,c.extraCapacity());
     }
     return card;
 }

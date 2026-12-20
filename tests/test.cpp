@@ -1,5 +1,6 @@
 #include "instruments.hpp"
 #include "screensaver.hpp"
+#include "map-window.hpp"
 #include "windows-saver.hpp"
 #include <objidl.h>
 #include <shlobj.h>
@@ -1251,6 +1252,238 @@ static int testSaver(){
     return 0;
 }
 
+static int testMapWindow(){
+    MapWindow map;
+    Config source;
+    CHECK(!source.windowed && !source.fullMap && source.windowDensity==40);
+    CHECK(source.windowDisplay.empty() && !source.windowGroups);
+    CHECK(MapWindow::estimate(source,1090,1000)==L"Next check  ~1:30");
+    CHECK(MapWindow::estimate(source,1000,1000)==L"Queued");
+    CHECK(MapWindow::estimate(source,4661,1000)==L"Next check  ~1:01:01");
+    Place origin{L"Pacific",30,179.98};
+    auto across=offsetPlace(origin,15,0);
+    CHECK(across.valid() && across.lon<0 && std::abs(distanceMiles(origin.lat,origin.lon,across.lat,across.lon)-15)<.001);
+    double range=15,course=90;
+    relocateReport(origin,across,range,course);
+    CHECK(range<.001);
+    CHECK(offsetPlace({L"Arctic",89.99,120},5,15).valid());
+    source.setAllReadings(true);
+    source.skin=Skin::Jet;source.color=RGB(22,200,251);
+    // A regular cruise interval and a quiet flight feed can both span
+    // five minutes. Keep real movements, ignore repeats and reject jumps.
+    for(auto id:{Aircraft,Marine,CruiseShips}){
+        FullMapView::Target t{};
+        t.type=id;t.item.trackId=17;t.heading=90;t.item.speedKt=id==Aircraft?120:12;
+        for(int i=0;i<3;++i){
+            t.item.utc=10000+i*300;t.east=i*(id==Aircraft?10.:1.);
+            t.record(1000+300000*i,t.item.utc,true,true);
+            t.record(1000+300000*i,t.item.utc,true,true);
+        }
+        t.interpolate(680000);
+        CHECK(t.trail.size()==3 && t.segment==2 && t.plotted.east==t.east);
+        t.east+=200;t.item.utc+=10;t.record(690000,t.item.utc,true,true);
+        CHECK(t.trail.size()==1);
+    }
+    auto active=map.selection(source);
+    CHECK(active.skin==Skin::Default && active.color==orange && source.skin==Skin::Jet);
+    CHECK(active.fullMap && active.browsingMap && !source.browsingMap && !source.fullMap && source.on(Cpu));
+    for(int i=0;i<ReadingEnd;++i){
+        auto id=Metric(i);
+        if(id==Count || id==EndMetric)continue;
+        CHECK(active.readingOn(id)==(id==LaunchBar || (mapSource(id) && !FullMapView::isScene(id))));
+    }
+    CHECK(active.launches && !active.on(Planets) && !active.on(Juno) && !active.on(Orbitals));
+    {
+        Instruments board;
+        Config radio=active;
+        radio.setAllReadings(false);radio.setReading(Aprs,true);
+        board.lastRequest[Aprs]=1000;board.due[Aprs]=1300;board.now=1010;
+        board.requestCenters[Aprs]={radio.place.lat,radio.place.lon};
+        board.refreshMapFeeds(radio,1010,false);
+        CHECK(board.due[Aprs]==1300 && !board.waitingOnMap(radio)[Aprs]);
+        radio.place=across;
+        board.refreshMapFeeds(radio,1020,true);
+        CHECK(board.due[Aprs]==1060 && board.waitingOnMap(radio)[Aprs]);
+        board.refreshMapFeeds(radio,1040,true);
+        CHECK(board.due[Aprs]==1060);
+        board.mapFeeds.reset();board.due[Aprs]=1300;
+        board.requestCenters[Aprs]={radio.place.lat,radio.place.lon};
+        board.refreshMapFeeds(radio,1150,false);
+        CHECK(board.due[Aprs]<=1150);
+    }
+    CHECK(active.on(CrewStations) && active.on(Satellites) && !active.on(Clock));
+    CHECK(source.on(Planets) && source.on(Orbitals));
+    map.focus=Aircraft;
+    active=map.selection(source);
+    CHECK(active.on(Aircraft) && !active.on(Marine) && !active.launches && source.on(Marine));
+    // Exercise the actual offscreen renderer at odd sizes and on a resize.
+    auto frame=std::make_unique<SaverFrame>();
+    frame->survey.windowed=true;
+    frame->survey.manual.layer=Aircraft;
+    Model model;
+    model.air.select(source.place,false);
+    model.air.feed.ok=true;
+    Flight plane;plane.call=L"TEST";plane.miles=16;plane.bearing=28;plane.address=4242;
+    model.air.feed.planes.push_back(plane);
+    model.air.stamp=utcSeconds();
+    for(auto size:{std::pair{1031,615},std::pair{552,427}}){
+        CHECK(frame->render(model,active,size.first,size.second,model.air.stamp,GetTickCount64()));
+        const auto& v=frame->survey;
+        CHECK(frame->width==size.first && frame->height==size.second && frame->mapType==Aircraft);
+        CHECK(!v.bars && v.top<12 && v.mapHeight>size.second-25);
+        CHECK(v.left+v.mapWidth+(v.sideWidth+v.sideGap)*v.unit<=size.first);
+        CHECK(frame->pixels.size()==size_t(size.first)*size.second);
+        auto border=v.top*frame->width+v.left;
+        CHECK((frame->pixels[border]&0xffffff)==0x4a4a4c);
+        CHECK((frame->pixels[border+v.mapWidth-1]&0xffffff)==0x4a4a4c);
+        CHECK((frame->pixels[border+frame->width+1]&0xffffff)!=0x4a4a4c);
+        const auto& preview=frame->picks;
+        CHECK(preview.band>0 && preview.underlay.size()==size_t(preview.band)*2*v.mapWidth);
+        CHECK(preview.vicinity && preview.vicinity->range>=3*v.radius);
+        CHECK(preview.vicinity->pixels.size()<=1800000 && preview.lat==active.place.lat);
+    }
+    auto& v=frame->survey;
+    CHECK(v.radius==50 && !v.current() && !v.moving && frame->picks.marks.size()==1);
+    auto mark=frame->picks.marks.front();
+    auto hit=frame->picks.nearest(mark.x+1,mark.y-1,9);
+    CHECK(hit && hit->key.track==4242 && !frame->picks.nearest(0,0,10));
+    v.manual.selected=hit->key;
+    v.manual.layer=Count;
+    // Reorder the reports and change the callsign. The address, not
+    // the list index, identifies the pinned plane.
+    model.air.feed.planes[0].call=L"UPDATED";
+    for(unsigned i=0;i<25;i++){
+        plane.address=100+i;plane.miles=3+i*.3;plane.bearing=i*14;
+        model.air.feed.planes.push_back(plane);
+    }
+    auto now=GetTickCount64();
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now));
+    CHECK(v.current() && v.current()->item.name==L"UPDATED" && frame->picks.marks.size()==26);
+    auto home=active.place;
+    active.place=offsetPlace(home,9,-6);
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now+100));
+    CHECK(v.current() && v.current()->item.trackId==4242 && !v.current()->cachedPin);
+    model.air.feed.ok=false;
+    active.place=offsetPlace(home,85,20);
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now+200));
+    CHECK(v.current() && v.current()->cachedPin && v.current()->item.trackId==4242);
+    model.air.feed.ok=true;active.place=home;
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now+300));
+    CHECK(v.current() && !v.current()->cachedPin && v.current()->item.trackId==4242);
+    v.advance(now+300000);
+    CHECK(v.radius==50 && !v.moving && v.current() && v.current()->item.trackId==4242);
+    v.manual.zoom(1);v.advance(now+310000);
+    CHECK(v.radius==40 && v.current() && !v.moving);
+    v.manual.zoom(-100);v.advance(now+320000);
+    CHECK(v.radius==2000 && v.worldFade()==0 && !v.globeActive);
+    CHECK(ManualMap::limit(3000,1000)==2000 && ManualMap::limit(8000,1000)<2000);
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now+320000));
+    CHECK(v.radius==2000 && !v.globeActive && !v.moving && v.worldFade()==0);
+    v.manual.zoom(200);v.advance(now+330000);CHECK(v.radius==1);
+    v.manual={};
+    v.advance(now+340000);
+    CHECK(!v.current() && v.radius==50 && v.featured==Count && v.visible==26);
+    // A dense snapshot can be thinned and expanded again without a fetch.
+    for(unsigned i=0;i<550;i++){
+        plane.address=1000+i;plane.miles=5+.01*i;plane.bearing=i*137%360;
+        model.air.feed.planes.push_back(plane);
+    }
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now));
+    CHECK(frame->picks.marks.size()==40);
+    auto geography=frame->picks.vicinity;
+    active.windowDensity=512;
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now));
+    CHECK(frame->picks.marks.size()==512 && v.visible==512);
+    CHECK(frame->picks.vicinity==geography);
+    active.place=offsetPlace(source.place,128,0);
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now));
+    CHECK(frame->picks.marks.empty() && v.radius==50 && !v.moving);
+    CHECK(frame->picks.vicinity!=geography && !frame->picks.neighbors.empty());
+    source.setReading(Aircraft,false);
+    active=map.selection(source);
+    CHECK(!active.on(Aircraft) && active.on(Marine));
+    source.setAllReadings(false);
+    active=map.selection(source);
+    CHECK(active.fullMap && !active.anyReading());
+    CHECK(frame->render(model,active,801,442,utcSeconds(),GetTickCount64()));
+    CHECK(frame->mapType==Count && frame->survey.targets.empty());
+    // Identical names still select the correct fixed site after a pan.
+    active.setReading(Repeater,true);
+    auto& sites=model.instruments[Repeater];sites.kind=Instrument::Map;
+    Contact site;site.name=L"Tower";site.bearing=90;site.miles=10;
+    sites.points.push_back(site);site.miles=12;sites.points.push_back(site);
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now));
+    CHECK(frame->picks.marks.size()==2);
+    v.manual.selected=frame->picks.marks.back().key;
+    auto prior=active.place;active.place=offsetPlace(prior,6,2);
+    for(auto& p:sites.points)relocateReport(prior,active.place,p.miles,p.bearing);
+    CHECK(frame->render(model,active,1101,650,model.air.stamp,now+1000));
+    CHECK(v.current() && !v.current()->cachedPin && v.current()->item.miles==sites.points.back().miles);
+    return 0;
+}
+
+static int testMapComments(){
+    auto frame=std::make_unique<SaverFrame>();
+    auto& v=frame->survey;
+    v.windowed=true;
+    // Keep these fixtures near the bottom edge to exercise card placement.
+    v.manual.miles=20;
+    Model model;
+    Config config;
+    config.setAllReadings(false);
+    config.setReading(Aprs,true);
+    config.fullMap=true;
+    auto& feed=model.instruments[Aprs];
+    feed.kind=Instrument::Map;
+    Tick now=1000000,utc=utcSeconds();
+    auto report=[](wstring name,Tick time,double miles,double bearing,wstring text){
+        Contact p;
+        p.name=name;p.utc=time;p.miles=miles;p.bearing=bearing;
+        p.aprs=std::make_shared<AprsReport>(AprsReport::World,text);
+        return p;
+    };
+    feed.points={report(L"TEST-1",utc-30,12,308,L"Monitoring")};
+    auto render=[&]{
+        feed.stamp=utc;
+        return frame->render(model,config,1100,630,utc,now);
+    };
+    CHECK(render() && v.comments.empty());
+    now+=300000;utc+=300;
+    // A new position with the same comment stays quiet. Another station
+    // first appearing with old data shouldn't announce itself either.
+    feed.points[0]=report(L"TEST-1",utc-10,11,310,L"Monitoring");
+    feed.mapExtras={report(L"TEST-2",utc-430,16,165,L"Old report")};
+    CHECK(render() && v.comments.empty());
+    now+=300000;utc+=300;
+    feed.points[0]=report(L"TEST-1",utc-22,11,310,L"Field station online. Listening on 146.520 MHz.");
+    feed.mapExtras={report(L"TEST-2",utc-9,16,165,L"Checking in from the south trailhead."),
+                    report(L"TEST-3",utc-8,32,180,L"Outside view"),
+                    report(L"TEST-4",utc-7,10,90,L"    ")};
+    CHECK(render() && v.comments.size()==2 && !v.current() && v.radius==20);
+    for(const auto& card:v.comments){
+        const auto& station=v.targets[card.target];
+        auto y=v.mapHeight*.5*(1-station.plotted.north/v.radius);
+        if(station.item.name==L"TEST-1")CHECK(card.top>y);
+        else CHECK(station.item.name==L"TEST-2" && card.top+card.height<y);
+    }
+    const auto opened=now;
+    now+=1000;
+    feed.mapExtras.push_back(report(L"TEST-5",utc-6,11.1,311,L"Queued nearby"));
+    CHECK(render() && v.comments.size()==2 && v.comments[0].opened==opened);
+    now=opened+12000;
+    CHECK(render() && v.comments.size()==1 && v.targets[v.comments[0].target].item.name==L"TEST-5");
+    auto pixels=frame->pixels;
+    now+=12000;
+    CHECK(render() && v.comments.empty() && pixels!=frame->pixels);
+    feed.points[0].utc=utc;
+    CHECK(render() && v.comments.empty());
+    config.setReading(Aprs,false);
+    CHECK(render() && v.stationNotes.empty() && v.comments.empty());
+    config.setReading(Aprs,true);
+    CHECK(render() && v.comments.empty());
+    return 0;
+}
+
 static int testHiddenSettings(){
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_BAR_CLASSES|ICC_STANDARD_CLASSES};
     CHECK(InitCommonControlsEx(&cc));
@@ -1313,6 +1546,12 @@ static int testHiddenSettings(){
         CHECK(!config.useUtc);
         auto map=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Full size map");
         CHECK(map && !config.fullMap);
+        auto windowed=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Windowed mode");
+        CHECK(windowed && !dialog.checked(GetDlgCtrlID(windowed)));
+        SendMessageW(windowed,BM_CLICK,0,0);
+        CHECK(config.windowed && !config.fullMap && dialog.checked(GetDlgCtrlID(windowed)));
+        SendMessageW(windowed,BM_CLICK,0,0);
+        CHECK(!config.windowed && !config.fullMap);
         auto count=FindWindowExW(dialog.window,nullptr,L"EDIT",nullptr);
         RECT field{},mapRect{};
         CHECK(count && (GetWindowLongPtrW(count,GWL_STYLE)&ES_NUMBER));
@@ -1812,6 +2051,10 @@ static int testFlightGrid(){
             {"lat":35,"lon":139,"seen_pos":1,"dir":0,"dst":1,"flight":"TKRX","dbFlags":2},
             {"lat":35,"lon":139,"seen_pos":1,"dir":0,"dst":14,"flight":"NOAA43"}]})";
         auto priority=parseAircraft(busy,true);
+        auto dense=parseAircraft(busy,true,512);
+        CHECK(dense.mapPlanes.size()==75 && dense.planes.size()==8);
+        auto farPlane=R"({"ac":[{"lat":35,"lon":139,"seen_pos":1,"dir":45,"dst":165,"flight":"FAR"}]})";
+        CHECK(parseAircraft(farPlane,true,40).mapPlanes.empty() && parseAircraft(farPlane,true,512).mapPlanes.size()==1);
         // Filtering works before the highlight and map limits, even when
         // toggled while a request is in flight. No refresh is required.
         {
@@ -3232,6 +3475,9 @@ static int testGrid(){
 int main(int argc,char** argv){
     Gdiplus::GdiplusStartupInput in;ULONG_PTR token;
     CHECK(Gdiplus::GdiplusStartup(&token,&in,nullptr)==Gdiplus::Ok);
+    CHECK(testMapWindow()==0);
+    CHECK(testMapComments()==0);
+    std::cout<<"Manual zoom, selection, windowed layers and APRS comment cards passed."<<std::endl;
     CHECK(testHiddenSettings()==0);
     CHECK(testSkins()==0);
     std::cout<<"Skin parsing, map overlays, independent side cells and rendering passed."<<std::endl;
@@ -3462,11 +3708,17 @@ int main(int argc,char** argv){
     }
     std::cout<<"Seven languages, independent captions and persisted preferences passed."<<std::endl;
     c.scale=150;c.mask|=bit(Audio);c.shuffle=false;c.place.name=L"東京";c.color=RGB(62,194,235);c.switchSeconds=120;
-    c.columns=10;c.rows=3;
+    c.columns=10;c.rows=3;c.windowed=true;
+    c.windowMaximized=true;c.windowWidth=997;c.windowHeight=701;c.windowDensity=320;
+    c.windowDisplay=L"Display 2";c.windowLeft=152;c.windowTop=54;
+    c.windowGroups=(1u<<TrafficMode)|(1u<<EnergyMode);
     CHECK(saveConfig(path,c));
     Config read;
     CHECK(loadConfig(path,read));
-    CHECK(read.columns==10 && read.rows==3);
+    CHECK(read.columns==10 && read.rows==3 && read.windowed);
+    CHECK(read.windowMaximized && read.windowWidth==997 && read.windowHeight==701 && read.windowDensity==320);
+    CHECK(read.windowDisplay==c.windowDisplay && read.windowLeft==152 && read.windowTop==54);
+    CHECK(read.windowGroups==c.windowGroups);
     CHECK(read.launches && read.spaceXOnly && read.launchRadius==750 && !read.hideEmptyLaunches);
     CHECK(read.scale==150 && read.on(Audio) && !read.shuffle && read.place.name==L"東京" && read.color==c.color);
     CHECK(read.switchSeconds==120);

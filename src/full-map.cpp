@@ -77,11 +77,13 @@ void FullMapView::Target::start(Tick now,Tick utc){
     }
 }
 
-void FullMapView::Target::record(Tick now,Tick utc,bool active){
+// At harbor speeds several minutes of observations can still fit under
+// the ship icon. Keep longer histories on the manual map, in RAM only.
+static Tick historySeconds(Metric id){return id==Aircraft?12*60:45*60;}
+void FullMapView::Target::record(Tick now,Tick utc,bool active,bool watching){
     if(!item.trackId || !item.utc)return;
-    // Keep a last observation through a normal five-minute polling gap.
-    // Wake strength still decays after 50 seconds. Long gaps break the path.
-    const Tick lifetime=type==Aircraft?flightHistory:300;
+    watching=watching && (type==Aircraft || type==Marine || type==CruiseShips);
+    const Tick lifetime=watching?historySeconds(type):type==Aircraft?flightHistory:300;
     while(!trail.empty() && trail.front().stamp+lifetime<utc)trail.erase(trail.begin());
     if(trail.empty()){buffered=0;segment=0;plotted={east,north,item.utc,heading};}
     if(item.utc+lifetime<utc || (!trail.empty() && item.utc<=trail.back().stamp))return;
@@ -90,9 +92,12 @@ void FullMapView::Target::record(Tick now,Tick utc,bool active){
         double gap=std::hypot(east-last.east,north-last.north);
         if(gap<.001)return;
         Tick dt=item.utc-last.stamp;
-        if(dt>(type==Aircraft?30:180) || gap>.05+dt*(type==Aircraft?.36:.04))trail.clear();
+        // Cruise reports arrive about five minutes apart, often with
+        // different AIS ages. Break the line on long gaps or jumps.
+        Tick maximum=watching?(type==CruiseShips?900:360):(type==Aircraft?30:180);
+        if(dt>maximum || gap>.05+dt*(type==Aircraft?.36:.04))trail.clear();
     }
-    if(trail.size()>=8)trail.erase(trail.begin());
+    if(trail.size()>=(watching?48u:8u))trail.erase(trail.begin());
     // Add the unplayed fraction so an update never jumps to the end of
     // the previous segment. A late report cannot invent a path across a gap.
     double pending=remaining(now);
@@ -149,9 +154,48 @@ void FullMapView::prepareRoutes(){
 }
 
 void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now){
+    // A new search region may omit a selected ship or aircraft. Preserve
+    // just its last observation until a report with the same ID returns.
+    std::optional<Target> pin;
+    if(windowed && manual.selected.type!=Count && c.readingOn(manual.selected.type)){
+        for(const auto& t:targets)if(t.type==manual.selected.type && t.key()==manual.selected){
+            pin=t;
+            break;
+        }
+    }
     if(config.place.lat!=c.place.lat || config.place.lon!=c.place.lon){
         radius=0;
-        targets.clear();featured=previousType=Count;fade=1;
+        stationNotes.clear();aprsStart=0;comments.clear();
+#ifndef __APPLE__
+        if(windowed && config.place.valid()){
+            // A pan changes the map origin, not the route a vessel sailed.
+            // Reproject the stored fixes once, before matching track IDs.
+            auto move=[&](Fix& fix){
+                if(!fix.stamp)return;
+                double miles=std::hypot(fix.east,fix.north);
+                double bearing=std::atan2(fix.east,fix.north)/deg;
+                relocateReport(config.place,c.place,miles,bearing);
+                fix.east=miles*std::sin(bearing*deg);fix.north=miles*std::cos(bearing*deg);
+            };
+            if(pin){
+                auto& t=*pin;
+                relocateReport(config.place,c.place,t.item.miles,t.item.bearing);
+                t.east=t.item.miles*std::sin(t.item.bearing*deg);
+                t.north=t.item.miles*std::cos(t.item.bearing*deg);
+                // Polygon vertices belong to the old projection.
+                t.item.restriction.reset();
+            }
+            for(auto& t:targets)if(!t.trail.empty()){
+                for(auto& fix:t.trail)move(fix);
+                move(t.lead);move(t.plotted);
+            }
+            targets.erase(std::remove_if(targets.begin(),targets.end(),
+                [](const Target& t){return t.trail.empty();}),targets.end());
+            focus=SIZE_MAX;
+        }else
+#endif
+        targets.clear();
+        featured=previousType=Count;fade=1;
         stations.clear();skyChart={};passesAt=chartAt=0;routes.clear();globe={};globeActive=false;
     }
     // Start a fresh tour so a live edit cannot leave an old queue or
@@ -174,6 +218,14 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
            point.miles<0 || point.miles>12438 || point.name.empty())return;
         double angle=point.bearing*deg;
         auto x=point.miles*std::sin(angle),y=point.miles*std::cos(angle);
+#ifndef __APPLE__
+        if(windowed && !point.trackId){
+            // Stationary names may repeat. An absolute coordinate keeps
+            // their keys stable even as the display origin moves.
+            auto [lat,lon]=coordinatesAtOffset(c.place,x,y);
+            point.lat=lat;point.lon=lon;
+        }
+#endif
         auto& destination=id==Orbitals?orbitals:targets;
         destination.push_back({id,std::move(point),x,y,heading});
         auto& t=destination.back();
@@ -202,10 +254,12 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         a.interpolate(now);
     };
     const auto& planes=model.air.feed;
-    if(c.on(Aircraft) && model.air.matches(c.place) && planes.ok){
+    const bool sameAir=model.air.matches(c.place);
+    if(c.on(Aircraft) && (sameAir || (windowed && model.air.center.valid())) && planes.ok){
         for(auto& flight:planes.mapPlanes.empty()?planes.planes:planes.mapPlanes){
             if(c.governmentAircraftOnly && !flight.government)continue;
             Contact p;p.name=flight.call;p.miles=flight.miles;p.bearing=flight.bearing;p.utc=model.air.stamp-std::min<Tick>(model.air.stamp,flight.age);
+            if(!sameAir)relocateReport(model.air.center,c.place,p.miles,p.bearing);
             if(flight.altitudeFt)p.fields.push_back({L"ALTITUDE",std::to_wstring(*flight.altitudeFt),L"FT"});
             if(flight.groundSpeedKt)p.fields.push_back({L"GRND SPEED",std::to_wstring(*flight.groundSpeedKt),L"KT"});
             if(flight.track>=0)p.fields.push_back({L"TRACK",format(L"%03u",unsigned(flight.track+.5)%360),L"°"});
@@ -216,11 +270,13 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         }
     }
     const auto& sea=model.marine;
-    if(c.on(Marine) && sea.feed.ok && sea.center.lat==c.place.lat && sea.center.lon==c.place.lon){
+    const bool sameSea=sea.center.lat==c.place.lat && sea.center.lon==c.place.lon;
+    if(c.on(Marine) && sea.feed.ok && (sameSea || (windowed && sea.center.valid()))){
         auto& all=c.hideStationary?sea.feed.mapMoving:sea.feed.mapShips;
         for(auto& ship:all.empty()?sea.ships():all){
             if(c.hideStationary && (ship.stationary || ship.speed<1))continue;
             Contact p;p.name=ship.call;p.miles=ship.miles;p.bearing=ship.bearing;p.utc=ship.seen?ship.seen:sea.stamp;
+            if(!sameSea)relocateReport(sea.center,c.place,p.miles,p.bearing);
             double course=ship.track>=0?ship.track:ship.heading;
             if(auto category=ship.category())p.subtitle=category;
             if(ship.speed>=0)p.fields.push_back({L"SPEED",format(L"%.1f",ship.speed),L"KT"});
@@ -327,9 +383,32 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     // Preserve the selected object across new reports, even if its rank changed.
     if(old.empty() && !targets.empty() && !isScene(featured))radius=0;
     std::stable_sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){return a.item.miles<b.item.miles;});
+    // Keep each enabled source represented. Keep the clicked report even
+    // if a slider change would otherwise remove it from the nearest set.
+    if(windowed){
+        std::array<int,ReadingEnd> retained{};
+        int limit=std::clamp(c.windowDensity,10,maxDensity);
+        targets.erase(std::remove_if(targets.begin(),targets.end(),[&](const Target& t){
+            bool pinned=t.type==manual.selected.type && t.key()==manual.selected;
+            return ++retained[t.type]>limit && !pinned;
+        }),targets.end());
+    }
+    // Matching every static marker to every other marker is expensive in
+    // dense cities. Only mobile tracks and the current selection have history.
+    std::map<std::pair<Metric,unsigned>,size_t> tracks;
+    if(windowed)for(size_t i=0;i<old.size();++i)
+        if(old[i].item.trackId)tracks[{old[i].type,old[i].item.trackId}]=i;
     for(size_t i=0;i<targets.size();++i){
         auto& a=targets[i];
-        for(size_t j=0;j<old.size();++j){
+        size_t start=0,end=old.size();
+        if(windowed){
+            if(a.item.trackId){
+                auto match=tracks.find({a.type,a.item.trackId});
+                start=match==tracks.end()?end:match->second;
+            }else start=previous;
+            end=start<end?start+1:0;
+        }
+        for(size_t j=start;j<end;++j){
             auto& b=old[j];
             if(a.type!=b.type || a.item.trackId!=b.item.trackId)continue;
             if(!a.item.trackId && a.item.name!=b.item.name)continue;
@@ -349,17 +428,39 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
                 // Unchanged comments must keep scrolling across snapshots.
                 if(a.type==Aprs && !moving && a.item.aprs &&
                    (!b.item.aprs || a.item.aprs->text!=b.item.aprs->text))
-                    focusAt=now+1000*a.item.aprs->duration(true);
+                    focusAt=windowed?now:now+1000*a.item.aprs->duration(true);
             }
             b.type=Count;break;
         }
-        if(a.item.trackId && !a.orbital())a.record(now,utc,a.type==featured);
+        if(a.item.trackId && !a.orbital())a.record(now,utc,windowed || a.type==featured,windowed);
     }
+    if(pin && std::none_of(targets.begin(),targets.end(),[&](const Target& t){
+        return t.type==manual.selected.type && t.key()==manual.selected;
+    })){
+        pin->cachedPin=true;
+        pin->ahead.reset();pin->trail.clear();pin->segment=0;pin->buffered=0;
+        pin->plotted={pin->east,pin->north,pin->item.utc,pin->heading};
+        targets.push_back(std::move(*pin));
+    }
+    if(windowed)receiveComments(now);
     if(wasSolo && !targets.empty() && !singleCategory())home=std::min(home,nearRadius);
 }
 
 void FullMapView::resize(int w,int h,int stripCount,int cell,bool multipleRows){
     width=w;height=h;
+    if(windowed){
+        // The native window provides the title and navigation. Use the
+        // whole remaining client area for geography and the detail column.
+        bars=0;stripHeight=0;
+        // Keep labels compact on large monitors and respect Windows DPI.
+        unit=std::clamp(std::min(h/680.f,w/1210.f),.82f,1.06f*manual.dpi);
+        sideWidth=210;sideGap=17;
+        left=top=std::max(3,int(5*unit));
+        mapWidth=std::max(8,int((width-2*left-(sideWidth+sideGap)*unit)/2)*2);
+        mapHeight=std::max(8,(height-2*top)/2*2);
+        header.assign(size_t(width)*top,0x181818);
+        return;
+    }
     if(widget){
         // Preserve the chosen grid footprint. Scale type independently of
         // map width so an ultrawide desktop still has one compact strip row.
@@ -595,7 +696,124 @@ void FullMapView::zoomTo(double goal,Tick now){
     if(!moving)radius=to;
 }
 
+MapKey FullMapView::Target::key() const {
+    MapKey id;
+    id.type=type;id.track=item.trackId;
+    if(!id.track){
+        id.name=item.incidentId.empty()?item.name:item.incidentId;
+        if(item.incidentId.empty() && type!=Aircraft && type!=Marine && type!=Rail &&
+           type!=CruiseShips && type!=Aprs && type!=CrewStations){
+            id.longitude=int(std::round(std::remainder(item.lon,360.)*100000));
+            id.latitude=int(std::round(item.lat*100000));
+        }
+    }
+    return id;
+}
+const MapPicks::Mark* MapPicks::nearest(float x,float y,float tolerance) const {
+    if(x<plot.left || y<plot.top || x>=plot.right || y>=plot.bottom)return nullptr;
+    const Mark* best=nullptr;
+    float distance=tolerance*tolerance;
+    for(auto& m:marks){
+        float dx=x-m.x,dy=y-m.y,d=dx*dx+dy*dy;
+        if(d<=distance){best=&m;distance=d;}
+    }
+    return best;
+}
+
+// The first snapshot is a baseline. A repeated beacon with a fresh
+// timestamp or a new position is not necessarily a new comment.
+void FullMapView::receiveComments(Tick now){
+    if(!config.on(Aprs)){
+        stationNotes.clear();aprsStart=0;
+        return;
+    }
+    for(auto it=stationNotes.begin();it!=stationNotes.end();){
+        if(it->second.stamp+900<=utc)it=stationNotes.erase(it);
+        else ++it;
+    }
+    for(const auto& t:targets){
+        const auto& p=t.item;
+        if(t.type!=Aprs || !p.aprs || !p.utc)continue;
+        auto& last=stationNotes[p.name];
+        if(p.utc<=last.stamp)continue;
+        last.stamp=p.utc;
+        const auto& text=p.aprs->text;
+        if(text==last.text)continue;
+        last.text=text;
+        last.opened=0;
+        last.received=aprsStart && p.utc>=aprsStart && text.find_first_not_of(L" \t\r\n")!=wstring::npos?now:0;
+    }
+    if(!aprsStart && !stationNotes.empty())aprsStart=utc;
+}
+
+// A single refresh can deliver a group of nearby reports. Keep open
+// cards in place, letting overlapping comments wait briefly for a turn.
+void FullMapView::placeComments(Tick now){
+    comments.clear();
+    if(stationNotes.empty())return;
+    const float s=std::max(.95f,unit),scale=float(mapHeight/(2*radius));
+    const float w=std::min(190*s,mapWidth-12*s);
+    if(w<120*s || mapHeight<160*s)return;
+    for(bool existing:{true,false})for(size_t i=0;i<targets.size();++i){
+        const auto& t=targets[i];
+        if(t.type!=Aprs || !t.item.aprs || !inFrame(t))continue;
+        auto it=stationNotes.find(t.item.name);
+        if(it==stationNotes.end())continue;
+        auto& note=it->second;
+        const auto& lines=t.item.aprs->wideLines;
+        if(!note.received || bool(note.opened)!=existing || lines.empty() ||
+           note.stamp!=t.item.utc || note.text!=t.item.aprs->text)continue;
+        if(existing ? now>=note.opened+12000 : now>=note.received+60000)continue;
+        float x=mapWidth*.5f+float(t.plotted.east)*scale;
+        float y=mapHeight*.5f-float(t.plotted.north)*scale;
+        float h=(27+16*std::min<size_t>(4,lines.size()))*s;
+        float l=std::clamp(x-w*.5f,6*s,mapWidth-w-6*s);
+        float gap=(i==focus?23:15)*s;
+        float top=y+gap;
+        if(top+h>mapHeight-34*s)top=y-gap-h;
+        if(top<24*s)continue;
+        bool blocked=false;
+        for(const auto& a:comments){
+            if(l<a.left+a.width+5*s && a.left<l+w+5*s &&
+               top<a.top+a.height+5*s && a.top<top+h+5*s)blocked=true;
+        }
+        if(blocked)continue;
+        if(!note.opened)note.opened=now;
+        comments.push_back({i,l,top,w,h,note.opened});
+        if(comments.size()==3)return;
+    }
+}
+
+// The window never runs the tour. Reports and trails keep moving without
+// changing the camera, the active layer, or the user's selected object.
+void FullMapView::inspect(Tick now){
+    radius=std::min(manual.miles,ManualMap::limit(mapWidth,mapHeight));
+    moving=tracking=restarted=false;
+    orbitInterval=0;fade=1;position=0;
+    upcoming.fill(Count);
+    previousType=incoming=Count;
+    featured=manual.layer;
+    size_t old=focus;
+    focus=SIZE_MAX;visible=0;
+    for(size_t i=0;i<targets.size();++i){
+        auto& t=targets[i];
+        bool movingPoint=t.interpolate(now);
+        if(t.type==manual.selected.type && t.key()==manual.selected){
+            focus=i;featured=t.type;
+            if(old!=i)focusAt=now;
+        }
+        if(!inFrame(t))continue;
+        ++visible;
+        if(movingPoint){
+            if(t.orbital())orbitInterval=66667;
+            else tracking=true;
+        }
+    }
+    placeComments(now);
+}
+
 void FullMapView::advance(Tick now){
+    if(windowed){inspect(now);return;}
     restarted=false;
     if(!radius || now<phaseStart){
         completed.reset();featured=previousType=incoming=Count;
@@ -699,7 +917,7 @@ void FullMapView::advance(Tick now){
 
 int FullMapView::frameInterval()const{
     if(moving || fade<1)return mapWidth*mapHeight<=1600000?16667:22222;
-    if(tracking && featured==Aircraft)return 33333;
+    if(tracking && (windowed || featured==Aircraft))return 33333;
     if(tracking)return orbitInterval?std::min(orbitInterval,66667):66667;
     return orbitInterval?orbitInterval:33333;
 }
@@ -714,7 +932,7 @@ float FullMapView::cloudOpacity()const{
 }
 
 float FullMapView::worldFade()const{
-    return smooth((radius-spaceStart)/1800.);
+    return windowed?0.f:smooth((radius-spaceStart)/1800.);
 }
 
 // Convert a home-relative azimuth and surface distance into a unit
@@ -785,6 +1003,7 @@ void FullMapView::prepareSpace(){
 }
 
 float FullMapView::opacity(Metric type)const{
+    if(windowed)return .78f;
     float weight=featured==Count?1:type==featured?fade:type==previousType?1-fade:0;
     if(type==Satellites)return (.36f+.64f*weight)*(1-worldFade());
     if(type==CrewStations)weight=std::max(weight,worldFade());
@@ -812,6 +1031,7 @@ Color tint(Metric id,Color hot){
 struct Plot {
     Graphics& g;
     const FullMapView& view;
+    MapPicks* picks;
     const Config& c;
     float width,height,cx,cy,scale,u;
     Color hot;
@@ -821,7 +1041,7 @@ struct Plot {
     std::vector<RectF> reserved;
     // A dense map uses the same two label sizes dozens of times per frame.
     std::map<std::pair<bool,float>,Font> fonts;
-    Plot(Graphics& graphics,const FullMapView& v):g(graphics),view(v),c(v.config),
+    Plot(Graphics& graphics,const FullMapView& v,MapPicks* hitMap=nullptr):g(graphics),view(v),picks(hitMap),c(v.config),
         width(float(v.mapWidth)),height(float(v.mapHeight)),cx(width/2),cy(height/2),
         scale(float(cy/v.radius)),u(v.unit),hot(GetRValue(c.color),GetGValue(c.color),GetBValue(c.color)){
         if(auto skin=c.theme();skin && (skin->tacticalMap || skin->terminal || skin->aero || skin->amp || skin->scope)){
@@ -883,9 +1103,8 @@ struct Plot {
             g.DrawLines(&pen,points,3);
         }
     }
-    void background(){
+    void radarGrid(){
         // Chart grid is screen-aligned. The calibrated rings move with the terrain.
-        if(scope)return;
         const float grid=1-.45f*view.worldFade();
         int nx=std::max(2,int(cx/(63*u))),ny=std::max(2,int(cy/(63*u)));
         g.SetSmoothingMode(SmoothingModeNone);
@@ -916,6 +1135,11 @@ struct Plot {
                 g.DrawArc(&ring,cx-r,cy-r,2*r,2*r,k*60+2.f,9.f);
             }
         }
+    }
+    void background(){
+        // The manual map keeps geographic overlays without the HUD reticle.
+        if(scope)return;
+        if(!view.windowed)radarGrid();
         if(!view.moving && !view.routes.empty()){
             Pen cable(layer(Cables,signal,73),1);
             // Draw the visible cable segments in batches of connected
@@ -966,6 +1190,9 @@ struct Plot {
         }
     }
     void symbol(Metric id,float x,float y,float heading,Color color,float size){
+        marker(g,scope,id,x,y,heading,color,size);
+    }
+    static void marker(Graphics& g,bool scope,Metric id,float x,float y,float heading,Color color,float size){
         auto state=g.Save();
         g.TranslateTransform(x,y);
         g.ScaleTransform(size,size);
@@ -1084,10 +1311,10 @@ struct Plot {
         // during a zoom. Older observations fade in time as well as distance.
         for(size_t i=0;i<view.targets.size();++i){
             const auto& t=view.targets[i];
-            if(t.type!=view.featured || !t.segment || t.segment>=t.trail.size())continue;
+            if((!view.windowed && t.type!=view.featured) || !t.segment || t.segment>=t.trail.size())continue;
             const bool selected=i==view.focus;
             float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
-            const float limit=(selected?80:53)*u;
+            const float limit=(view.windowed?(selected?180:115):(selected?80:53))*u;
             if(x<-limit || y<-limit || x>width+limit || y>height+limit)continue;
             float used=0;
             Color ink=scope?(selected?signal:hot):selected?paper:tint(t.type,hot);
@@ -1098,10 +1325,11 @@ struct Plot {
                 if(len<.35f)continue;
                 float span=std::min(limit-used,len);
                 float age=float(view.utc-std::min(view.utc,t.trail[j].stamp));
-                float strength=std::max(0.f,1-age/(t.type==Aircraft?50.f:300.f));
+                float lifetime=view.windowed?float(historySeconds(t.type)):(t.type==Aircraft?50.f:300.f);
+                float strength=std::max(0.f,1-age/lifetime);
                 // Leave a small fix dot at the previous report when it
                 // clears the icon. Do not stretch short movements on screen.
-                if(len<=span && used+len>7*u){
+                if(len<=span && used+len>(view.windowed?4:7)*u){
                     float r=u*(selected?1.35f:1.f);
                     box(xx-r,yy-r,2*r,2*r,layer(t.type,ink,int(165*strength*(1-(used+len)/limit))));
                 }
@@ -1147,7 +1375,7 @@ struct Plot {
         }
         reserved.push_back(rect);
         if(!terminal)box(rect.X,rect.Y,w,h,Color(228,2,15,22));
-        brackets(rect.X,rect.Y,w,h,3*u,u,dim(signal,175));
+        if(!view.windowed)brackets(rect.X,rect.Y,w,h,3*u,u,dim(signal,175));
         fmt.SetAlignment(StringAlignmentCenter);
         fmt.SetLineAlignment(StringAlignmentCenter);
         SolidBrush text(signal);
@@ -1173,6 +1401,28 @@ struct Plot {
             const auto& p=points[selected].plotted;
             onMap=std::abs(p.east)*scale<cx-18*u && std::abs(p.north)*scale<cy-18*u;
         }
+        // Keep every in-frame report selectable. Where full symbols clash,
+        // use small colored points below the label layer instead of discarding
+        // the rest of the feed. This never uses the saver highlight limit.
+        const float density=view.windowed?std::clamp((c.windowDensity-40)/472.f,0.f,1.f):0;
+        const float symbolScale=u*(1-.28f*density);
+        if(view.windowed){
+            for(auto& t:points){
+                float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
+                if(!view.inFrame(t)){
+#ifndef __APPLE__
+                    if(picks && std::abs(x-cx)<3*cx && std::abs(y-cy)<3*cy)
+                        picks->neighbors.push_back({x-cx,y-cy,float(t.plotted.heading),t.type});
+#endif
+                    continue;
+                }
+                if(picks)picks->marks.push_back({x+view.left,y+view.top,float(t.plotted.heading),t.key()});
+                if(t.type!=Fires && t.type!=Wildfires){
+                    float r=std::max(1.1f,1.65f*symbolScale);
+                    box(x-r,y-r,2*r,2*r,dim(scope?hot:tint(t.type,hot),144));
+                }
+            }
+        }
         // Hot pixels are context. Paint them before all labels, never as
         // collision obstacles, and merge clusters when they share a pixel.
         std::set<std::pair<int,int>> hotCells;
@@ -1191,7 +1441,7 @@ struct Plot {
         auto level=[&](Metric type){
             switch(type){
             case Aircraft:case Marine:case CruiseShips:case Rail:case Aprs:
-            case Satellites:case CrewStations:return type==view.featured?2:1;
+            case Satellites:case CrewStations:return view.windowed?1:type==view.featured?2:1;
             default:return 0;
             }
         };
@@ -1199,7 +1449,7 @@ struct Plot {
         locationLabel(location);
         const float zoom=view.base.height?float(view.base.range/view.radius)*height/view.base.height:1;
         size_t anchors=reserved.size();
-        Color accent=scope?highlight(signal):terminal?highlight(Color(255,61,49)):onMap && points[selected].type==CrewStations?
+        Color accent=view.windowed?Color(255,255,255):scope?highlight(signal):terminal?highlight(Color(255,61,49)):onMap && points[selected].type==CrewStations?
                      stationInk(points[selected].item.trackId):highlight(hot);
         for(int z=0;z<3;++z){
             reserved.resize(anchors);
@@ -1210,7 +1460,8 @@ struct Plot {
                 if(t.type!=Aircraft || !flightTag(x,y,t.item,accent,true))tag(x,y,t.item.name,accent,2);
                 anchors=reserved.size();
             }
-            int budget=z==1?std::max(10,cap/2):cap;
+            int budget=view.windowed?std::clamp(int(width*height/(symbolScale*symbolScale*2200)),60,1200):
+                       z==1?std::max(10,cap/2):cap;
             int labels=0;
             if(z){
                 // Each station belongs to the corresponding mobile layer.
@@ -1240,11 +1491,11 @@ struct Plot {
                 // clusters at world scale instead of overpainting the same pixel.
                 if(pass && (int(marks.size())>=budget || (view.moving &&
                     std::abs(x-cx)<8*u && std::abs(y-cy)<8*u)))continue;
-                RectF r(x-6*u,y-6*u,12*u,12*u);
+                RectF r(x-6*symbolScale,y-6*symbolScale,12*symbolScale,12*symbolScale);
                 if(int(marks.size())<budget && room(r)){
                     marks.push_back({i,x,y});reserved.push_back(r);
                     seen.set(t.type);
-                }else if(pass==1 && !view.moving){
+                }else if(pass==1 && !view.moving && !view.windowed){
                     bool overlap=false;
                     for(auto& m:marks)if(m.i==i){overlap=true;break;}
                     if(!overlap && room({x-u,y-u,2*u,2*u}))
@@ -1275,7 +1526,7 @@ struct Plot {
             for(auto& mark:marks){
                 auto& t=points[mark.i];
                 auto color=t.item.cautionUntil>view.utc?Color(255,73,53):scope?hot:tint(t.type,hot);
-                symbol(t.type,mark.x,mark.y,float(t.plotted.heading),layer(t.type,color),u);
+                symbol(t.type,mark.x,mark.y,float(t.plotted.heading),layer(t.type,color),symbolScale);
                 if(labels<budget/3){
                     if(t.type==Aircraft && flightTag(mark.x,mark.y,t.item,layer(t.type,color),false))++labels;
                     else if(tag(mark.x,mark.y,t.item.name,layer(t.type,color,225),1))++labels;
@@ -1285,7 +1536,7 @@ struct Plot {
                 [&](const RectF& r){return room(r);},
                 [&](float x,float y,const wstring& s,Color color){return tag(x,y,s,color,0);});
         }
-        brackets(cx-5*u,cy-5*u,10*u,10*u,4*u,1.3f*u,signal);
+        if(!view.windowed)brackets(cx-5*u,cy-5*u,10*u,10*u,4*u,1.3f*u,signal);
         box(cx-u,cy-u,2*u,2*u,paper);
         // Named active fires remain prominent. Hotspots are under the text.
         for(auto& t:points)if(t.type==Wildfires){
@@ -1298,7 +1549,7 @@ struct Plot {
             const auto& t=points[selected];
             float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
             circle(x,y,13*u,accent,1.4f*u);
-            brackets(x-16*u,y-16*u,32*u,32*u,6*u,1.2f*u,highlight(signal));
+            if(!view.windowed)brackets(x-16*u,y-16*u,32*u,32*u,6*u,1.2f*u,highlight(signal));
             symbol(t.type,x,y,float(t.plotted.heading),t.type==Wildfires || t.type==Fires?tint(t.type,hot):highlight(scope?signal:paper),1.26f*u);
         }else if(selected<points.size()){
             // A distant subject can be beyond the frame during travel.
@@ -1312,6 +1563,33 @@ struct Plot {
                 float x=cx+dx*(r-k*6*u),y=cy+dy*(r-k*6*u);
                 for(int sign:{-1,1})line(x,y,x-(6*dx+sign*5*dy)*u,y-(6*dy-sign*5*dx)*u,
                                          highlight(k?dim(hot,144):hot),1.8f*u);
+            }
+        }
+    }
+    void commentCards(Tick now){
+        const float s=std::max(.95f,u);
+        const Color accent=scope?signal:terminal?hot:Color(183,172,255);
+        for(const auto& r:view.comments){
+            const auto& t=view.targets[r.target];
+            const auto& lines=t.item.aprs->wideLines;
+            float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
+            bool below=y<r.top;
+            float edge=below?r.top:r.top+r.height;
+            line(x,y+(below?7:-7)*s,x,edge,accent,1.1f*s);
+            GraphicsPath shape;
+            hud::aero::rounded(shape,{r.left,r.top,r.width,r.height},5*s);
+            SolidBrush fill(Color(243,17,21,29));
+            Pen border(dim(accent,122),s);
+            g.FillPath(&fill,&shape);g.DrawPath(&border,&shape);
+            float l=r.left+9*s,w=r.width-18*s;
+            label(t.item.name,l,r.top+12*s,w-46*s,11.5f*s,accent,false,true);
+            label(c.timeLabel(t.item.utc),l,r.top+12*s,w,10*s,ice,true,true);
+            // Preview several lines. The pinned sidebar can scroll the full packet.
+            size_t rows=std::min<size_t>(4,lines.size());
+            size_t first=std::min<size_t>(lines.size()-rows,(now-r.opened)/3000);
+            for(size_t i=0;i<rows;i++){
+                bool more=i+1==rows && first+rows<lines.size();
+                label(lines[first+i]+(more?L"…":L""),l,r.top+(30+16*i)*s,w,12*s,paper,false,true);
             }
         }
     }
@@ -1386,7 +1664,8 @@ struct Plot {
     float aprsComment(const AprsReport& note,Tick now,float w,float top){
         Tick span=note.duration(true)*1000;
         Tick remain=view.focusAt>now?view.focusAt-now:0;
-        Tick elapsed=view.position?(span-std::min(span,remain))/1000:0;
+        Tick elapsed=view.windowed?((now-std::min(now,view.focusAt))%std::max<Tick>(1,span))/1000:
+                     view.position?(span-std::min(span,remain))/1000:0;
         int first=note.firstLine(elapsed,true);
         size_t steps=note.scrollSteps(true);
         size_t count=std::min(note.wideLines.size(),AprsReport::visibleLines);
@@ -1441,11 +1720,62 @@ struct Plot {
         line(0,top+pitch*rows+2,w,top+pitch*rows+2,dim(ice,96));
         return pitch*rows+6;
     }
+    // The widget, screen saver and app inspector share the same telemetry.
+    vector<FieldValue> details(const FullMapView::Target* active,Metric id,bool air)const{
+        vector<FieldValue> fields;
+        if(active && (id==Planets || id==Juno))fields=active->item.fields;
+        else if(active){
+            double miles=std::hypot(active->plotted.east,active->plotted.north);
+            double bearing=std::fmod(std::atan2(active->plotted.east,active->plotted.north)/deg+360.,360.);
+            fields=active->item.fields;
+            if(fields.size()>4)fields.resize(4);
+            if(fields.size()<=2){
+                const double d=miles/earthRadius,a=bearing*deg,lat=c.place.lat*deg;
+                double phi=std::asin(std::clamp(std::sin(lat)*std::cos(d)+std::cos(lat)*std::sin(d)*std::cos(a),-1.,1.));
+                double lon=c.place.lon+std::atan2(std::sin(a)*std::sin(d)*std::cos(lat),std::cos(d)-std::sin(lat)*std::sin(phi))/deg;
+                fields.push_back({L"LATITUDE",format(L"%+.3f",phi/deg),L"°"});
+                fields.push_back({L"LONGITUDE",format(L"%+.3f",std::remainder(lon,360.)),L"°"});
+            }
+            fields.push_back({L"DISTANCE",distance(miles),L"MI"});
+            fields.push_back({L"BEARING",format(L"%03u",unsigned(bearing+.5)%360),L"°"});
+        }
+        if(air){
+            auto& data=*view.pollution;
+            fields.push_back({L"US AQI",std::to_wstring(data.values[AirField::count/2]),L""});
+            fields.push_back({L"PEAK AQI",std::to_wstring(data.values[data.peak]),L""});
+            fields.push_back({L"UPDATED",L"",L"",view.pollutionAt});
+        }
+        return fields;
+    }
+    wstring reportSource(const FullMapView::Target& target,Metric id,const AprsReport* note,Tick now)const{
+        if(target.cachedPin)return c.tr(L"Cached");
+        wstring source=id==Aircraft?L"adsb.lol":id==Satellites?L"CelesTrak":id==Marine || id==CruiseShips?L"AISHub contributors":
+            id==LaunchBar?L"The Space Devs":channel(id).source;
+        if(note)source=note->source==AprsReport::World?L"APRS World":
+            note->source==AprsReport::Stream?L"APRS-IS":L"aprs.csv";
+        // The timestamp remains the actual report time. Never project
+        // past a fix or present a cached course as a live observation.
+        if(id==Aircraft && target.item.utc && target.item.utc+15<view.utc){
+            bool playing=target.remaining(now)>0;
+            source=upper(c.tr(playing?L"Replay":L"Cached"));
+        }
+        return source;
+    }
+#ifndef __APPLE__
+#include "map-inspector.inc"
+#endif
     void side(Tick now){
         auto state=g.Save();
         g.TranslateTransform(width+view.sideGap*u,0);
         g.ScaleTransform(u,u);
         float w=view.sideWidth,h=height/u;
+#ifndef __APPLE__
+        if(view.windowed){
+            inspector(now,w,h);
+            g.Restore(state);
+            return;
+        }
+#endif
         if(amp){
             deck::casework(g,-4,0,w+6,h);
             deck::well(g,-2,22,w+2,h-25,Color(4,5,9));
@@ -1498,7 +1828,7 @@ struct Plot {
             Instrument local;local.aqi=view.pollution->values[AirField::count/2];
             description=c.tr(local.airCategory());
         }
-        auto note=id==Aprs?active->item.aprs.get():nullptr;
+        auto note=active && id==Aprs?active->item.aprs.get():nullptr;
         bool comment=note && !note->wideLines.empty();
         bool tight=view.widget && h<345;
         float nameSize=std::min(name.size()>16?13.5f:17.5f,w/8);
@@ -1511,29 +1841,7 @@ struct Plot {
             label(description,0,shift+(comment?62:tight?65:77),w,10.6f,theme?signal:color,false,false,true);
         float rule=shift+(comment?76:tight?80:96);
         line(0,rule,w,rule,dim(color,155),u);
-        vector<FieldValue> fields;
-        if(active && (id==Planets || id==Juno))fields=active->item.fields;
-        else if(active){
-            double miles=std::hypot(active->plotted.east,active->plotted.north);
-            double bearing=std::fmod(std::atan2(active->plotted.east,active->plotted.north)/deg+360.,360.);
-            fields=active->item.fields;
-            if(fields.size()>4)fields.resize(4);
-            if(fields.size()<=2){
-                const double d=miles/earthRadius,a=bearing*deg,lat=c.place.lat*deg;
-                double phi=std::asin(std::clamp(std::sin(lat)*std::cos(d)+std::cos(lat)*std::sin(d)*std::cos(a),-1.,1.));
-                double lon=c.place.lon+std::atan2(std::sin(a)*std::sin(d)*std::cos(lat),std::cos(d)-std::sin(lat)*std::sin(phi))/deg;
-                fields.push_back({L"LATITUDE",format(L"%+.3f",phi/deg),L"°"});
-                fields.push_back({L"LONGITUDE",format(L"%+.3f",std::remainder(lon,360.)),L"°"});
-            }
-            fields.push_back({L"DISTANCE",distance(miles),L"MI"});
-            fields.push_back({L"BEARING",format(L"%03u",unsigned(bearing+.5)%360),L"°"});
-        }
-        if(air){
-            auto& data=*view.pollution;
-            fields.push_back({L"US AQI",std::to_wstring(data.values[AirField::count/2]),L""});
-            fields.push_back({L"PEAK AQI",std::to_wstring(data.values[data.peak]),L""});
-            fields.push_back({L"UPDATED",L"",L"",view.pollutionAt});
-        }
+        auto fields=details(active,id,air);
         float y=comment?aprsComment(*note,now,w,rule):rule+6;
         float step=std::clamp((h-65-y)/std::max(4.f,float(fields.size())),28.f,64.f);
         // On very wide, short displays use compact rows for all the stats.
@@ -1578,16 +1886,7 @@ struct Plot {
             y+=step;
         }
         if(active){
-            wstring source=id==Aircraft?L"adsb.lol":id==Satellites?L"CelesTrak":id==Marine || id==CruiseShips?L"AISHub contributors":
-                id==LaunchBar?L"The Space Devs":channel(id).source;
-            if(note)source=note->source==AprsReport::World?L"APRS World":
-                note->source==AprsReport::Stream?L"APRS-IS":L"aprs.csv";
-            // The timestamp remains the actual report time. Never project
-            // past a fix or present a cached course as a live observation.
-            if(id==Aircraft && active->item.utc && active->item.utc+15<view.utc){
-                bool playing=active->remaining(now)>0;
-                source=upper(c.tr(playing?L"Replay":L"Cached"));
-            }
+            auto source=reportSource(*active,id,note,now);
             label(source,0,h-38,w-47,9.3f,ice);
             bool timed=note && std::any_of(fields.begin(),fields.end(),[&](const auto& f){
                 return f.instant==active->item.utc;
@@ -1605,7 +1904,7 @@ struct Plot {
         g.Restore(state);
     }
 #include "map-space.inc"
-    void draw(Tick now){
+    void draw(Tick now,[[maybe_unused]] const uint32_t* pixels){
         auto saved=g.Save();
         g.SetClip(RectF(0,0,width,height),CombineModeIntersect);
         if(view.featured==Planets)solarSystem();
@@ -1618,9 +1917,25 @@ struct Plot {
             space();
             wakes();
             contacts();
+            if(view.windowed)commentCards(now);
         }
+#ifndef __APPLE__
+        if(view.windowed && picks){
+            // Keep clean strips under the fixed readouts. A drag can then
+            // move only the geography without an extra full-frame copy.
+            g.Flush(FlushIntentionSync);
+            int w=view.mapWidth,h=view.mapHeight;
+            int band=picks->band=std::min(h/2,int(std::ceil(32*u))+2);
+            picks->underlay.resize(size_t(w)*band*2);
+            for(int i=0;i<band*2;++i){
+                int y=i<band?i:h-2*band+i;
+                std::copy_n(pixels+size_t(view.top+y)*view.width+view.left,w,picks->underlay.data()+size_t(i)*w);
+            }
+        }
+#endif
         if(view.featured!=Planets && view.featured!=Juno)surround();
         g.Restore(saved);
+        if(view.windowed){side(now);return;}
         Pen border(dim(hot,156),1);
         if(!aero && !amp)g.DrawRectangle(&border,0.f,0.f,width,height);
         if(amp){
@@ -1654,6 +1969,52 @@ struct Plot {
     }
 };
 }
+
+#ifndef __APPLE__
+// The map worker prepares a wider, lower resolution projection only
+// when the camera changes. A whole viewport of travel in each direction
+// costs at most about 7 MiB, and never triggers extra network requests.
+void FullMapView::prepareVicinity(MapPicks& picks){
+    picks.neighbors.clear();
+    picks.lat=config.place.lat;picks.lon=config.place.lon;
+    picks.miles=radius;picks.unit=unit;
+    int range=int(std::ceil(3*radius));
+    double res=std::min(1.25,std::sqrt(1800000./(mapWidth*double(mapHeight))));
+    int w=std::max(8,int(mapWidth*res)&~1),h=std::max(8,int(mapHeight*res)&~1);
+    if(!vicinity || vicinity->width!=w || vicinity->height!=h ||
+       vicinity->lat!=picks.lat || vicinity->lon!=picks.lon || vicinity->range!=range){
+        auto layer=std::make_shared<MapLayer>();
+        if(layer->prepare(config.place,range,320,false,0,{},w,h))vicinity=std::move(layer);
+        else vicinity.reset();
+    }
+    picks.vicinity=vicinity;
+}
+void MapPicks::drawNeighbors(vector<uint32_t>& pixels,double scale)const{
+    if(!vicinity || pixels.empty())return;
+    using namespace Gdiplus;
+    auto& m=*vicinity;
+    Bitmap bitmap(m.width,m.height,m.width*4,PixelFormat32bppRGB,reinterpret_cast<BYTE*>(pixels.data()));
+    Graphics canvas(&bitmap);
+    canvas.SetPageUnit(UnitPixel);
+    canvas.TranslateTransform(m.width*.5f,m.height*.5f);
+    canvas.SetSmoothingMode(SmoothingModeAntiAlias);
+    float size=std::max(.32f,float(unit*scale));
+    for(auto& mark:neighbors){
+        Color color=tint(mark.type,Color(255,137,24));
+        Plot::marker(canvas,false,mark.type,float(mark.x*scale),float(mark.y*scale),
+                     mark.heading,dim(color,185),size);
+    }
+    SolidBrush dot(Color(144,216,246));
+    for(auto& c:m.cities)canvas.FillRectangle(&dot,c.x-.6f,c.y-.6f,1.2f,1.2f);
+}
+// Redraw just the hovered glyph over the completed frame. Pointer motion
+// does not enqueue a model copy, a new atlas, or a network request.
+void MapPicks::Mark::highlight(HDC dc,float x,float y,float size,bool scope)const{
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    Plot::marker(g,scope,key.type,x,y,heading,Gdiplus::Color(250,250,250),size);
+}
+#endif
 
 void drawOrbitals(Gdiplus::Graphics& g,Surface& surface,const Model& model,const Config& c,
                   unsigned station,float width,float height){
@@ -1847,7 +2208,7 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     auto level=[](double r){return int(std::ceil(std::log(r)/std::log(1.6)));};
     auto scale=[](int step){return int(std::ceil(std::pow(1.6,step)));};
     int step=level(radius);
-    auto air=featured==PollutionMap && !moving?pollution:nullptr;
+    auto air=(windowed?manual.layer:featured)==PollutionMap && !moving?pollution:nullptr;
     int range=air?int(std::ceil(radius)):scale(step);
     const bool wire=config.selectedSkin().terminal,pixelMap=config.selectedSkin().scope;
     auto matches=[&](const MapLayer& b){
@@ -1901,7 +2262,11 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     }catch(const std::system_error&){ /* The synchronous path still works. */ }
 }
 
-void FullMapView::paint(vector<uint32_t>& pixels,Tick now){
+void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
+    if(picks){
+        picks->marks.clear();
+        picks->plot={left,top,left+mapWidth,top+mapHeight};
+    }
     auto before=featured;
     advance(now);
     if(fade<1 && (restarted || (before!=featured && (isScene(before) || isScene(featured)))) &&
@@ -1911,10 +2276,13 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now){
     if(!isScene(featured)){
         prepareRoutes();
         prepareTerrain(false);
+#ifndef __APPLE__
+        if(windowed && picks)prepareVicinity(*picks);
+#endif
     }
     pixels.resize(size_t(width)*height);
     std::copy(header.begin(),header.end(),pixels.begin());
-    const auto bg=widget?0u:config.saverStyle().background;
+    const auto bg=windowed?0x181818u:widget?0u:config.saverStyle().background;
     std::fill(pixels.begin()+header.size(),pixels.end(),bg);
     if(globeActive){
         auto& image=globe.atlas;
@@ -1932,17 +2300,28 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now){
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
         g.TranslateTransform(float(left),float(top));
-        Plot(g,*this).draw(now);
+        Plot(g,*this,picks).draw(now,pixels.data());
+    }
+    if(windowed){
+        // A single physical pixel on all four sides, without antialiasing.
+        constexpr uint32_t edge=0xff4a4a4c;
+        auto* first=pixels.data()+size_t(top)*width+left;
+        std::fill_n(first,mapWidth,edge);
+        std::fill_n(first+size_t(mapHeight-1)*width,mapWidth,edge);
+        for(int y=1;y<mapHeight-1;++y){
+            auto* row=first+size_t(y)*width;
+            row[0]=row[mapWidth-1]=edge;
+        }
     }
     const bool terminal=config.selectedSkin().terminal;
     if(terminal)phosphor(pixels.data()+header.size(),size_t(width)*mapHeight,config.color,bg,true);
     // GDI+ serializes some work across graphics contexts. Launch the next
     // atlas only after the live frame releases its drawing context, leaving
     // the interval before presentation free for the projection worker.
-    if(!isScene(featured) || (!isScene(upcoming[0]) && upcoming[0]!=Count))prepareTerrain(true);
+    if(!windowed && (!isScene(featured) || (!isScene(upcoming[0]) && upcoming[0]!=Count)))prepareTerrain(true);
     // Keep a dim, compressed floor reflection below the map, with no
     // reserved row of panels. Use packed channels to avoid a second bitmap.
-    int floor=widget?height:top+mapHeight+int(height*.022f);
+    int floor=(widget||windowed)?height:top+mapHeight+int(height*.022f);
     for(int y=floor;y<height;++y){
         int row=top+mapHeight-1-2*(y-floor);
         if(row<top)break;
@@ -1965,7 +2344,7 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now){
                        (((rgb&0xff00)*(opacity+1)>>8)&0xff00);
             }
         }
-    }else if(!widget && config.brightness<100){
+    }else if(!widget && !windowed && config.brightness<100){
         unsigned gain=unsigned(std::clamp(config.brightness,20,100)*2.56);
         for(auto& p:pixels)p=mixRgb(bg,p,gain);
     }

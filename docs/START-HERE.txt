@@ -9,6 +9,13 @@ Open norad-at-home.exe. Click the tray icon for Settings. Choose a skin
 under General, choose readings under Readings and set your city under
 Location. The widget always lets clicks through to the desktop.
 
+WINDOWED MODE
+Turn on Windowed mode at the top of Settings to replace the widget with
+a resizable map. Drag to pan, scroll to zoom and click a marker to see
+its details. Click the city at the top right to return home.
+For a quick look, right-click the tray icon and choose Map window.
+Use File > Settings to switch back to the widget.
+
 WINDOWS SCREEN SAVER
 1. Open norad-at-home.exe. Right-click its tray icon and choose Install
    screen saver. Confirm the file location. This works even if AutoCAD

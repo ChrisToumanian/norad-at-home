@@ -14,6 +14,7 @@ struct SaverImage {
     int width=0,height=0,brightness=100;
     Metric mapType=Count;
     ReadingSet displayed;
+    MapPicks picks;
     vector<uint32_t> pixels,patch;
     MotionLayer motion;
     vector<RECT> previous;
@@ -65,6 +66,7 @@ struct WidgetMap {
     bool showing=false;
     void configure(const Config& config);
     bool submit(HWND host,const Model& model,const Config& config,const Grid& grid);
+    bool submitWindow(HWND target,const Model& model,const Config& config,const RECT& area,const ManualMap& manual);
     bool take();
     void reset();
 };

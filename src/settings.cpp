@@ -13,12 +13,12 @@ enum Control {
     Appearance=100, Readings, LocationTab, LaunchTab, AircraftTab, SatelliteTab, MarineTab, Done, ColorPick, Bright, Level, Corner, Monitor, Scale, Margin,
     Shuffle, Animate, Meter, Graph, UnitC, UnitF, City, Search, Matches, Selected, Status, DefaultColor,
     Warning, SwitchInterval, TrackLaunches, SpaceXOnly, HideEmpty, Radius, LaunchStatus, LanguagePick, Decorative, Startup, NowPlaying,
-    GridWidth, GridHeight, WidthValue, HeightValue, ChangeLocation, HideStarlink, HideNorad, PublicIp, AirMap, GovernmentOnly, SatelliteMap, MarineMap, HideStationary, MarineCredit, ReadingList, ModePick, Priority, Sounds, ToReadings, ToggleReadings, UseUtc, RateInput, PlugInput, ApplyEnergy, ShuffleNow, SkinPick, FullMap, MapHighlights, CategoryFirst=170, HeadingFirst=190, ModesFirst=230, BandsFirst=234, MetricStart=400, InspectStart=600
+    GridWidth, GridHeight, WidthValue, HeightValue, ChangeLocation, HideStarlink, HideNorad, PublicIp, AirMap, GovernmentOnly, SatelliteMap, MarineMap, HideStationary, MarineCredit, ReadingList, ModePick, Priority, Sounds, ToReadings, ToggleReadings, UseUtc, RateInput, PlugInput, ApplyEnergy, ShuffleNow, SkinPick, FullMap, MapHighlights, WindowedMode, CategoryFirst=170, HeadingFirst=190, ModesFirst=230, BandsFirst=234, MetricStart=400, InspectStart=600
 };
 constexpr UINT refreshLanguage=WM_APP+22,refreshStartup=WM_APP+23;
 constexpr wchar_t settingsClass[]=L"norad-at-home.Settings";
 // The control coordinates below use this compact layout as their reference.
-constexpr int layoutWidth=460,layoutHeight=540;
+constexpr int layoutWidth=460,layoutHeight=582;
 Metric switchReading(int id){
     if(id>=MetricStart && id<MetricStart+EndMetric)return Metric(id-MetricStart);
     switch(id){
@@ -288,7 +288,7 @@ void Settings::open(HWND parent,Config& settings,bool show,HWND dialogOwner){
     // Use the extra spacing only where it fits above the taskbar.
     int borderX=frame.right-frame.left,borderY=frame.bottom-frame.top;
     int w=borderX+std::clamp<int>(a.right-a.left-borderX,px(layoutWidth),px(700));
-    int h=borderY+std::clamp<int>(a.bottom-a.top-borderY,px(layoutHeight),px(584));
+    int h=borderY+std::clamp<int>(a.bottom-a.top-borderY,px(layoutHeight),px(626));
     int x=a.left+std::max(0L,(a.right-a.left-w)/2);
     int y=a.top+std::max(0L,(a.bottom-a.top-h)/2);
     CreateWindowExW(0,settingsClass,L"NORAD@home",style,x,y,w,h,dialogOwner,nullptr,instance,this);
@@ -464,8 +464,9 @@ void Settings::build(){
     RECT client{};
     GetClientRect(window,&client);
     auto horizontal=[&](int x){return MulDiv(x,client.right,layoutWidth);};
+    int offset=0;
     auto child=[&](const wchar_t* cls,int id,const wstring& label,int x,int y,int w,int h,DWORD style){
-        int left=horizontal(x),top=MulDiv(y,client.bottom,layoutHeight);
+        int left=horizontal(x),top=MulDiv(y+offset,client.bottom,layoutHeight);
         auto handle=CreateWindowExW(0,cls,label.c_str(),WS_CHILD|WS_VISIBLE|style,
             left,top,horizontal(x+w)-left,px(h),window,HMENU(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
         SendMessageW(handle,WM_SETFONT,WPARAM(ui),0);return handle;
@@ -489,6 +490,9 @@ void Settings::build(){
         for(const auto& p:lookup.results)populate(cities,p.name+p.region);
         choose(cities,0);
     };
+    // Leave the mode switch visible on every tab, including Readings.
+    button(WindowedMode,tr(L"Windowed mode"),20,10,420,32);
+    offset=42;
     constexpr int widths[]={78,61,58,64,57,68,62};
     const wchar_t* sections[]={L"General",L"Readings",L"Location",L"Launches",L"Aircraft",L"Satellites",L"Marine"};
     for(int i=0,x=6;i<int(std::size(sections));x+=widths[i++])button(Appearance+i,tr(sections[i]),x,14,widths[i]);
@@ -571,7 +575,7 @@ void Settings::build(){
         choose(mode,int(cfg->mode));
         button(Priority,tr(L"Event priority"),235,62,102,32);
         button(Sounds,tr(L"Sound effects"),344,62,102,32);
-        buildReadings(MulDiv(105,client.bottom,layoutHeight),MulDiv(468,client.bottom,layoutHeight));
+        buildReadings(MulDiv(105+offset,client.bottom,layoutHeight),MulDiv(468+offset,client.bottom,layoutHeight));
         text(L"",14,470,432,21,Warning);
     }else if(tab==2){
         text(tr(L"Current location"),20,65,155);
@@ -592,7 +596,6 @@ void Settings::build(){
         if(tab==6){
             button(HideStationary,tr(L"Hide stationary vessels"),20,190,420,34);
             button(MarineMap,tr(L"City and coastline map"),20,230,420,34);
-            text(tr(L"Up to 8 vessels within 50 miles. Refreshes every five minutes while visible."),20,38,420,54);
             text(tr(L"Open Waters AIS receives the search area. For personal, noncommercial display only."),20,368,420,63);
             button(MarineCredit,L"Data: AISHub contributors   ·   www.aishub.net ↗",20,438,420,34);
         }else if(tab==5){
@@ -664,6 +667,7 @@ bool Settings::checked(int id)const{
     case FullMap:return cfg->fullMap;
     case Meter:return cfg->meter;
     case Graph:return cfg->graph;
+    case WindowedMode:return cfg->windowed;
     case UnitC:return !cfg->fahrenheit;
     case UnitF:return cfg->fahrenheit;
     case HideStarlink:return cfg->hideStarlink;
@@ -878,6 +882,7 @@ void Settings::action(int id,int code){
         case Decorative:cfg->decorativeJapanese=!cfg->decorativeJapanese;break;
         case Shuffle:cfg->shuffle=!cfg->shuffle;break;
         case Animate:cfg->animate=!cfg->animate;break;
+        case WindowedMode:cfg->windowed=!cfg->windowed;break;
         case FullMap:cfg->fullMap=!cfg->fullMap;break;
         case PublicIp:cfg->publicIp=!cfg->publicIp;break;
         case UnitC:case UnitF:
@@ -921,7 +926,7 @@ void Settings::paintItem(const DRAWITEMSTRUCT& item){
     bool tabButton=id>=Appearance&&id<=MarineTab,active=tabButton&&id==Appearance+tab;
     if(category)active=id==CategoryFirst+activeCategory;
     if(id==UnitC||id==UnitF)active=checked(id);
-    bool toggle=(id>=HideStarlink&&id<=HideStationary)||id==NowPlaying||id==Startup||id==UseUtc||id==FullMap||id==Decorative||(id>=Shuffle&&id<=Graph)||(id>=TrackLaunches&&id<=HideEmpty)||(id>=MetricStart&&id<InspectStart)||id==Priority||id==Sounds||(id>=ModesFirst&&id<BandsFirst+3);
+    bool toggle=(id>=HideStarlink&&id<=HideStationary)||id==NowPlaying||id==Startup||id==UseUtc||id==FullMap||id==WindowedMode||id==Decorative||(id>=Shuffle&&id<=Graph)||(id>=TrackLaunches&&id<=HideEmpty)||(id>=MetricStart&&id<InspectStart)||id==Priority||id==Sounds||(id>=ModesFirst&&id<BandsFirst+3);
     bool readingRow=id>=InspectStart && id<InspectStart+ReadingEnd;
     auto metric=readingRow?Metric(id-InspectStart):Count;
     bool locked=readingRow && cfg->locks[metric];

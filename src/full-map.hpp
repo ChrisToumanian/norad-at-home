@@ -10,7 +10,60 @@ inline unsigned mixRgb(unsigned a,unsigned b,unsigned t){
            ((((a&0xff00)*(256-t)+(b&0xff00)*t)>>8)&0xff00);
 }
 
-// Owned entirely by the screensaver worker. Geographic offsets in miles,
+// The window sends a fixed camera and an optional selection. Track IDs
+// survive moving reports and reordering. Stationary reports without an ID
+// also include their location to distinguish repeated names.
+struct MapKey {
+    Metric type=Count;
+    unsigned track=0;
+    wstring name;
+    int longitude=0,latitude=0;
+    bool operator==(const MapKey& other) const {
+        return type==other.type && track==other.track && name==other.name &&
+               longitude==other.longitude && latitude==other.latitude;
+    }
+};
+struct ManualMap {
+    static constexpr double homeRadius=50;
+    double miles=homeRadius;
+    float dpi=1;
+    Metric layer=Count;
+    MapKey selected;
+    // Keep the farthest corner short of the antipode on ultrawide screens.
+    static double limit(double w,double h){
+        return std::min(2000.,12000./std::hypot(1.,w/std::max(1.,h)));
+    }
+    void zoom(double steps,double maximum=2000.){
+        miles=std::clamp(miles*std::pow(1.25,-steps),1.,std::clamp(maximum,1.,2000.));
+    }
+};
+// Hit coordinates travel with the actual pixels, not the next feed sample.
+struct MapPicks {
+    struct Mark {
+        float x,y,heading;
+        MapKey key;
+#ifndef __APPLE__
+        void highlight(HDC dc,float x,float y,float size,bool scope) const;
+#endif
+    };
+    vector<Mark> marks;
+#ifndef __APPLE__
+    // Clean rows beneath the stationary map legend, plus a bounded atlas
+    // beyond the visible crop. Only the manual map needs a drag preview.
+    struct Neighbor {float x,y,heading; Metric type;};
+    vector<Neighbor> neighbors;
+    vector<uint32_t> underlay;
+    std::shared_ptr<const MapLayer> vicinity;
+    double lat=0,lon=0,miles=0;
+    float unit=1;
+    int band=0;
+    void drawNeighbors(vector<uint32_t>& pixels,double scale) const;
+#endif
+    RECT plot{};
+    const Mark* nearest(float x,float y,float tolerance) const;
+};
+
+// Owned entirely by the renderer worker. Geographic offsets in miles,
 // clockwise from true north, share the atlas' azimuthal projection.
 struct FullMapView {
     struct Fix {double east=0,north=0; Tick stamp=0;double heading=-1;};
@@ -25,11 +78,13 @@ struct FullMapView {
         Tick moveStart=0;
         std::optional<Satellite::Offset> ahead{};
         Tick orbitEnd=0;
+        bool cachedPin=false;
         bool orbital()const{return type==Satellites || type==CrewStations || type==Orbitals;}
         double buffered=0;
+        MapKey key() const;
         double remaining(Tick now) const;
         void start(Tick now,Tick utc);
-        void record(Tick now,Tick utc,bool active);
+        void record(Tick now,Tick utc,bool active,bool watching=false);
         bool interpolate(Tick now);
     };
     Config config;
@@ -54,6 +109,10 @@ struct FullMapView {
     Tick pollutionAt=0;
     std::array<Metric,3> upcoming{Count,Count,Count},priorQueue{Count,Count,Count};
     MapLayer base;
+#ifndef __APPLE__
+    std::shared_ptr<const MapLayer> vicinity;
+    void prepareVicinity(MapPicks& picks);
+#endif
     // One camera for the entire station stop, independent of live marker updates.
     struct Globe {
         struct Vector {double x,y,z;};
@@ -74,6 +133,26 @@ struct FullMapView {
     vector<uint32_t> header;
     int width=0,height=0,top=0,left=0,mapWidth=0,mapHeight=0,bars=0;
     bool widget=false;
+    bool windowed=false;
+    ManualMap manual;
+    void inspect(Tick now);
+
+    // Short-lived notes belong to the open map, never to the saved settings.
+    struct StationNote {
+        Tick stamp=0,received=0,opened=0;
+        wstring text;
+    };
+    struct CommentCard {
+        size_t target;
+        float left,top,width,height;
+        Tick opened;
+    };
+    std::map<wstring,StationNote> stationNotes;
+    Tick aprsStart=0;
+    vector<CommentCard> comments;
+    void receiveComments(Tick now);
+    void placeComments(Tick now);
+
     float unit=1,sideWidth=180,sideGap=16,stripHeight=0;
     Tick utc=0,phaseStart=0,focusAt=0,duration=0;
     double radius=0,from=0,to=0,home=0;
@@ -108,6 +187,6 @@ struct FullMapView {
     void resize(int w,int h,int stripCount,int cell=0,bool multipleRows=false);
     void advance(Tick now);
     double extent(const Target& t) const;
-    void paint(vector<uint32_t>& pixels,Tick now);
+    void paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks=nullptr);
 };
 }

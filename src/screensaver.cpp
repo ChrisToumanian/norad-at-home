@@ -597,6 +597,14 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
     double scale=std::min(1.,std::sqrt(maxFramePixels/(double(w)*h)));
     width=widget?w:int(w*scale)&~3;height=widget?h:int(h*scale)&~3;
     survey.widget=widget;
+    if(survey.windowed){
+        if(scale==1){width=w;height=h;}
+        survey.resize(width,height,0);
+        survey.collect(model,config,utc,now);
+        survey.paint(pixels,now,&picks);
+        mapType=survey.featured;
+        return true;
+    }
     if(width<64 || height<64)return false;
     auto& layout=model.layout;
     // The saver owns its layout. Remove desktop offsets while extracting the tiles.
@@ -748,9 +756,10 @@ class SaverRenderer {
         int w,h;
         bool live;
         Tick utc;
+        ManualMap manual;
     };
     HWND target;
-    bool widget;
+    bool widget,windowed;
     std::mutex mutex;
     std::condition_variable wake;
     std::unique_ptr<Request> pending;
@@ -760,7 +769,7 @@ class SaverRenderer {
 
     void run(){
         // Create and release the atlas DC on this same long-lived thread.
-        SaverFrame frame;frame.widget=widget;
+        SaverFrame frame;frame.widget=widget&&!windowed;frame.survey.windowed=windowed;
         bool mapAnimating=false;
         ReadingSet displayed;
         FrameTimer timer;
@@ -779,6 +788,7 @@ class SaverRenderer {
             bool ok=true;
             if(request){
                 frame.atlas.motion.live=request->live;
+                if(windowed)frame.survey.manual=std::move(request->manual);
                 ok=frame.render(request->model,request->config,request->w,request->h,request->utc,now);
                 displayed=output.displayed;
                 mapAnimating=request->config.fullMap && frame.survey.animating();
@@ -786,7 +796,7 @@ class SaverRenderer {
                 // Camera movement and layer fades use the most recent snapshot.
                 output.width=frame.survey.width;output.height=frame.survey.height;
                 output.motion.clear();output.previous.clear();
-                frame.survey.paint(output.pixels,now);
+                frame.survey.paint(output.pixels,now,windowed?&output.picks:nullptr);
                 output.mapType=frame.survey.featured;output.displayed=displayed;
                 mapAnimating=frame.survey.animating();
             }
@@ -803,7 +813,7 @@ class SaverRenderer {
         }
     }
 public:
-    explicit SaverRenderer(HWND window,bool desktop=false):target(window),widget(desktop),worker([this]{
+    explicit SaverRenderer(HWND window,bool desktop=false,bool standalone=false):target(window),widget(desktop),windowed(standalone),worker([this]{
         try{run();}
         catch(const std::exception&){
             std::lock_guard<std::mutex> lock(mutex);
@@ -819,8 +829,8 @@ public:
         cancel();
         worker.join();
     }
-    void submit(const Model& m,const Config& c,const RECT& r,bool live){
-        auto next=std::make_unique<Request>(Request{m,c,r.right-r.left,r.bottom-r.top,live,utcSeconds()});
+    void submit(const Model& m,const Config& c,const RECT& r,bool live,const ManualMap& manual={}){
+        auto next=std::make_unique<Request>(Request{m,c,r.right-r.left,r.bottom-r.top,live,utcSeconds(),manual});
         // These otherwise shared objects can be updated in place by a feed.
         for(auto& item:next->model.instruments){
             auto& data=item.second;
@@ -860,6 +870,13 @@ bool WidgetMap::submit(HWND host,const Model& model,const Config& config,const G
     try{
         if(!renderer)renderer=std::make_unique<SaverRenderer>(host,true);
         renderer->submit(model,config,RECT{0,0,grid.width(),grid.height()},false);
+        return true;
+    }catch(const std::exception&){reset();return false;}
+}
+bool WidgetMap::submitWindow(HWND target,const Model& model,const Config& config,const RECT& area,const ManualMap& manual){
+    try{
+        if(!renderer)renderer=std::make_unique<SaverRenderer>(target,true,true);
+        renderer->submit(model,config,area,false,manual);
         return true;
     }catch(const std::exception&){reset();return false;}
 }

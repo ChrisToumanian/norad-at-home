@@ -136,10 +136,52 @@ double bearingTo(const Place& p,double lat,double lon){
     return std::fmod(360+std::atan2(std::sin(d)*std::cos(b),std::cos(a)*std::sin(b)-
            std::sin(a)*std::cos(b)*std::cos(d))/deg,360.);
 }
+// Inverse of the map's azimuthal equidistant projection. A drag moves
+// the center in the opposite direction to the pixels under the pointer.
+std::pair<double,double> coordinatesAtOffset(const Place& origin,double east,double north){
+    const double miles=std::hypot(east,north);
+    if(miles<1e-9)return {origin.lat,origin.lon};
+    double a=origin.lat*deg,d=miles/3958.76;
+    double s=std::sin(d),z=std::cos(d),x=east/miles,y=north/miles;
+    double lat=std::asin(std::clamp(std::sin(a)*z+std::cos(a)*s*y,-1.,1.))/deg;
+    double lon=std::remainder(origin.lon+std::atan2(x*s,std::cos(a)*z-std::sin(a)*s*y)/deg,360.);
+    return {lat,lon};
+}
+Place offsetPlace(const Place& origin,double east,double north){
+    if(std::hypot(east,north)<1e-9)return origin;
+    auto [lat,lon]=coordinatesAtOffset(origin,east,north);
+    return {format(L"%.3f°%lc  %.3f°%lc",std::abs(lat),lat<0?L'S':L'N',
+                   std::abs(lon),lon<0?L'W':L'E'),lat,lon};
+}
+void relocateReport(const Place& from,const Place& to,double& miles,double& bearing){
+    double angle=bearing*deg;
+    auto [lat,lon]=coordinatesAtOffset(from,miles*std::sin(angle),miles*std::cos(angle));
+    miles=distanceMiles(to.lat,to.lon,lat,lon);
+    bearing=bearingTo(to,lat,lon);
+}
+
+// Reuse still-fresh reports at their actual positions until the next poll.
+// Gridded imagery is tied to its original center and can't be translated.
+static bool relocateLayer(Instrument& data,const Place& from,const Place& to){
+    if(data.kind!=Instrument::Map && data.kind!=Instrument::World)return false;
+    for(auto* list:{&data.points,&data.mapExtras})for(auto& p:*list){
+        relocateReport(from,to,p.miles,p.bearing);
+        if(p.restriction){
+            auto copy=std::make_shared<FlightArea>(*p.restriction);
+            for(auto& line:copy->outlines)for(auto& v:line){
+                double d=std::hypot(v.east,v.north),b=std::atan2(v.east,v.north)/deg;
+                relocateReport(from,to,d,b);
+                v={float(d*std::sin(b*deg)),float(d*std::cos(b*deg))};
+            }
+            p.restriction=std::move(copy);
+        }
+    }
+    return true;
+}
 void Instrument::add(wstring key,wstring value,wstring u){
     if(!value.empty() && fields.size()<4)fields.push_back({std::move(key),std::move(value),std::move(u)});
 }
-void Instrument::nearby(const Place& p,Contact v,size_t limit,double radius){
+void Instrument::nearby(const Place& p,Contact v,size_t limit,double radius,size_t capacity){
     if(!limit || !(std::abs(v.lat)<=90 && std::abs(v.lon)<=180) || v.name.empty())return;
     // A closer routine report must not displace a warning from a full map.
     auto first=[](const Contact& a,const Contact& b){
@@ -151,8 +193,8 @@ void Instrument::nearby(const Place& p,Contact v,size_t limit,double radius){
     // Keep a bounded second tier for the screensaver. Do not alter the
     // normal panel's ordering, warning priority, or selection cycle.
     auto retain=[&](Contact&& candidate){
-        constexpr size_t extraLimit=30;
-        if(limit!=10 || (mapExtras.size()==extraLimit && !first(candidate,mapExtras.back())))return;
+        const size_t extraLimit=capacity>limit?capacity-limit:limit==10?30:0;
+        if(!extraLimit || (mapExtras.size()>=extraLimit && !first(candidate,mapExtras.back())))return;
         auto pos=std::upper_bound(mapExtras.begin(),mapExtras.end(),candidate,first);
         mapExtras.insert(pos,std::move(candidate));
         if(mapExtras.size()>extraLimit)mapExtras.pop_back();
@@ -323,6 +365,47 @@ void Instruments::plan(Model& m,const Config& c,Tick tick,bool hidden,const Read
     }
 }
 
+// Reconsider only the enabled feeds affected by a move or a new switch.
+// Track request time, including unsuccessful attempts, so repeatedly
+// toggling a layer cannot bypass the cooldown or start concurrent copies.
+void Instruments::refreshMapFeeds(const Config& c,Tick utc,bool moved){
+    ReadingSet enabled;
+    if(moved || !c.browsingMap)waitingForArea.reset();
+    if(c.browsingMap)for(const auto& spec:channels){
+        if(!mapSource(spec.id) || !c.on(spec.id))continue;
+        Metric feed=spec.feed;
+        if(enabled[feed])continue;
+        enabled.set(feed);
+        if((!moved && mapFeeds[feed]) || !lastRequest[feed])continue;
+        bool newArea=requestCenters[feed]!=std::make_pair(c.place.lat,c.place.lon);
+        if(newArea)waitingForArea.set(feed);
+        Tick age=std::min<Tick>(channel(feed).seconds,300);
+        switch(feed){
+        case Plants:case RadioWx:case Repeater:age=0;break; // Bundled catalogs.
+        case Aprs:case Rail:case Road:case Lightning:case Metar:case Quakes:
+        case Towers:case Broadcast:case Water:case Wildfires:age=60;break;
+        case Fires:case Cables:case PollutionMap:age=900;break;
+        case CruiseShips:age=300;break; // Multiple vessel lookups per refresh.
+        default:break;
+        }
+        Tick earliest=lastRequest[feed]+age;
+        if(newArea || utc>=earliest)due[feed]=std::min(due[feed],earliest);
+    }
+    mapFeeds=enabled;
+}
+
+ReadingSet Instruments::waitingOnMap(const Config& c)const{
+    ReadingSet waiting;
+    for(auto& spec:channels){
+        auto feed=spec.feed;
+        if(feed==CrewStations || !mapSource(spec.id) || !c.on(spec.id))continue;
+        // Ordinary time between successful polls is idle, not a pending load.
+        if(waitingForArea[feed] || failedRequests[feed] || !lastRequest[feed] || now>=due[feed])
+            waiting.set(spec.id);
+    }
+    return waiting;
+}
+
 void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const wstring& path,
                          bool hidden,const ReadingSet* wall){
     const auto utc=utcSeconds();
@@ -336,13 +419,25 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         for(auto& [id,v]:views)if(!v.offline && v.stamp)
             notices[id]=c.timeLabel(v.stamp==1?utc:v.stamp)+L"  "+channel(id).source;
     }
+    const bool moved=place.valid() && (place.lat!=c.place.lat || place.lon!=c.place.lon);
     const unsigned filter=c.radioModes+32*c.radioBands+unsigned(c.fahrenheit)*512;
     if(c.place.lat!=place.lat || c.place.lon!=place.lon || !place.valid()){
+        // Keep the provider deadlines while exploring. Only local catalogs
+        // can be reread immediately. A deliberate Settings edit starts fresh.
+        const bool pan=c.browsingMap && (c.mapPanned || panned) && place.valid() && filters==filter;
+        auto before=place;
         ++revision;place=c.place;filters=filter;
-        m.layers={};nextClouds=nextBoundaries=0;
-        // Reproject the global ephemeris for a new city without fetching it again.
+        m.layers={};
+        if(!pan)nextClouds=nextBoundaries=0;
         for(auto& spec:channels)if(spec.id!=Dsn && spec.id!=Juno){
-            views.erase(spec.id);due[spec.id]=expires[spec.id]=0;notices[spec.id].clear();
+            auto id=spec.id;
+            if(pan && id!=Repeater && id!=RadioWx && id!=Plants){
+                auto old=views.find(id);
+                if(old!=views.end() && !relocateLayer(old->second,before,place))views.erase(old);
+                if(due[spec.feed]>utc && notices[id].empty())notices[id]=c.tr(L"Updating…");
+                continue;
+            }
+            views.erase(id);due[id]=expires[id]=0;notices[id].clear();
         }
         clockAt=0;
         note(L"LOCATION",place.name,utc);
@@ -354,6 +449,8 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         }
         filters=filter;
     }
+    panned=c.mapPanned;
+    refreshMapFeeds(c,utc,moved);
     if(tick>=requestedUntil || !c.on(requested))requested=Count;
     for(auto& spec:channels)if(c.on(spec.id) && notices[spec.id].empty() && !views.count(spec.id))
         due[spec.feed]=0;
@@ -402,7 +499,18 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         Series result;
         try{result=task.work.get();}catch(...){}
         if(task.revision==revision || task.feed==Dsn || task.feed==Juno){
+            waitingForArea.reset(task.feed);
+            auto item=result.find(task.feed);
+            failedRequests.set(task.feed,item!=result.end() && item->second.offline);
             publish(std::move(result),task.feed);
+        }else if(c.browsingMap && task.origin.valid() &&
+                 (task.origin.lat!=place.lat || task.origin.lon!=place.lon)){
+            // An earlier request may finish after the drag.
+            for(auto it=result.begin();it!=result.end();){
+                if(!relocateLayer(it->second,task.origin,place))it=result.erase(it);
+                else ++it;
+            }
+            if(!result.empty())publish(std::move(result),task.feed);
         }else due[task.feed]=0;
     }
     plan(m,c,tick,hidden,wall);
@@ -538,6 +646,9 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         if(clouds || !ids.empty()){
             if(clouds)nextClouds=utc+3600;
             if(!ids.empty())nextBoundaries=utc+1800;
+            loadingLayers.reset();
+            loadingLayers.set(Radar,clouds);
+            loadingLayers.set(Wildfires,!ids.empty());
             layerRevision=revision;
             layerTask=std::async(std::launch::async,[data=m.layers,p=c.place,utc,clouds,ids=std::move(ids)]{
                 return fetchLayers(data,p,utc,clouds,ids);
@@ -570,9 +681,11 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             if(busy)break;
         }
         auto interval=channel(target).seconds;
+        lastRequest[target]=utc;
+        requestCenters[target]={place.lat,place.lon};
         due[target]=utc+interval;
         for(auto& ch:channels)if(ch.feed==target && c.on(ch.id))notices[ch.id]=c.tr(L"Updating…");
-        task.feed=target;task.revision=revision;
+        task.feed=target;task.revision=revision;task.origin=c.place;
         task.work=std::async(std::launch::async,[target,c,utc,path]{
             if(target==Iss)return predictFromDisk(c.place,path,utc);
             if(target==StarChart)return Series{{StarChart,starChart(c.place,utc)}};

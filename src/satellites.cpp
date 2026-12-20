@@ -315,7 +315,8 @@ SatelliteSky OrbitCatalog::predict(const Place& place,Tick utc,bool hideStarlink
     sky.crew=a.crew;
     Observer viewer(place,utc);
     vector<size_t> selected;
-    selected.reserve(mapFeedLimit+1);
+    const auto capacity=std::clamp<size_t>(markerLimit,mapFeedLimit,maxDensity);
+    selected.reserve(capacity+1);
     bool scan=!a.scanned || a.hideStarlink!=hideStarlink || a.hideNorad!=hideNorad || utc<a.scanned || utc-a.scanned>=60 ||
               a.observer.lat!=place.lat || a.observer.lon!=place.lon;
     auto consider=[&](size_t index){
@@ -333,14 +334,14 @@ SatelliteSky OrbitCatalog::predict(const Place& place,Tick utc,bool hideStarlink
         sky.computed=utc;
         if(item.elevation<=0)return;
         auto& items=sky.mapObjects;
-        if(items.size()==mapFeedLimit && item.miles>=items.back().miles)return;
+        if(items.size()==capacity && item.miles>=items.back().miles)return;
         if(std::any_of(items.begin(),items.end(),[&](auto& other){return other.id==orbit.id;}))return;
         item.name=orbit.name;item.id=orbit.id;
         auto found=std::lower_bound(items.begin(),items.end(),item.miles,
                     [](const Satellite& x,double distance){return x.miles<distance;});
         selected.insert(selected.begin()+(found-items.begin()),index);
         items.insert(found,std::move(item));
-        if(items.size()>mapFeedLimit){items.pop_back();selected.pop_back();}
+        if(items.size()>capacity){items.pop_back();selected.pop_back();}
     };
     if(scan){
         a.nearby.clear();

@@ -1,0 +1,86 @@
+#pragma once
+#include "screensaver.hpp"
+
+namespace hud {
+constexpr UINT mapEvent=WM_APP+31;
+enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, SaveWindow };
+
+// The tray owns the configuration and feeds. This window owns only its
+// navigation, transient focus and the renderer for the visible map.
+struct MapWindow {
+    HWND window=nullptr;
+    WidgetMap map;
+    Metric focus=Count;
+    ManualMap manual;
+    static bool supports(Metric id);
+    Config selection(const Config& prefs) const;
+    bool open(HWND host,const Config& prefs,const RECT& work);
+    bool rememberSize(Config& config) const;
+    void close();
+    void submit(const Model& model,const Config& active);
+    void refresh();
+    using Deadlines=std::array<Tick,ReadingEnd>;
+    void indicate(const ReadingSet& fetching,const ReadingSet& waiting,const Deadlines& times);
+    static wstring estimate(const Config& c,Tick deadline,Tick utc);
+private:
+    struct Row { Mode group; Metric id; int y; };
+    vector<Row> rows;
+    std::bitset<ModeCount> expanded;
+    ReadingSet fetching,waiting;
+    Deadlines deadlines{};
+    bool clockHover=false;
+    struct Pan {
+        int w=0,h=0;
+        vector<uint32_t> center,frame,outer;
+        int outerW=0,outerH=0;
+        double scale=1,milesPerPixel=0;
+        vector<std::pair<int,uint32_t>> legend;
+        Place origin,destination;
+        bool dirty=true;
+        void project();
+        void begin(const SaverImage& image);
+        void present(HDC dc,const RECT& plot);
+    } pan;
+    POINT pointer{-1,-1},dragStart{},dragDelta{};
+    Place home,location;
+    RECT slider{},homeButton{};
+    bool mapPressed=false,panning=false,sliding=false;
+    int density=defaultDensity;
+    void moveSlider(int x);
+    void panTo(POINT pt);
+    void recenter();
+    RECT plotRect() const;
+    bool insidePlot(POINT point) const;
+    const MapPicks::Mark* pick(POINT point) const;
+    void highlight(HDC dc) const;
+    void select(POINT point);
+    HWND host=nullptr;
+    const Config* prefs=nullptr;
+    HFONT normal=nullptr,bold=nullptr,icons=nullptr;
+    int dpi=96,width=0,height=0,side=0,top=0,first=0,last=0;
+    int offset=0,limit=0,hover=-1,pressed=-1,cursor=-1,wheel=0;
+    struct Entry { int command; wstring title,shortcut; bool checked; };
+    vector<Entry> items;
+    int openMenu=0,choice=-1;
+    RECT dropdown{};
+    bool collapsed=false,glass=false,dragging=false;
+    int grab=0;
+    RECT area{},thumb{},file{},mode{};
+    int px(int x) const {return MulDiv(x,dpi,96);}
+    const wchar_t* tr(const wchar_t* key) const {return prefs->tr(key);}
+    void fonts();
+    void layout();
+    void scroll(int y);
+    int hit(POINT pt) const;
+    void act(int id);
+    void popup(int id);
+    void dismiss();
+    void choose(int index);
+    void drawMenu(HDC dc);
+    void paint(HDC dc,RECT damage);
+    void chrome(HDC dc);
+    void key(UINT key);
+    LRESULT message(UINT msg,WPARAM wp,LPARAM lp);
+    static LRESULT CALLBACK procedure(HWND,UINT,WPARAM,LPARAM);
+};
+}

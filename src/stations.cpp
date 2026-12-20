@@ -109,7 +109,7 @@ void repeater(Instrument& card,const Config& config,Contact pt,double hz,double 
     pt.fields={{L"FREQUENCY",format(L"%.4f",hz/1e6),L"MHz"},{L"OFFSET",format(L"%+.3f",offset/1e6),L"MHz"}};
     if(!tone.empty() && tone!=L"0")pt.fields.push_back({L"TONE",tone,L"Hz"});
     pt.fields.push_back({L"MODE",mode,L""});
-    card.nearby(config.place,std::move(pt),10,125);
+    card.nearby(config.place,std::move(pt),10,125,config.extraCapacity());
 }
 }
 Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
@@ -187,7 +187,7 @@ Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
             pt.aprs=std::make_shared<AprsReport>(AprsReport::Csv,std::move(message),aprsText(get("packet")),
                                                  comment?L"COMMENT":L"MESSAGE");
         }
-        out[feed].nearby(c.place,pt,10,feed==Aprs?500:175);
+        out[feed].nearby(c.place,pt,10,feed==Aprs?500:175,c.extraCapacity());
     }
     return out;
 }
@@ -218,7 +218,7 @@ Series stationViews(Metric feed,const Config& c,Tick){
         if(!val(3).empty())pt.fields.push_back({L"FREQUENCY",val(3),L"MHz"});
         if(!val(5).empty())pt.fields.push_back({L"ERP",val(5),L"W"});
         pt.fields.push_back({L"BEARING",format(L"%03d",int(bearingTo(c.place,pt.lat,pt.lon)+.5)%360),L"°"});
-        out[feed].nearby(c.place,std::move(pt),10,180);
+        out[feed].nearby(c.place,std::move(pt),10,180,c.extraCapacity());
     }
     return out;
 }

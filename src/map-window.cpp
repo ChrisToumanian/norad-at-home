@@ -1,0 +1,1014 @@
+#include "map-window.hpp"
+#include "instruments.hpp"
+#include <windowsx.h>
+#include <atomic>
+#include <dwmapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
+
+namespace hud {
+namespace {
+constexpr wchar_t windowClass[]=L"NORAD@home.Map";
+constexpr COLORREF canvas=RGB(24,24,24),rail=RGB(31,27,29),ink=RGB(239,238,240),
+    text=RGB(209,205,208),muted=RGB(149,144,147),over=RGB(43,40,42),selected=RGB(48,45,48);
+enum { MenuItem=1000,PanelButton=1,FileButton,ModeButton,Minimize,Maximize,Close,SettingsButton,
+       Overview,ScrollThumb,Density,ReturnHome,GroupButton=40,RowButton=100,SwitchButton=RowButton+ReadingEnd };
+constexpr Mode groups[]={TrafficMode,EnvironmentMode,SpaceMode,RadioMode,LocalMode,
+                         GlobalMode,NetworkMode,EnergyMode};
+bool belongs(Mode group,Metric id){
+    return id==LaunchBar?group==SpaceMode:MapWindow::supports(id)&&inMode(group,id);
+}
+void fill(HDC dc,RECT r,COLORREF color){
+    SetDCBrushColor(dc,color);
+    FillRect(dc,&r,HBRUSH(GetStockObject(DC_BRUSH)));
+}
+void label(HDC dc,HFONT font,const wchar_t* title,RECT r,COLORREF color,UINT align=DT_LEFT){
+    SelectObject(dc,font);SetTextColor(dc,color);SetBkMode(dc,TRANSPARENT);
+    DrawTextW(dc,title,-1,&r,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|align);
+}
+void pill(HDC dc,RECT r,int radius,COLORREF color){
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    Gdiplus::SolidBrush brush(Gdiplus::Color(GetRValue(color),GetGValue(color),GetBValue(color)));
+    int w=r.right-r.left,h=r.bottom-r.top,d=std::min({2*radius,w,h});
+    if(d<=0)return;
+    if(w==h && w==d){g.FillEllipse(&brush,r.left,r.top,w,h);return;}
+    Gdiplus::GraphicsPath path;
+    path.AddArc(r.left,r.top,d,d,180,90);path.AddArc(r.right-d,r.top,d,d,270,90);
+    path.AddArc(r.right-d,r.bottom-d,d,d,0,90);path.AddArc(r.left,r.bottom-d,d,d,90,90);
+    path.CloseFigure();g.FillPath(&brush,&path);
+}
+}
+
+bool MapWindow::supports(Metric id){return id==LaunchBar || (mapSource(id) && !FullMapView::isScene(id));}
+Config MapWindow::selection(const Config& source) const {
+    Config c=source;
+    c.setAllReadings(false);
+    // The map window has its own neutral inspector. Keep the saved HUD
+    // skin and custom tint for the widget and the screen saver.
+    c.skin=Skin::Default;c.color=orange;c.brightness=100;
+    c.fullMap=true;c.browsingMap=true;
+    if(location.valid()){c.place=location;c.mapPanned=true;}
+    if(window)c.windowDensity=density;
+    c.priority=c.tones=false;
+    bool solo=supports(focus) && source.readingOn(focus);
+    for(int i=0;i<ReadingEnd;++i){
+        auto id=Metric(i);
+        if(supports(id) && (solo?id==focus:source.readingOn(id)))c.setReading(id,true);
+    }
+    return c;
+}
+bool MapWindow::open(HWND owner,const Config& config,const RECT& work){
+    host=owner;prefs=&config;
+    const bool opening=!window;
+    if(!window){
+        home=config.place;location={};density=config.windowDensity;
+        expanded=config.windowGroups;
+        auto module=GetModuleHandleW(nullptr);
+        WNDCLASSW wc{};
+        wc.lpfnWndProc=procedure;wc.hInstance=module;wc.lpszClassName=windowClass;
+        wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+        wc.hIcon=LoadIconW(module,MAKEINTRESOURCEW(100));
+        RegisterClassW(&wc);
+        dpi=GetDpiForSystem();
+        RECT bounds=work;
+        bool restore=false;
+        for(const auto& display:screens()){
+            if(EqualRect(&display.work,&work))dpi=display.dpi;
+            if(!config.windowDisplay.empty() && display.id==config.windowDisplay){
+                dpi=display.dpi;bounds=display.work;restore=true;break;
+            }
+        }
+        int w=std::min<int>(bounds.right-bounds.left,px(config.windowWidth));
+        int h=std::min<int>(bounds.bottom-bounds.top,px(config.windowHeight));
+        int roomX=bounds.right-bounds.left-w,roomY=bounds.bottom-bounds.top-h;
+        int x=bounds.left+(restore?std::clamp(px(config.windowLeft),0,roomX):roomX/2);
+        int y=bounds.top+(restore?std::clamp(px(config.windowTop),0,roomY):roomY/2);
+        // WS_CAPTION would add a second set of title controls on first show.
+        constexpr DWORD style=WS_POPUP|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU;
+        if(!CreateWindowExW(WS_EX_APPWINDOW,windowClass,L"NORAD@home",style,
+            x,y,
+            w,h,nullptr,nullptr,module,this))return false;
+    }
+    ShowWindow(window,opening && config.windowMaximized?SW_SHOWMAXIMIZED:IsIconic(window)?SW_RESTORE:SW_SHOW);
+    SetForegroundWindow(window);
+    return true;
+}
+bool MapWindow::rememberSize(Config& config) const {
+    // The restored rectangle survives minimize and maximize. Never persist
+    // the size of a taskbar icon or replace the user's normal window size.
+    if(!window)return false;
+    WINDOWPLACEMENT placement{};placement.length=sizeof(placement);
+    if(!GetWindowPlacement(window,&placement))return false;
+    RECT r=placement.rcNormalPosition;
+    const bool maximized=IsZoomed(window) || (IsIconic(window) && (placement.flags&WPF_RESTORETOMAXIMIZED));
+    // Normal placement uses workspace coordinates. Convert to screen
+    // coordinates even with a top or left taskbar on a second display.
+    MONITORINFOEXW display{};display.cbSize=sizeof(display);
+    if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&display))return false;
+    if(!IsIconic(window) && !maximized)GetWindowRect(window,&r);
+    else OffsetRect(&r,display.rcWork.left-display.rcMonitor.left,display.rcWork.top-display.rcMonitor.top);
+    int w=MulDiv(r.right-r.left,96,dpi),h=MulDiv(r.bottom-r.top,96,dpi);
+    int x=MulDiv(r.left-display.rcWork.left,96,dpi),y=MulDiv(r.top-display.rcWork.top,96,dpi);
+    if(w<810 || h<520)return false;
+    unsigned groups=expanded.to_ulong();
+    if(w==config.windowWidth && h==config.windowHeight && config.windowMaximized==maximized &&
+       config.windowDisplay==display.szDevice && x==config.windowLeft && y==config.windowTop &&
+       groups==config.windowGroups && (sliding || density==config.windowDensity))return false;
+    config.windowDisplay=display.szDevice;config.windowLeft=x;config.windowTop=y;
+    config.windowGroups=groups;
+    if(!sliding)config.windowDensity=density;
+    config.windowWidth=w;config.windowHeight=h;config.windowMaximized=maximized;
+    return true;
+}
+void MapWindow::close(){
+    map.reset();
+    if(window)DestroyWindow(window);
+    focus=Count;pressed=hover=cursor=-1;dragging=false;
+    fetching.reset();waiting.reset();expanded.reset();offset=0;wheel=0;pointer={-1,-1};
+    manual={};location={};pan={};mapPressed=panning=sliding=clockHover=false;
+}
+void MapWindow::submit(const Model& model,const Config& active){
+    if(!window || IsIconic(window) || area.right-area.left<64 || area.bottom-area.top<64)return;
+    manual.layer=focus;
+    manual.dpi=dpi/96.f;
+    map.submitWindow(window,model,active,area,manual);
+}
+void MapWindow::refresh(){
+    if(home.lat!=prefs->place.lat || home.lon!=prefs->place.lon || home.name!=prefs->place.name){
+        home=prefs->place;location={};manual.miles=ManualMap::homeRadius;manual.selected={};pan={};
+    }
+    if(focus!=Count && (!supports(focus) || !prefs->readingOn(focus)))focus=Count;
+    auto id=manual.selected.type;
+    if(id!=Count && (!prefs->readingOn(id) || (focus!=Count && id!=focus)))manual.selected={};
+    fonts();layout();
+    InvalidateRect(window,nullptr,FALSE);
+}
+wstring MapWindow::estimate(const Config& c,Tick deadline,Tick utc){
+    if(deadline<=utc)return c.tr(L"Queued");
+    Tick left=deadline-utc;
+    return wstring(c.tr(L"Next check"))+L"  ~"+(left>=3600?
+        format(L"%llu:%02llu:%02llu",left/3600,(left/60)%60,left%60):
+        format(L"%llu:%02llu",left/60,left%60));
+}
+void MapWindow::indicate(const ReadingSet& pending,const ReadingSet& queued,const Deadlines& times){
+    deadlines=times;
+    if(fetching==pending && waiting==queued){
+        // The feed timer ticks once per second. Repaint a countdown only
+        // while someone is looking at it.
+        if(clockHover && queued.any()){
+            RECT list{0,first,side,last};InvalidateRect(window,&list,FALSE);
+        }
+        return;
+    }
+    fetching=pending;waiting=queued;
+    if(fetching.any())SetTimer(window,3,65,nullptr);
+    else KillTimer(window,3);
+    RECT railArea{0,first,side,last};InvalidateRect(window,&railArea,FALSE);
+}
+void MapWindow::fonts(){
+    for(auto f:{normal,bold,icons})if(f)DeleteObject(f);
+    auto make=[&](int size,int weight,const wchar_t* family){
+        return CreateFontW(-px(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,family);
+    };
+    auto face=prefs->language==Language::English?L"Segoe UI Variable Text":prefs->locale().font;
+    normal=make(14,FW_MEDIUM,face);bold=make(14,FW_SEMIBOLD,face);
+    icons=make(12,FW_NORMAL,L"Segoe MDL2 Assets");
+}
+void MapWindow::layout(){
+    dismiss();
+    top=px(36);side=collapsed?0:px(240);
+    first=top+px(44);last=height-px(55);
+    int margin=px(17);
+    area={side+margin,top+px(50),width-margin,height-margin};
+    HDC dc=GetDC(window);
+    auto old=SelectObject(dc,normal);
+    auto menu=[&](int left,const wchar_t* s){
+        SIZE sz{};GetTextExtentPoint32W(dc,s,lstrlenW(s),&sz);
+        return RECT{left,px(3),left+sz.cx+px(24),top-px(3)};
+    };
+    SIZE name{};
+    auto caption=tr(L"Density");
+    GetTextExtentPoint32W(dc,caption,lstrlenW(caption),&name);
+    int a=side+px(36)+name.cx;
+    slider={a,top+px(12),a+std::clamp((width-side)/7,px(90),px(158)),top+px(38)};
+    homeButton={width-px(213),top+px(8),width-px(14),top+px(42)};
+    file=menu(px(45),tr(L"File"));
+    mode=menu(file.right,tr(L"Mode"));
+    SelectObject(dc,old);ReleaseDC(window,dc);
+    // Extend the system material only behind the rail. The map stays opaque.
+    MARGINS m{side,0,top,0};
+    DwmExtendFrameIntoClientArea(window,&m);
+    rows.clear();
+    int y=0;
+    for(auto group:groups){
+        bool heading=false;
+        for(int i=0;i<ReadingEnd;++i)if(belongs(group,Metric(i))){
+            if(!heading){
+                rows.push_back({group,Count,y});y+=px(34);heading=true;
+                if(!expanded[group])break;
+            }
+            rows.push_back({group,Metric(i),y});y+=px(31);
+        }
+        if(heading)y+=px(expanded[group]?7:2);
+    }
+    limit=std::max(0,y-(last-first));
+    scroll(offset);
+}
+void MapWindow::scroll(int y){
+    offset=std::clamp(y,0,limit);
+    int h=std::max(1,last-first),size=std::max(px(28),h*h/(h+limit));
+    int pos=first+(limit?MulDiv(offset,h-size,limit):0);
+    thumb={side-px(6),pos,side-px(2),pos+size};
+    RECT r{0,first,side,last};InvalidateRect(window,&r,FALSE);
+}
+int MapWindow::hit(POINT p) const {
+    if(openMenu && p.y>=top-px(5) && PtInRect(&dropdown,p)){
+        int i=(p.y-dropdown.top-px(5))/px(29);
+        return MenuItem+std::clamp(i,0,int(items.size())-1);
+    }
+    if(p.y<top){
+        if(p.x<px(46))return PanelButton;
+        if(PtInRect(&file,p))return FileButton;
+        if(PtInRect(&mode,p))return ModeButton;
+        if(p.x>=width-px(46))return Close;
+        if(p.x>=width-px(92))return Maximize;
+        if(p.x>=width-px(138))return Minimize;
+        return -1;
+    }
+    RECT track=slider;InflateRect(&track,px(8),0);
+    if(PtInRect(&track,p))return Density;
+    if(PtInRect(&homeButton,p))return ReturnHome;
+    if(p.x<0 || p.x>=side)return -1;
+    if(p.y>=last+px(4))return SettingsButton;
+    if(p.y>=first-px(36) && p.y<first)return Overview;
+    if(p.y>=first && p.y<last){
+        if(p.x>=side-px(9) && limit)return ScrollThumb;
+        for(auto row:rows){
+            int y=first+row.y-offset;
+            if(row.id==Count && p.y>=y && p.y<y+px(34))return GroupButton+row.group;
+            if(row.id!=Count && p.y>=y && p.y<y+px(31))
+                return (p.x>=side-px(55)?SwitchButton:RowButton)+row.id;
+        }
+    }
+    return -1;
+}
+void MapWindow::act(int id){
+    if(id>=MenuItem){choose(id-MenuItem);return;}
+    if(id==FileButton || id==ModeButton){popup(id);return;}
+    if(id==ReturnHome){recenter();return;}
+    if(id==Minimize){ShowWindow(window,SW_MINIMIZE);return;}
+    if(id==Maximize){ShowWindow(window,IsZoomed(window)?SW_RESTORE:SW_MAXIMIZE);return;}
+    if(id==Close){PostMessageW(host,mapEvent,CloseMap,0);return;}
+    if(id==SettingsButton){PostMessageW(host,mapEvent,MapSettings,0);return;}
+    if(id==PanelButton){collapsed=!collapsed;layout();}
+    else if(id==Overview){focus=Count;manual.selected={};}
+    else if(id>=GroupButton && id<GroupButton+ModeCount){
+        expanded.flip(id-GroupButton);
+        PostMessageW(host,mapEvent,SaveWindow,0);
+        layout();
+        RECT r{0,first,side,last};InvalidateRect(window,&r,FALSE);
+        return;
+    }
+    else if(id>=SwitchButton){
+        PostMessageW(host,mapEvent,ChangeReading,id-SwitchButton);
+        return;
+    }else if(id>=RowButton){
+        auto reading=Metric(id-RowButton);
+        focus=focus==reading?Count:reading;
+        manual.selected={};
+        if(!prefs->readingOn(reading)){
+            PostMessageW(host,mapEvent,ChangeReading,reading);
+            return;
+        }
+    }else return;
+    InvalidateRect(window,nullptr,FALSE);
+    PostMessageW(host,mapEvent,RefreshMap,0);
+}
+// The drop-down shares the client surface so the live map can show
+// through it without a second rectangular Windows menu border.
+void MapWindow::popup(int id){
+    bool closing=id==openMenu;
+    dismiss();
+    if(closing)return;
+    openMenu=id;
+    auto add=[&](int command,const wchar_t* title,const wchar_t* shortcut=L"",bool checked=false){
+        wstring name(title);
+        name.erase(std::remove(name.begin(),name.end(),L'&'),name.end());
+        items.push_back({command,name,shortcut,checked});
+    };
+    if(id==ModeButton){
+        for(int i=0;i<ModeCount;++i){
+            if(i && std::none_of(rows.begin(),rows.end(),[i](auto r){return r.group==i;}))continue;
+            add(100+i,tr(modes[i]),L"",prefs->mode==i);
+        }
+    }else{
+        add(MapSettings,tr(L"&Settings…"),L"Ctrl+,");
+        add(MapSaver,tr(L"Screensaver"));
+        add(CloseMap,tr(L"Close window"),L"Ctrl+W");
+        add(MapQuit,tr(L"&Quit"),L"Ctrl+Q");
+    }
+    int left=id==ModeButton?mode.left:file.left;
+    int y=top-px(5);
+    dropdown={left,y,left+px(id==ModeButton?209:228),y+px(10)+int(items.size())*px(29)};
+    InvalidateRect(window,nullptr,FALSE);
+}
+void MapWindow::dismiss(){
+    if(!openMenu)return;
+    items.clear();openMenu=0;choice=-1;hover=-1;
+    InvalidateRect(window,nullptr,FALSE);
+}
+void MapWindow::choose(int index){
+    if(index<0 || index>=int(items.size()))return;
+    int cmd=items[index].command;
+    dismiss();
+    if(cmd>=100)PostMessageW(host,mapEvent,ChangeMode,cmd-100);
+    else PostMessageW(host,mapEvent,cmd,0);
+}
+void MapWindow::drawMenu(HDC dc){
+    using namespace Gdiplus;
+    const auto& r=dropdown;
+    int diam=px(16);
+    {
+        Graphics g(dc);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        GraphicsPath path;
+        path.AddArc(r.left,r.top,diam,diam,180,90);
+        path.AddArc(r.right-diam,r.top,diam,diam,270,90);
+        path.AddArc(r.right-diam,r.bottom-diam,diam,diam,0,90);
+        path.AddArc(r.left,r.bottom-diam,diam,diam,90,90);
+        path.CloseFigure();
+        for(int i=1;i<=4;++i){
+            Pen shade(Color(14,0,0,0),float(px(4*i)));
+            g.DrawPath(&shade,&path);
+        }
+        SolidBrush surface(Color(237,32,32,32));
+        g.FillPath(&surface,&path);
+    }
+    for(int i=0;i<int(items.size());++i){
+        auto& e=items[i];
+        int y=r.top+px(5)+i*px(29);
+        RECT item{r.left+px(5),y,r.right-px(5),y+px(28)};
+        if(choice==i)pill(dc,item,px(6),RGB(50,50,50));
+        if(e.checked)label(dc,icons,L"\ue73e",{r.left+px(10),y,r.left+px(29),item.bottom},ink,DT_CENTER);
+        item.left+=px(openMenu==ModeButton?28:10);item.right-=px(10);
+        label(dc,normal,e.shortcut.c_str(),item,muted,DT_RIGHT);
+        if(!e.shortcut.empty())item.right-=px(60);
+        label(dc,normal,e.title.c_str(),item,ink);
+    }
+}
+
+void MapWindow::chrome(HDC dc){
+    fill(dc,{0,0,width,height},rail);
+    pill(dc,{side,top,width+px(14),height+px(14)},px(13),canvas);
+    auto icon=[&](const wchar_t* glyph,int center,int y,COLORREF color){
+        label(dc,icons,glyph,{center-px(13),y-px(13),center+px(13),y+px(13)},color,DT_CENTER);
+    };
+    auto hoverBox=[&](int id,RECT r){
+        if(hover==id || openMenu==id)pill(dc,r,px(6),id==Close?RGB(181,45,55):pressed==id?selected:over);
+    };
+    hoverBox(PanelButton,{px(6),px(3),px(40),top-px(3)});
+    icon(L"\ue700",px(23),top/2,muted);
+    auto menuHover=[&](int id,RECT r){
+        r.top+=px(2);r.bottom-=px(2);
+        hoverBox(id,r);
+    };
+    menuHover(FileButton,file);menuHover(ModeButton,mode);
+    label(dc,normal,tr(L"File"),file,hover==FileButton||openMenu==FileButton?ink:muted,DT_CENTER);
+    label(dc,normal,tr(L"Mode"),mode,hover==ModeButton||openMenu==ModeButton?ink:muted,DT_CENTER);
+    const wchar_t* glyphs[]={L"\ue921",IsZoomed(window)?L"\ue923":L"\ue922",L"\ue8bb"};
+    for(int i=0;i<3;i++){
+        int x=width-(3-i)*px(46);
+        hoverBox(Minimize+i,{x,0,x+px(46),top});
+        icon(glyphs[i],x+px(23),top/2,text);
+    }
+    int center=top+px(25),right=width-px(23);
+    // Logarithmic spacing keeps the lower, commonly used counts easy to set.
+    double fraction=std::log(density/10.)/std::log(maxDensity/10.);
+    int knob=slider.left+int(std::round(fraction*(slider.right-slider.left)));
+    label(dc,normal,tr(L"Density"),{side+px(22),top,slider.left-px(6),top+px(50)},text);
+    pill(dc,{slider.left,center-px(2),slider.right,center+px(2)},px(2),RGB(72,72,75));
+    if(knob>slider.left)pill(dc,{slider.left,center-px(2),knob,center+px(2)},px(2),RGB(194,194,198));
+    int rad=px(sliding||hover==Density?7:6);
+    pill(dc,{knob-rad,center-rad,knob+rad,center+rad},rad,ink);
+    int countX=slider.right+px(14);
+    label(dc,normal,std::to_wstring(density).c_str(),{countX,top,countX+px(40),top+px(50)},ink);
+    const auto& place=location.valid()?location:prefs->place;
+    SIZE sz{};SelectObject(dc,normal);
+    GetTextExtentPoint32W(dc,place.name.c_str(),int(place.name.size()),&sz);
+    int pin=std::max<int>(std::max<int>(homeButton.left+px(14),countX+px(126)),right-sz.cx-px(16));
+    hoverBox(ReturnHome,homeButton);
+    bool away=location.valid() || manual.miles!=ManualMap::homeRadius;
+    icon(away || hover==ReturnHome?L"\ue72c":L"\ue707",pin,center,away?ink:muted);
+    auto range=format(manual.miles<10?L"%.1f %ls":L"%.0f %ls",manual.miles,tr(L"MI"));
+    label(dc,normal,range.c_str(),{pin-px(100),top,pin-px(20),top+px(50)},muted,DT_RIGHT);
+    label(dc,normal,place.name.c_str(),{pin+px(14),top,right,top+px(50)},text,DT_RIGHT);
+    if(focus!=Count && pin-countX>px(290))
+        label(dc,bold,tr(readingName(focus)),{countX+px(51),top,pin-px(109),top+px(50)},text);
+    if(collapsed)return;
+    RECT overview{px(8),first-px(36),side-px(10),first-px(2)};
+    if(focus==Count || hover==Overview || cursor==Overview)
+        pill(dc,overview,px(8),focus==Count?selected:over);
+    icon(L"\ue774",px(27),first-px(19),ink);
+    overview.left=px(46);overview.right-=px(10);
+    label(dc,bold,tr(L"Overview"),overview,ink);
+    auto saved=SaveDC(dc);
+    IntersectClipRect(dc,0,first,side,last);
+    // A clock means queued or cooling down. Only network activity spins.
+    int tipY=-1;
+    Tick tipTime=0;
+    auto status=[&](int y,bool busy,Tick deadline){
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        float x=float(side-px(65)),r=5.f*dpi/96;
+        Gdiplus::Pen pen(busy?Gdiplus::Color(166,164,169):Gdiplus::Color(116,114,120),
+                         (busy?1.45f:1.f)*dpi/96);
+        if(!busy && !openMenu && clockHover && std::abs(pointer.y-y)<=px(10)){
+            tipY=y;tipTime=deadline;
+        }
+        if(busy)g.DrawArc(&pen,x-r,y-r,2*r,2*r,float(GetTickCount64()%1120)*360/1120,240.f);
+        else{
+            g.DrawEllipse(&pen,x-r,y-r,2*r,2*r);
+            g.DrawLine(&pen,x,float(y),x,y-r*.62f);
+            g.DrawLine(&pen,x,float(y),x+r*.51f,y+r*.22f);
+        }
+    };
+    for(auto row:rows){
+        int y=first+row.y-offset;
+        if(y+px(34)<first || y>=last)continue;
+        if(row.id==Count){
+            int id=GroupButton+row.group;
+            bool hot=hover==id || cursor==id;
+            if(hot)pill(dc,{px(8),y,side-px(10),y+px(33)},px(7),over);
+            icon(expanded[row.group]?L"\ue70d":L"\ue76c",px(25),y+px(17),hot?ink:muted);
+            int enabled=0;
+            bool pending=false,queued=false;
+            Tick earliest=~Tick(0);
+            for(int i=0;i<ReadingEnd;++i)
+                if(belongs(row.group,Metric(i)) && prefs->readingOn(Metric(i))){
+                    ++enabled;pending|=fetching[i];queued|=waiting[i];
+                    if(waiting[i])earliest=std::min(earliest,deadlines[i]);
+                }
+            if((pending||queued) && !expanded[row.group])status(y+px(17),pending,earliest);
+            label(dc,bold,tr(modes[row.group]),{px(44),y,side-px(76),y+px(34)},hot?ink:RGB(187,183,186));
+            label(dc,normal,std::to_wstring(enabled).c_str(),{side-px(44),y,side-px(23),y+px(34)},muted,DT_RIGHT);
+            continue;
+        }
+        bool active=focus==row.id,enabled=prefs->readingOn(row.id);
+        bool hot=hover==RowButton+row.id || hover==SwitchButton+row.id || cursor==RowButton+row.id;
+        RECT r{px(8),y,side-px(10),y+px(30)};
+        if(active||hot)pill(dc,r,px(7),active?selected:over);
+        // The row focuses a feed. Only the switch can turn an enabled one off.
+        r.left=px(34);r.right=side-px(57);
+        if(enabled && (fetching[row.id] || waiting[row.id])){
+            r.right=side-px(75);
+            status(y+px(15),fetching[row.id],deadlines[row.id]);
+        }
+        label(dc,active?bold:normal,tr(readingName(row.id)),r,active?ink:enabled?text:muted);
+        int a=side-px(49),b=side-px(21),cy=y+px(15),h=px(8),k=h-px(2);
+        pill(dc,{a,cy-h,b,cy+h},h,enabled?RGB(226,225,228):hot?RGB(104,101,108):RGB(77,75,80));
+        int cx=enabled?b-h:a+h;
+        pill(dc,{cx-k,cy-k,cx+k,cy+k},k,enabled?RGB(40,39,42):RGB(206,204,209));
+    }
+    if(tipY>=0){
+        auto tip=estimate(*prefs,tipTime,utcSeconds());
+        SIZE extent{};SelectObject(dc,normal);
+        GetTextExtentPoint32W(dc,tip.c_str(),int(tip.size()),&extent);
+        int y=tipY<first+px(48)?tipY+px(17):tipY-px(45);
+        RECT tipBox{std::max<int>(px(8),side-px(40)-extent.cx),y,side-px(17),y+px(28)};
+        pill(dc,tipBox,px(6),RGB(57,56,60));
+        label(dc,normal,tip.c_str(),tipBox,ink,DT_CENTER);
+    }
+    if(limit)pill(dc,thumb,px(2),dragging?muted:RGB(72,69,74));
+    RestoreDC(dc,saved);
+    RECT foot{px(8),last+px(5),side-px(10),height-px(7)};
+    hoverBox(SettingsButton,foot);
+    icon(L"\ue713",px(27),(foot.top+foot.bottom)/2,text);
+    foot.left=px(46);
+    label(dc,normal,tr(L"Settings"),foot,text);
+}
+// Convert to the displayed bitmap, including interim stretch during resizing.
+// The details column never participates in hit testing or wheel zoom.
+bool MapWindow::insidePlot(POINT p) const{
+    const auto& image=map.image;
+    if(!PtInRect(&area,p) || image.pixels.empty())return false;
+    POINT local{MulDiv(p.x-area.left,image.width,area.right-area.left),
+                MulDiv(p.y-area.top,image.height,area.bottom-area.top)};
+    return PtInRect(&image.picks.plot,local);
+}
+const MapPicks::Mark* MapWindow::pick(POINT p) const{
+    if(!insidePlot(p))return nullptr;
+    const auto& image=map.image;
+    float sx=float(image.width)/(area.right-area.left),sy=float(image.height)/(area.bottom-area.top);
+    return image.picks.nearest((p.x-area.left)*sx,(p.y-area.top)*sy,px(10)*std::min(sx,sy));
+}
+RECT MapWindow::plotRect()const{
+    const auto& image=map.image;
+    if(image.pixels.empty())return {};
+    const auto& r=image.picks.plot;
+    int w=area.right-area.left,h=area.bottom-area.top;
+    return {area.left+MulDiv(r.left,w,image.width),area.top+MulDiv(r.top,h,image.height),
+            area.left+MulDiv(r.right,w,image.width),area.top+MulDiv(r.bottom,h,image.height)};
+}
+void MapWindow::moveSlider(int x){
+    double t=std::clamp(double(x-slider.left)/(slider.right-slider.left),0.,1.);
+    double raw=10*std::pow(maxDensity/10.,t);
+    int step=raw<100?5:10;
+    int next=raw>=505?maxDensity:std::max(10,int(std::round(raw/step))*step);
+    if(density==next)return;
+    density=next;
+    RECT header{side,top,width,area.top};
+    InvalidateRect(window,&header,FALSE);
+    SetTimer(window,2,35,nullptr);
+}
+void MapWindow::recenter(){
+    location={};manual.miles=ManualMap::homeRadius;manual.selected={};pan={};pointer={-1,-1};
+    InvalidateRect(window,nullptr,FALSE);
+    PostMessageW(host,mapEvent,RefreshMap,0);
+}
+// Capture the current sharp center once per gesture. Keep the scale,
+// attribution and count in screen space while the geography moves.
+void MapWindow::Pan::begin(const SaverImage& image){
+    const auto& p=image.picks;
+    const auto& plot=p.plot;
+    w=plot.right-plot.left;h=plot.bottom-plot.top;
+    if(w<4 || h<4 || image.pixels.empty())return;
+    origin={L"Map",p.lat,p.lon};
+    milesPerPixel=2*p.miles/h;
+    center.resize(size_t(w)*h);frame.resize(center.size());
+    for(int y=0;y<h;++y){
+        auto src=image.pixels.data()+size_t(y+plot.top)*image.width+plot.left;
+        auto dst=center.data()+size_t(y)*w;
+        if(y<p.band || y>=h-p.band){
+            auto clean=p.underlay.data()+size_t(y<p.band?y:y-h+2*p.band)*w;
+            std::copy_n(clean,w,dst);
+            for(int x=1;x<w-1;x++)if((clean[x]&0xffffff)!=(src[x]&0xffffff))
+                legend.emplace_back(y*w+x,src[x]);
+        }else std::copy_n(src,w,dst);
+    }
+    if(p.vicinity){
+        auto& v=*p.vicinity;
+        outerW=v.width;outerH=v.height;outer=v.pixels;
+        scale=p.miles*outerH/(h*double(v.range));
+        p.drawNeighbors(outer,scale);
+    }
+}
+// Reproject the preview continuously, using the same inverse/forward
+// azimuthal transforms as the atlas. Only mesh vertices need trigonometry.
+// Interpolating source coordinates keeps a pan independent of feed updates.
+void MapWindow::Pan::project(){
+    constexpr int cell=32,precision=4096;
+    struct Point {int x,y;};
+    const int nx=(w+cell-1)/cell,ny=(h+cell-1)/cell;
+    vector<Point> grid(size_t(nx+1)*(ny+1));
+    for(int j=0;j<=ny;j++)for(int i=0;i<=nx;i++){
+        auto [lat,lon]=coordinatesAtOffset(destination,(i*cell-w/2)*milesPerPixel,
+                                                     (h/2-j*cell)*milesPerPixel);
+        double d=distanceMiles(origin.lat,origin.lon,lat,lon)/milesPerPixel;
+        double angle=bearingTo(origin,lat,lon)*deg;
+        auto fixed=[](double v){return int(std::round(std::clamp(v,-120000.,120000.)*precision));};
+        grid[j*(nx+1)+i]={fixed(w*.5+d*std::sin(angle)),fixed(h*.5-d*std::cos(angle))};
+    }
+    auto sample=[](const uint32_t* src,int width,int x,int y){
+        auto p=src+size_t(y>>8)*width+(x>>8);
+        if(p[0]==p[1] && p[0]==p[width] && p[0]==p[width+1])return p[0];
+        return mixRgb(mixRgb(p[0],p[1],x&255),mixRgb(p[width],p[width+1],x&255),y&255);
+    };
+    auto render=[&](int j){
+        auto nodes=grid.data()+size_t(j)*(nx+1);
+        int last=std::min(h-1,(j+1)*cell);
+        for(int y=std::max(1,j*cell);y<last;++y){
+            auto row=frame.data()+size_t(y)*w;
+            auto vertex=[&](int i){
+                auto a=nodes[i],b=nodes[i+nx+1];
+                int f=y-j*cell;
+                return Point{a.x+int(int64_t(b.x-a.x)*f/cell),a.y+int(int64_t(b.y-a.y)*f/cell)};
+            };
+            auto start=vertex(0);
+            for(int i=0;i<nx;i++){
+                auto end=vertex(i+1);
+                int x=start.x,y0=start.y,dx=(end.x-x)/cell,dy=(end.y-y0)/cell;
+                int right=std::min(w-1,(i+1)*cell);
+                for(int col=i*cell;col<right;++col,x+=dx,y0+=dy){
+                    // Leave the one-pixel frame in screen coordinates.
+                    if(x>=precision && y0>=precision && x<(w-2)*precision && y0<(h-2)*precision)
+                        row[col]=sample(center.data(),w,x>>4,y0>>4);
+                    else if(!outer.empty()){
+                        int sx=int(outerW*128+(x-w*(precision/2))*(scale/16));
+                        int sy=int(outerH*128+(y0-h*(precision/2))*(scale/16));
+                        row[col]=sample(outer.data(),outerW,std::clamp(sx,0,(outerW-1)*256-1),
+                                                             std::clamp(sy,0,(outerH-1)*256-1));
+                    }else row[col]=0x050f16;
+                }
+                start=end;
+            }
+            row[0]=row[w-1]=0xff4a4a4c;
+        }
+    };
+    // At desktop sizes a few workers can sample independent rows while
+    // the UI thread participates. Never queue more than one pointer frame.
+    struct Rows {
+        decltype(render)& draw;
+        int count;
+        std::atomic<int> next{0};
+        void run(){
+            for(int i=next.fetch_add(1);i<count;i=next.fetch_add(1))draw(i);
+        }
+    } rows{render,ny};
+    auto work=w*h>=500000?CreateThreadpoolWork([](PTP_CALLBACK_INSTANCE,void* data,PTP_WORK){
+        static_cast<Rows*>(data)->run();
+    },&rows,nullptr):nullptr;
+    if(work)for(int i=0;i<3;++i)SubmitThreadpoolWork(work);
+    rows.run();
+    if(work){
+        WaitForThreadpoolWorkCallbacks(work,FALSE);
+        CloseThreadpoolWork(work);
+    }
+    std::fill_n(frame.data(),w,0xff4a4a4c);
+    std::fill_n(frame.data()+size_t(h-1)*w,w,0xff4a4a4c);
+    for(auto& pixel:legend)frame[pixel.first]=pixel.second;
+    dirty=false;
+}
+void MapWindow::Pan::present(HDC dc,const RECT& plot){
+    int width=plot.right-plot.left,height=plot.bottom-plot.top;
+    if(width<1 || height<1 || frame.empty())return;
+    if(dirty)project();
+    BITMAPINFO info{};
+    auto& b=info.bmiHeader;
+    b.biSize=sizeof(b);b.biWidth=w;b.biHeight=-h;b.biPlanes=1;b.biBitCount=32;
+    if(w==width && h==height)
+        SetDIBitsToDevice(dc,plot.left,plot.top,w,h,0,0,0,h,frame.data(),&info,DIB_RGB_COLORS);
+    else StretchDIBits(dc,plot.left,plot.top,width,height,0,0,w,h,frame.data(),&info,DIB_RGB_COLORS,SRCCOPY);
+}
+void MapWindow::panTo(POINT pt){
+    dragDelta={pt.x-dragStart.x,pt.y-dragStart.y};
+    if(!panning && std::abs(dragDelta.x)<px(4) && std::abs(dragDelta.y)<px(4))return;
+    auto plot=plotRect();
+    if(plot.bottom<=plot.top)return;
+    if(!panning){
+        if(pan.center.empty())pan.begin(map.image);
+        panning=true;
+    }
+    const double miles=pan.milesPerPixel*pan.h/(plot.bottom-plot.top);
+    pan.destination=offsetPlace(location.valid()?location:prefs->place,-dragDelta.x*miles,dragDelta.y*miles);
+    pan.dirty=true;
+    SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
+    InvalidateRect(window,&plot,FALSE);
+}
+void MapWindow::select(POINT p){
+    auto mark=pick(p);
+    manual.selected=mark && !(manual.selected==mark->key)?mark->key:MapKey{};
+    PostMessageW(host,mapEvent,RedrawMap,0);
+}
+void MapWindow::highlight(HDC dc) const{
+    auto mark=pick(pointer);
+    if(!mark || mark->key==manual.selected || !pan.center.empty())return;
+    const auto& image=map.image;
+    float sx=float(area.right-area.left)/image.width,sy=float(area.bottom-area.top)/image.height;
+    int x=area.left+int(mark->x*sx+.5f),y=area.top+int(mark->y*sy+.5f);
+    auto bounds=image.picks.plot;
+    int left=area.left+int(bounds.left*sx),right=area.left+int(bounds.right*sx);
+    int topEdge=area.top+int(bounds.top*sy),bottom=area.top+int(bounds.bottom*sy);
+    int save=SaveDC(dc);
+    IntersectClipRect(dc,left,topEdge,right,bottom);
+    mark->highlight(dc,float(x),float(y),1.10f*dpi/96,false);
+    RestoreDC(dc,save);
+}
+void MapWindow::paint(HDC dc,RECT damage){
+    // On animation frames only the map is dirty. Do not rasterize the rail
+    // or allocate another full-window bitmap on the renderer's hot path.
+    if(damage.left<area.left || damage.top<area.top || damage.right>area.right || damage.bottom>area.bottom){
+        int w=damage.right-damage.left,h=damage.bottom-damage.top;
+        if(w<=0||h<=0)return;
+        BITMAPINFO info{};
+        auto& b=info.bmiHeader;b.biSize=sizeof(b);b.biWidth=w;b.biHeight=-h;b.biPlanes=1;b.biBitCount=32;
+        void* bits=nullptr;
+        HBITMAP buffer=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+        if(buffer){
+            HDC memory=CreateCompatibleDC(dc);
+            auto old=SelectObject(memory,buffer);
+            SetViewportOrgEx(memory,-damage.left,-damage.top,nullptr);
+            chrome(memory);
+            GdiFlush();
+            // A translucent DWM sidebar on Windows 11, solid charcoal on
+            // Windows 10 or when the system material is unavailable.
+            auto pixels=static_cast<uint32_t*>(bits);
+            for(int y=0;y<h;++y){
+                int n=std::clamp<int>((y+damage.top<top?width:side)-damage.left,0,w);
+                for(int x=0;x<n;++x){
+                    auto& v=pixels[y*w+x];
+                    if(glass && (v&0xffffff)==0x1f1b1d)v=0xdb141011;
+                    else v|=0xff000000;
+                }
+            }
+            int save=SaveDC(dc);
+            ExcludeClipRect(dc,area.left,area.top,area.right,area.bottom);
+            BitBlt(dc,damage.left,damage.top,w,h,memory,damage.left,damage.top,SRCCOPY);
+            RestoreDC(dc,save);
+            SelectObject(memory,old);DeleteDC(memory);DeleteObject(buffer);
+        }
+    }
+    RECT overlap{};
+    if(IntersectRect(&overlap,&damage,&area)){
+        if(!map.image.pixels.empty()){
+            if(!pan.center.empty()){
+                auto plot=plotRect();
+                // Paint the chrome only on full repaints. Pointer motion
+                // damages just the plot, which is presented in one blit.
+                if(damage.left<plot.left || damage.top<plot.top || damage.right>plot.right || damage.bottom>plot.bottom){
+                    int saved=SaveDC(dc);
+                    ExcludeClipRect(dc,plot.left,plot.top,plot.right,plot.bottom);
+                    map.image.present(dc,area,GetTickCount64());
+                    RestoreDC(dc,saved);
+                }
+                pan.present(dc,plot);
+            }else{
+                map.image.present(dc,area,GetTickCount64());
+                if(!openMenu)highlight(dc);
+            }
+        }
+        else{
+            fill(dc,area,canvas);
+            label(dc,normal,tr(L"Updating…"),area,muted,DT_CENTER);
+        }
+    }
+    if(openMenu)drawMenu(dc);
+}
+void MapWindow::key(UINT k){
+    if(openMenu){
+        int n=int(items.size());
+        if(k==VK_ESCAPE || k==VK_F10)dismiss();
+        else if(k==VK_RETURN || k==VK_SPACE)choose(choice);
+        else if(k==VK_LEFT || k==VK_RIGHT)popup(openMenu==FileButton?ModeButton:FileButton);
+        else if(k==VK_UP || k==VK_DOWN){
+            choice=choice<0?(k==VK_UP?n-1:0):(choice+n+(k==VK_UP?-1:1))%n;
+            InvalidateRect(window,&dropdown,FALSE);
+        }
+        return;
+    }
+    if(GetKeyState(VK_CONTROL)&0x8000){
+        if(k==VK_HOME)recenter();
+        else if(k=='W')act(Close);
+        else if(k=='Q')PostMessageW(host,mapEvent,MapQuit,0);
+        else if(k==VK_OEM_COMMA)act(SettingsButton);
+        else if(k=='B')act(PanelButton);
+        return;
+    }
+    if(k==VK_ESCAPE){
+        cursor=-1;
+        if(manual.selected.type!=Count){manual.selected={};PostMessageW(host,mapEvent,RedrawMap,0);}
+        else act(Overview);
+        return;
+    }
+    if(k==VK_F10){popup(FileButton);return;}
+    if(collapsed)return;
+    if(k==VK_RETURN||k==VK_SPACE){
+        if(cursor>=RowButton && k==VK_SPACE)act(cursor-RowButton+SwitchButton);
+        else act(cursor);
+        return;
+    }
+    if(k!=VK_UP && k!=VK_DOWN && k!=VK_HOME && k!=VK_END && k!=VK_TAB)return;
+    vector<int> stops{Overview};
+    for(auto r:rows)stops.push_back(r.id==Count?GroupButton+r.group:RowButton+r.id);
+    stops.push_back(SettingsButton);
+    int i=int(std::find(stops.begin(),stops.end(),cursor)-stops.begin());
+    int count=int(stops.size());
+    bool back=k==VK_UP || (k==VK_TAB && (GetKeyState(VK_SHIFT)&0x8000));
+    if(k==VK_HOME)i=0;
+    else if(k==VK_END)i=count-2;
+    else if(i==count)i=back?count-1:0;
+    else i=(i+(back?-1:1)+count)%count;
+    cursor=stops[i];
+    if(cursor==Overview)scroll(0);
+    for(auto r:rows)if(cursor==(r.id==Count?GroupButton+r.group:RowButton+r.id)){
+        if(r.y<offset)scroll(r.y-px(34));
+        if(first+r.y-offset+px(31)>last)scroll(first+r.y+px(31)-last);
+    }
+    RECT sidebar{0,top,side,height};InvalidateRect(window,&sidebar,FALSE);
+}
+
+LRESULT CALLBACK MapWindow::procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    auto self=reinterpret_cast<MapWindow*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    if(msg==WM_NCCREATE){
+        self=static_cast<MapWindow*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        self->window=hwnd;
+        SetWindowLongPtrW(hwnd,GWLP_USERDATA,LONG_PTR(self));
+    }
+    if(!self)return DefWindowProcW(hwnd,msg,wp,lp);
+    auto result=self->message(msg,wp,lp);
+    if(msg==WM_NCDESTROY)self->window=nullptr;
+    return result;
+}
+LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
+    POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+    switch(msg){
+    case WM_CREATE:{
+        dpi=GetDpiForWindow(window);fonts();
+        BOOL dark=TRUE;DwmSetWindowAttribute(window,20,&dark,sizeof(dark));
+        COLORREF border=RGB(61,58,60);
+        DwmSetWindowAttribute(window,34,&border,sizeof(border));
+        int backdrop=3;
+        glass=SUCCEEDED(DwmSetWindowAttribute(window,38,&backdrop,sizeof(backdrop)));
+        return 0;
+    }
+    case WM_NCCALCSIZE:return 0;
+    case WM_NCACTIVATE:
+        // NCCALCSIZE gives us the entire frame. Let Windows track activation
+        // without drawing its inactive white sizing border over our pixels.
+        return DefWindowProcW(window,msg,wp,-1);
+    case WM_NCPAINT:return 0;
+    case WM_ACTIVATE:
+        if(LOWORD(wp)==WA_INACTIVE){pointer={-1,-1};hover=-1;dismiss();}
+        InvalidateRect(window,nullptr,FALSE);
+        break;
+    case WM_NCHITTEST:{
+        ScreenToClient(window,&pt);
+        if(!IsZoomed(window)){
+            int edge=px(5);
+            bool l=pt.x<edge,r=pt.x>=width-edge,t=pt.y<edge,b=pt.y>=height-edge;
+            if(t)return l?HTTOPLEFT:r?HTTOPRIGHT:HTTOP;
+            if(b)return l?HTBOTTOMLEFT:r?HTBOTTOMRIGHT:HTBOTTOM;
+            if(l||r)return l?HTLEFT:HTRIGHT;
+        }
+        return pt.y<top && hit(pt)<0?HTCAPTION:HTCLIENT;
+    }
+    case WM_GETMINMAXINFO:{
+        auto info=reinterpret_cast<MINMAXINFO*>(lp);
+        info->ptMinTrackSize={px(810),px(520)};
+        // A borderless popup otherwise maximizes over the shell, even if
+        // its client drawing is clipped. Reserve the taskbar on any edge.
+        MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
+        if(GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor)){
+            auto& work=monitor.rcWork;
+            info->ptMaxPosition={work.left-monitor.rcMonitor.left,work.top-monitor.rcMonitor.top};
+            info->ptMaxSize={work.right-work.left,work.bottom-work.top};
+            info->ptMinTrackSize.x=std::min(info->ptMinTrackSize.x,info->ptMaxSize.x);
+            info->ptMinTrackSize.y=std::min(info->ptMinTrackSize.y,info->ptMaxSize.y);
+        }
+        return 0;
+    }
+    case WM_DPICHANGED:{
+        dpi=HIWORD(wp);fonts();
+        auto r=reinterpret_cast<RECT*>(lp);
+        SetWindowPos(window,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_EXITSIZEMOVE:PostMessageW(host,mapEvent,SaveWindow,0);return 0;
+    case WM_SIZE:
+        if(wp==SIZE_MINIMIZED){KillTimer(window,1);pan={};map.reset();return 0;}
+        width=LOWORD(lp);height=HIWORD(lp);
+        layout();InvalidateRect(window,nullptr,FALSE);
+        SetTimer(window,1,90,nullptr);
+        return 0;
+    case WM_TIMER:
+        if(wp==3){
+            if(!collapsed && !IsIconic(window)){
+                RECT railArea{side-px(73),first,side-px(57),last};InvalidateRect(window,&railArea,FALSE);
+            }
+            return 0;
+        }
+        if(wp==2){KillTimer(window,2);PostMessageW(host,mapEvent,RedrawMap,0);return 0;}
+        if(wp==1){KillTimer(window,1);PostMessageW(host,mapEvent,RefreshMap,0);}
+        return 0;
+    case WM_SYSKEYDOWN:
+        if(wp=='F'||wp=='M'){popup(wp=='M'?ModeButton:FileButton);return 0;}
+        break;
+    case WM_KEYDOWN:key(UINT(wp));return 0;
+    case WM_MOUSEWHEEL:
+        if(openMenu || sliding || mapPressed)return 0;
+        ScreenToClient(window,&pt);
+        if(insidePlot(pt)){
+            const auto& r=map.image.picks.plot;
+            manual.zoom(GET_WHEEL_DELTA_WPARAM(wp)/double(WHEEL_DELTA),ManualMap::limit(r.right-r.left,r.bottom-r.top));
+            RECT header{side,top,width,top+px(50)};
+            InvalidateRect(window,&header,FALSE);
+            SetTimer(window,2,22,nullptr);
+        }else if(!collapsed && pt.x<side){
+            wheel+=GET_WHEEL_DELTA_WPARAM(wp);
+            scroll(offset-(wheel/WHEEL_DELTA)*px(93));wheel%=WHEEL_DELTA;
+        }
+        return 0;
+    case WM_MOUSEMOVE:{
+        if(mapPressed){panTo(pt);return 0;}
+        if(sliding){moveSlider(pt.x);return 0;}
+        if(dragging){
+            int span=last-first-(thumb.bottom-thumb.top);
+            if(span>0)scroll(MulDiv(pt.y-first-grab,limit,span));
+            return 0;
+        }
+        TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,window,0};TrackMouseEvent(&track);
+        int id=hit(pt);
+        if(openMenu){
+            if((id==ModeButton || id==FileButton) && openMenu!=id)popup(id);
+            int next=id>=MenuItem?id-MenuItem:-1;
+            if(choice!=next){choice=next;InvalidateRect(window,&dropdown,FALSE);}
+            return 0;
+        }
+        auto before=pick(pointer);
+        bool nearClock=!collapsed && pt.y>=first && pt.y<last && std::abs(pt.x-(side-px(65)))<=px(10);
+        if((nearClock || clockHover) && waiting.any()){
+            RECT list{0,first,side,last};InvalidateRect(window,&list,FALSE);
+        }
+        clockHover=nearClock;
+        pointer=pt;
+        auto after=pick(pointer);
+        if(before!=after)InvalidateRect(window,&area,FALSE);
+        if(after || id==Density || id==ReturnHome)SetCursor(LoadCursorW(nullptr,IDC_HAND));
+        if(hover!=id || cursor!=-1){
+            if(id==Density || hover==Density || id==ReturnHome || hover==ReturnHome){
+                RECT controls{side,top,width,area.top};InvalidateRect(window,&controls,FALSE);
+            }
+            bool caption=pt.y<top||hover<=Close;
+            hover=id;cursor=-1;
+            RECT r{0,0,side,height};InvalidateRect(window,&r,FALSE);
+            if(caption){RECT bar{0,0,width,top};InvalidateRect(window,&bar,FALSE);}
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        clockHover=false;pointer={-1,-1};hover=-1;InvalidateRect(window,nullptr,FALSE);return 0;
+    case WM_LBUTTONDOWN:
+        pressed=hit(pt);
+        if(openMenu && pressed<MenuItem && pressed!=FileButton && pressed!=ModeButton){
+            pressed=-1;dismiss();return 0;
+        }
+        if(pressed<0 && insidePlot(pt)){
+            mapPressed=true;dragStart=pt;dragDelta={};SetCapture(window);return 0;
+        }
+        if(pressed==Density){
+            sliding=true;SetCapture(window);moveSlider(pt.x);return 0;
+        }
+        if(pressed>=0)SetCapture(window);
+        if(pressed==ScrollThumb){
+            dragging=true;grab=PtInRect(&thumb,pt)?pt.y-thumb.top:(thumb.bottom-thumb.top)/2;
+            SendMessageW(window,WM_MOUSEMOVE,0,lp);
+        }
+        return 0;
+    case WM_LBUTTONUP:{
+        if(sliding){
+            moveSlider(pt.x);sliding=false;ReleaseCapture();
+            KillTimer(window,2);
+            PostMessageW(host,mapEvent,ChangeDensity,density);
+            InvalidateRect(window,nullptr,FALSE);
+            return 0;
+        }
+        if(mapPressed){
+            panTo(pt);
+            bool moved=panning;
+            mapPressed=panning=false;
+            ReleaseCapture();
+            if(!moved){select(pt);return 0;}
+            if(pan.destination.valid()){
+                // Commit exactly the preview center. Keep that preview until
+                // its sharp replacement arrives, skipping older worker frames.
+                location=pan.destination;
+                pointer={-1,-1};
+                PostMessageW(host,mapEvent,RefreshMap,0);
+            }
+            InvalidateRect(window,nullptr,FALSE);
+            return 0;
+        }
+        int id=pressed;ReleaseCapture();
+        if(id>=0 && id==hit(pt))act(id);
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        if(sliding || mapPressed){
+            if(sliding){density=prefs->windowDensity;PostMessageW(host,mapEvent,RedrawMap,0);}
+            if(mapPressed)pan={};
+            mapPressed=panning=sliding=false;
+            InvalidateRect(window,nullptr,FALSE);
+        }
+        pressed=-1;dragging=false;return 0;
+    case WM_NCLBUTTONDOWN:dismiss();break;
+    case widgetMapReady:
+        if(!wp){pan={};map.reset();}
+        else if(map.take()){
+            const auto& next=map.image.picks;
+            if(!panning && pan.destination.valid() && next.lat==pan.destination.lat &&
+               next.lon==pan.destination.lon)pan={};
+            const auto& r=next.plot;
+            auto limit=ManualMap::limit(r.right-r.left,r.bottom-r.top);
+            if(manual.miles>limit){
+                manual.miles=limit;
+                InvalidateRect(window,nullptr,FALSE);
+            }else InvalidateRect(window,&area,FALSE);
+        }
+        return 0;
+    case WM_ERASEBKGND:return 1;
+    case WM_PRINTCLIENT:paint(HDC(wp),{0,0,width,height});return 0;
+    case WM_PAINT:{
+        PAINTSTRUCT ps{};auto dc=BeginPaint(window,&ps);
+        paint(dc,ps.rcPaint);EndPaint(window,&ps);
+        return 0;
+    }
+    case WM_CLOSE:act(Close);return 0;
+    case WM_DESTROY:
+        dismiss();
+        for(auto f:{normal,bold,icons})if(f)DeleteObject(f);
+        normal=bold=icons=nullptr;
+        return 0;
+    }
+    return DefWindowProcW(window,msg,wp,lp);
+}
+}

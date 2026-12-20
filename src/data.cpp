@@ -207,6 +207,17 @@ bool loadConfig(const wstring& path, Config& c){
     c.switchSeconds=match==std::end(switchIntervals)?defaultSwitchSeconds:*match;
     c.monitor=str(obj,"monitor");
     flag("shuffle",c.shuffle);flag("animate",c.animate);
+#ifndef __APPLE__
+    c.windowed=c.windowMaximized=false;
+    flag("windowed",c.windowed);flag("windowMaximized",c.windowMaximized);
+    c.windowDensity=integer("windowDensity",defaultDensity,10,maxDensity);
+    c.windowDisplay=str(obj,"windowDisplay");
+    c.windowLeft=integer("windowLeft",0,-32768,32768);
+    c.windowTop=integer("windowTop",0,-32768,32768);
+    c.windowGroups=integer("windowGroups",0,0,(1<<ModeCount)-1);
+    c.windowWidth=integer("windowWidth",1400,810,16384);
+    c.windowHeight=integer("windowHeight",866,520,16384);
+#endif
     c.fullMap=obj.get("fullMap").is<bool>() && obj.get("fullMap").get<bool>();
     c.mapHighlights=integer("mapHighlights",int(mapHighlightLimit),1,int(mapFeedLimit));
     flag("nowPlaying",c.nowPlaying);
@@ -309,6 +320,14 @@ bool saveConfig(const wstring& path,const Config& c){
     obj["switchSeconds"]=Json(double(c.switchSeconds));
     obj["monitor"]=Json(utf8(c.monitor));obj["shuffle"]=Json(c.shuffle);
     obj["animate"]=Json(c.animate);obj["fullMap"]=Json(c.fullMap);
+#ifndef __APPLE__
+    obj["windowed"]=Json(c.windowed);obj["windowMaximized"]=Json(c.windowMaximized);
+    obj["windowDensity"]=Json(double(c.windowDensity));
+    obj["windowDisplay"]=Json(utf8(c.windowDisplay));
+    obj["windowLeft"]=Json(double(c.windowLeft));obj["windowTop"]=Json(double(c.windowTop));
+    obj["windowGroups"]=Json(double(c.windowGroups));
+    obj["windowWidth"]=Json(double(c.windowWidth));obj["windowHeight"]=Json(double(c.windowHeight));
+#endif
     obj["mapHighlights"]=Json(double(c.mapStopLimit()));
     obj["nowPlaying"]=Json(c.nowPlaying);
     obj["launches"]=Json(c.launches);obj["spaceXOnly"]=Json(c.spaceXOnly);
@@ -517,7 +536,14 @@ wstring fetchAddress(bool ipv6){
 std::string fetchOrbits(){
     return download(L"celestrak.org",L"/NORAD/elements/gp.php?GROUP=active&FORMAT=csv");
 }
-AircraftFeed parseAircraft(const string& body,bool regional){
+// Higher density widens the same point request. Keep the usual small
+// panel selection independent of the larger map sample.
+static int flightRadius(bool regional,int density){
+    if(!regional)return FlightGrid::radius;
+    return std::clamp(FlightGrid::regionalRadius+(density-defaultDensity)/2,FlightGrid::regionalRadius,250);
+}
+AircraftFeed parseAircraft(const string& body,bool regional,int density){
+    const size_t capacity=density?maxDensity:mapFeedLimit;
     Json root;
     if(!picojson::parse(root,body).empty()||!root.is<picojson::object>())return {};
     const auto& list=root.get("ac");
@@ -530,7 +556,7 @@ AircraftFeed parseAircraft(const string& body,bool regional){
         // clockwise from true north. Track describes travel, not position.
         const double miles=num(row,"dst",-1)*1.150779448;
         const double bearing=num(row,"dir",-1),age=num(row,"seen_pos",-1);
-        if(miles<0 || miles>(regional?FlightGrid::regionalRadius:FlightGrid::radius) || bearing<0 || bearing>360 ||
+        if(miles<0 || miles>flightRadius(regional,density) || bearing<0 || bearing>360 ||
            age<0 || age>60 || std::abs(num(row,"lat",999))>90 || std::abs(num(row,"lon",999))>180)continue;
         auto track=num(row,"track",-1);
         if(track<0||track>360)track=-1;
@@ -570,15 +596,15 @@ AircraftFeed parseAircraft(const string& body,bool regional){
             if(list.size()>limit)list.pop_back();
         };
         if(miles<=FlightGrid::radius)insert(result.planes,FlightGrid::limit,Flight::first);
-        insert(result.mapPlanes,mapFeedLimit,nearer);
+        insert(result.mapPlanes,capacity,nearer);
         if(plane.government){
             if(miles<=FlightGrid::radius)insert(result.alternatePlanes,FlightGrid::limit,Flight::first);
-            insert(result.alternateMap,mapFeedLimit,nearer);
+            insert(result.alternateMap,capacity,nearer);
         }
     }
     for(auto* list:{&result.mapPlanes,&result.alternateMap}){
         auto& all=*list;
-        if(regional){
+        if(regional && !density){
             size_t local=std::count_if(all.begin(),all.end(),[](const Flight& f){return f.miles<=FlightGrid::radius;});
             if(all.size()>std::max(local,FlightGrid::contextLimit))all.resize(std::max(local,FlightGrid::contextLimit));
         }
@@ -586,16 +612,19 @@ AircraftFeed parseAircraft(const string& body,bool regional){
     return result;
 }
 AircraftFeed fetchAircraft(Place center,bool regional){
+    return fetchMapAircraft(center,regional,0);
+}
+AircraftFeed fetchMapAircraft(Place center,bool regional,int density){
     if(!center.valid())return {};
     // Widen an existing request rather than making a second API call.
-    double miles=regional?FlightGrid::regionalRadius:FlightGrid::radius;
+    double miles=flightRadius(regional,density);
     auto path=format(L"/v2/point/%.4f/%.4f/%d",center.lat,center.lon,int(std::ceil(miles/1.150779448)));
     unsigned delay=0;
-    auto feed=parseAircraft(download(L"api.adsb.lol",path,false,&delay),regional);
+    auto feed=parseAircraft(download(L"api.adsb.lol",path,false,&delay,density?4*1024*1024:0),regional,density);
     feed.retrySeconds=delay;
     return feed;
 }
-static MarineFeed readMarine(const string& body,const Place& center,Tick utc,const vector<unsigned>* cruise){
+static MarineFeed readMarine(const string& body,const Place& center,Tick utc,const vector<unsigned>* cruise,size_t capacity=mapFeedLimit){
     Json root;
     if(!center.valid() || !picojson::parse(root,body).empty() || !root.is<picojson::object>() ||
        str(root,"type")!=L"FeatureCollection" || !root.get("features").is<picojson::array>())return {};
@@ -648,28 +677,31 @@ static MarineFeed readMarine(const string& body,const Place& center,Tick utc,con
         if(type>=1 && type<=99 && std::floor(type)==type)ship.type=int(type);
         ship.stationary=nav==1 || nav==5 || nav==6 || (ship.speed>=0 && ship.speed<1);
         if(cruise && (ship.type<60 || ship.type>69))continue;
-        result.include(ship);
+        result.include(ship,capacity);
     }
     return result;
 }
-MarineFeed parseMarine(const string& body,const Place& center,Tick utc){
-    return readMarine(body,center,utc,nullptr);
+MarineFeed parseMarine(const string& body,const Place& center,Tick utc,size_t capacity){
+    return readMarine(body,center,utc,nullptr,capacity);
 }
 MarineFeed parseCruiseReports(const string& body,const Place& center,Tick utc,const vector<unsigned>& ids){
     return readMarine(body,center,utc,&ids);
 }
 MarineFeed fetchMarine(Place center){
+    return fetchMapMarine(center,mapFeedLimit);
+}
+MarineFeed fetchMapMarine(Place center,size_t capacity){
     MarineFeed all;
     for(const auto& path:marineQueries(center)){
         unsigned retry=0;
         auto body=download(L"ais.openwaters.io",path,false,&retry);
         if(body.empty()){MarineFeed failed;failed.retrySeconds=retry;return failed;}
-        auto part=parseMarine(body,center,utcSeconds());
+        auto part=parseMarine(body,center,utcSeconds(),capacity);
         if(!part.ok)return {};
         if(!all.ok)all=std::move(part);
         else{
-            for(auto& ship:part.mapShips)all.include(ship);
-            for(auto& ship:part.mapMoving)all.include(ship);
+            for(auto& ship:part.mapShips)all.include(ship,capacity);
+            for(auto& ship:part.mapMoving)all.include(ship,capacity);
         }
     }
     return all;
