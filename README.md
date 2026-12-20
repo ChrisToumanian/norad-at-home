@@ -22,9 +22,9 @@ Windows 10 and 11 x64 · macOS 13 or later on Apple silicon and Intel. See the [
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.24.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.24.0)** opens with an interactive map on new installations. Choose **Readings** to arrange live panels in the same window. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.25.0 for Windows and Mac](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.25.0)** adds offline park boundaries, railways, highways and shipping lanes. Turn on **Parks** under **Environment**, or enable **Trains**, **Highway traffic** or **Marine traffic** under **Traffic** to see the corresponding routes. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
 
-The [Mac download](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.22.0) remains at v1.22.0 with the desktop widget and in-app screen saver.
+The [Mac app](macos/README.md) shows the new layers in the desktop widget and in-app screen saver. Windows also offers an interactive map with [scrollable object details](MAP-DETAILS.md) and a **Readings** view.
 
 ## Windowed map on Windows
 
@@ -163,12 +163,13 @@ This release uses an ad hoc signature and has no Apple notarization. If macOS bl
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
-**Verify your download.** The Windows package from [GitHub v1.24.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.24.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
+**Verify your download.** The Windows package from [GitHub v1.25.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.25.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
 
 | File | SHA-256 |
 | --- | --- |
-| `norad-at-home.zip` | `93033ebd95c49b056b06f065a09a45b8484045712e8607bce4ef32d8a8776f12` |
-| `norad-at-home.exe` and `NORAD@home.scr` | `b109a2b6a3b1ffbab49a0516296a44586d30af2a2effd1f0e16a09b593e81f25` |
+| `norad-at-home.zip` | `c8ac7e88ebc23d14131b98131a87ddbe862c2257e23cdd971676b5d838cc39bd` |
+| `norad-at-home.exe` and `NORAD@home.scr` | `aa227e0db7f8e329f6e7af499dcde68d6937912dacf90d1b850bdbcfedc47c0a` |
+| `norad-at-home-mac.zip` | `c75069c652afc3c39ba062c06aca5deb18a6bf595847f34925e2e9add34e8e08` |
 
 1. Extract the ZIP into a folder you can write to. Keep the two programs and the `Skins` folder together. If you downloaded source code, [build it first](#build-from-source).
 2. Double-click the executable to open the map. Choose **Readings** in the sidebar to explore the widget panels in the same window.

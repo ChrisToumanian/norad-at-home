@@ -10,7 +10,7 @@ The universal app runs on Apple silicon and Intel Macs with macOS 13 or later.
 
 The Mac app uses an ad hoc signature. This release has no Apple Developer ID signature or Apple notarization. macOS may decline to open the download. You can build a copy from source below. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) before deciding whether to open a downloaded build.
 
-The SHA-256 for the v1.22.0 Mac download is `7ae28f6904371977694b1546b035061375df3091da08d45bc67d58bd03216655`.
+The SHA-256 for the [v1.25.0 Mac download](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.25.0) is `c75069c652afc3c39ba062c06aca5deb18a6bf595847f34925e2e9add34e8e08`.
 
 ## Settings
 
@@ -20,6 +20,8 @@ Open **N@ → Settings…**. Changes apply immediately and survive a restart.
 - **Appearance** controls the skin, primary color, brightness, display, corner and widget grid. Switching skins loads the new primary color. Reset restores it after a custom choice.
 - **Readings** puts every category in one searchable list. An operating mode selects a starting set. Click a reading’s name to enable it. Click again to lock or unlock it. Use its switch to turn it off. Auto restores the original selection. Unavailable sensors are dimmed.
 - **Traffic** contains filters for aircraft, vessels, satellites and launches. The trackers share the city in General.
+
+In **Readings**, enable **Environment → Parks** for nearby park names and simplified boundaries. Under **Traffic**, **Marine traffic** combines local vessels and cruise ships. **Trains**, **Highway traffic** and **Marine traffic** add the corresponding routes to the map. The outlines and routes are bundled with the app. Live traffic coverage varies by region. See [map coverage and sources](../MAP-DETAILS.md#transport-coverage).
 
 With **Full size map** on, the widget and screen saver each give the area below the top strips to one map. The map follows enabled readings. Give the first feeds time to arrive. Turn the switch off to return to individual panels.
 
