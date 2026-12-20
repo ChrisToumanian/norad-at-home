@@ -30,7 +30,7 @@ struct Reader {
 };
 
 // Tile offsets are relative to the end of the index, all little-endian.
-// Each tile stores two lengths, two sets of delta-coded rings, then cities.
+// Each world tile stores two lengths, two sets of delta-coded rings, then cities.
 struct Atlas {
     const BYTE* index=nullptr;
     const BYTE* data=nullptr;
@@ -108,6 +108,21 @@ struct Coast {
         return true;
     }
 };
+
+// Each town group has a country, optional US state and a bounded
+// stream of ordinary city records. Read only tiles touching this view.
+template<class Fn> void townGroups(int id,Fn emit){
+    static const Atlas towns(22,"TWN1");
+    if(!towns.data)return;
+    auto tile=towns.tile(id);
+    while(tile.left()>=6){
+        const auto* region=tile.p;tile.p+=4;
+        auto length=tile.word();
+        if(length>tile.left())break;
+        emit(Reader{tile.p,tile.p+length},region);
+        tile.p+=length;
+    }
+}
 
 void collect(Reader r,const Projection& project,int south,int west,int halfWidth,int halfHeight,vector<MapLayer::City>& cities,size_t limit){
     // Records are already in descending priority within each tile.
@@ -207,18 +222,163 @@ struct Borders {
 #include "map-context.inc"
 }
 
+// Look up only the chosen city's edition. No online reverse geocoding.
+search::Edition search::newsEdition(const Place& city){
+    const hud::Atlas places(21,"NWS1");
+    if(!places.data || !city.valid())return {};
+    int row=std::min(rows-1,int((city.lat+90)/step)),col=std::min(cols-1,int((city.lon+180)/step));
+    int x=int(std::round((city.lon+180-col*step)*unit)),y=int(std::round((city.lat+90-row*step)*unit));
+    auto r=places.tile(row*cols+col);
+    while(r.left()>=5){
+        int a=r.word(),b=r.word(),flags=*r.p++,len=flags&127;
+        if(len<2 || size_t(len)>r.left())break;
+        if(x==a && y==b){
+            auto code=fromBytes({reinterpret_cast<const char*>(r.p),size_t(len)});
+            if(code.size()>=2){
+                bool us=code.substr(0,2)==L"US";
+                return {code.substr(0,2),us?code.substr(2):L"",us?L"":code.substr(2),bool(flags&128)};
+            }
+        }
+        r.p+=len;
+    }
+    return {};
+}
+
+bool MapSweep::matches(const Config& c)const{
+    return origin.lat==c.place.lat && origin.lon==c.place.lon && origin.valid() &&
+           radius==c.windowRadius && std::abs(aspect-c.windowAspect)<.01;
+}
+
+Place MapSweep::next(const Config& c,Metric id,double reach){
+    if(!c.browsingMap || !c.place.valid()){*this={};return c.place;}
+    if(!matches(c)){
+        origin=c.place;radius=c.windowRadius;aspect=c.windowAspect;
+        stops.clear();turn=pass=0;
+    }
+    if(reach<=0 || radius*std::hypot(1.,aspect)<=reach || radius<=0 || aspect<=0)return origin;
+    if(turn<stops.size())return stops[turn++];
+
+    // Read just the visible atlas tiles. Coastal queries use a shoreline
+    // vertex, skipping artificial edges where a land polygon was tiled.
+    // Other queries favor populated areas in different parts of the plot.
+    const Atlas atlas;
+    if(!atlas.data)return origin;
+    const double width=radius*aspect;
+    const int nx=std::clamp(int(std::ceil(width/reach)),2,9);
+    const int ny=std::clamp(int(std::ceil(radius/reach)),2,7);
+    const Projection project{std::sin(origin.lat*rad),std::cos(origin.lat*rad),origin.lon,earth};
+    struct Anchor {Place place;double x=0,y=0,score=0;};
+    vector<Anchor> grid(nx*ny);
+    unsigned state=unsigned(GetCurrentProcessId())+7919u*++pass+unsigned(id);
+    auto consider=[&](double lat,double lon){
+        auto pt=project(lat,lon);
+        double x=pt.X,y=pt.Y;
+        if(std::abs(x)>=width || std::abs(y)>=radius || std::hypot(x,y)<reach*.55)return;
+        bool ca=lon< -112 && lon> -127 && lat>30 && lat<44;
+        if((id==Water || id==RoadCameras) && !ca)return;
+        if(id==Road && !ca && !(lon> -140 && lon< -114 && lat>=48 && lat<61))return;
+        if((id==Towers || id==Broadcast) && !(lat>16 && lat<73 && lon< -60))return;
+        double u=(1+x/width)*nx*.5,v=(1+y/radius)*ny*.5;
+        auto& cell=grid[std::min(ny-1,int(v))*nx+std::min(nx-1,int(u))];
+        state=1664525u*state+1013904223u;
+        double score=1.0+double(state>>8)/16777216.-std::hypot(u-int(u)-.5,v-int(v)-.5);
+        if(score>cell.score)cell={{L"Map",lat,lon},x,y,score};
+    };
+    for(int i=0;i<rows*cols;++i){
+        int south=i/cols*step-90,west=i%cols*step-180;
+        if(distanceMiles(origin.lat,origin.lon,south+1.5,west+1.5)>std::hypot(width,radius)+155)continue;
+        Reader r=atlas.tile(i);
+        if(r.left()<4)continue;
+        unsigned nearBytes=r.word(),farBytes=r.word();
+        if(nearBytes+farBytes>r.left())continue;
+        if(id==Marine){
+            if(farBytes)r.p+=nearBytes;
+            r.end=r.p+(farBytes?farBytes:nearBytes);
+            bool found=false;
+            while(!found && r.left()>=2){
+                unsigned n=r.word();
+                int x=0,y=0;
+                for(unsigned j=0;j<n;++j){
+                    if(!r.delta(x) || !r.delta(y)){found=true;break;}
+                    if(x>0 && x<edge && y>0 && y<edge){
+                        consider(south+double(y)/unit,west+double(x)/unit);
+                        found=true;break;
+                    }
+                }
+            }
+        }else{
+            r.p+=nearBytes+farBytes;
+            while(r.left()>=6){
+                int x=r.word(),y=r.word();
+                ++r.p;
+                unsigned n=*r.p++;
+                if(n>r.left())break;
+                consider(south+double(y)/unit,west+double(x)/unit);
+                r.p+=n;
+            }
+        }
+    }
+    // Broad views start with opposite sides and the lower and upper
+    // bands. Starting at the four extreme corners missed busy coasts
+    // for the first few minutes. Then fill the largest remaining gaps.
+    stops.clear();stops.push_back(origin);
+    vector<double> gaps(grid.size(),1e12);
+    double x=0,y=0;
+    for(;;){
+        double best=0;size_t pick=grid.size();
+        const double side=pass%2?1.:-1.;
+        const double targets[][2]={{-.69*side,.05},{.69*side,-.05},{.12,.5},{-.12,-.5}};
+        size_t stage=stops.size()-1;
+        for(size_t i=0;i<grid.size();++i)if(grid[i].score){
+            gaps[i]=std::min(gaps[i],std::hypot(grid[i].x-x,grid[i].y-y));
+            if(gaps[i]<=reach*.55)continue;
+            double score=gaps[i];
+            if(stage<std::size(targets)){
+                double dx=grid[i].x/width-targets[stage][0],dy=grid[i].y/radius-targets[stage][1];
+                score=1./(.01+dx*dx+dy*dy);
+            }
+            if(score>best){best=score;pick=i;}
+        }
+        if(pick==grid.size())break;
+        auto& a=grid[pick];stops.push_back(a.place);x=a.x;y=a.y;a.score=0;
+    }
+    turn=1;
+    return stops.front();
+}
+
 // Search the same labels the renderer uses, including tiles well outside
 // the current viewport. Skip the polygon and road streams entirely.
-void search::addPlaces(search::Atlas& out,const Place& origin){
+void search::addPlaces(search::Atlas& out,const Place& origin,double cityMiles,bool towns){
     const hud::Atlas world,admin(15,"ADM1"),context(9,"GEO1"),physical(20,"PHY1");
     auto add=[&](Place p,Kind kind,unsigned rank=0){
-        if(!p.valid())return;
+        if(!p.valid() || (cityMiles && distanceMiles(origin.lat,origin.lon,p.lat,p.lon)>cityMiles))return;
         auto key=fold(p.name+p.region);
         if(!key.empty())out.push_back({std::move(p),kind,std::move(key),rank});
     };
     add(origin,City,256);
     for(int id=0;id<rows*cols;++id){
         int south=id/cols*step-90,west=id%cols*step-180;
+        // A regional RSS source only needs nearby city labels.
+        if(cityMiles && distanceMiles(origin.lat,origin.lon,south+step*.5,west+step*.5)>cityMiles+155)continue;
+        // Include nearby small towns in instant searches without copying
+        // the entire world index into the dropdown. News asks for its own
+        // geographic reach, independent of the map's label collision limit.
+        if(towns || (!cityMiles && distanceMiles(origin.lat,origin.lon,south+1.5,west+1.5)<240)){
+            townGroups(id,[&](Reader r,const BYTE* code){
+                wstring region=L", ";
+                if(code[2]!=' '){region.append(code+2,code+4);region+=L", ";}
+                region.append(code,code+2);
+                while(r.left()>=6){
+                    int x=r.word(),y=r.word();
+                    unsigned rank=*r.p++,len=*r.p++;
+                    if(len>r.left())break;
+                    double lat=south+double(y)/unit,lon=west+double(x)/unit;
+                    if(cityMiles || distanceMiles(origin.lat,origin.lon,lat,lon)<=75)
+                        add({fromBytes({reinterpret_cast<const char*>(r.p),len}),lat,lon,region},City,rank);
+                    r.p+=len;
+                }
+            });
+        }
         auto labels=[&](const hud::Atlas& atlas,Kind kind,unsigned streams){
             if(!atlas.data)return;
             Reader r=atlas.tile(id);
@@ -239,8 +399,11 @@ void search::addPlaces(search::Atlas& out,const Place& origin){
                 r.p+=len;
             }
         };
-        labels(world,City,2);labels(admin,Region,3);labels(context,Peak,1);labels(physical,Region,0);
+        labels(world,City,2);
+        if(cityMiles)continue;
+        labels(admin,Region,3);labels(context,Peak,1);labels(physical,Region,0);
     }
+    if(cityMiles)return;
     // Airports are useful by both code and full name. The detailed US
     // lookout and summit catalogs are regional, like their map symbols.
     for(char type:{'a','p','l'}){
@@ -409,6 +572,11 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
                 collect(names.tile(row*cols+col),project,south,west,halfWidth,halfHeight,physical,48);
             if(!panel && admin.data && contextVisible &&
                !borders.add(admin.tile(row*cols+col),project,south,west,*this,halfWidth,halfHeight))return false;
+            if(!globe && miles<=detailMapMiles){
+                townGroups(row*cols+col,[&](Reader group,const BYTE*){
+                    collect(group,project,south,west,halfWidth,halfHeight,cities,wall?192:48);
+                });
+            }
             auto r=atlas.tile(row*cols+col);
             if(r.left()<4)continue;
             unsigned fine=r.word(),coarse=r.word();
@@ -419,6 +587,7 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
         }
     }
 
+    detail.finishSummits();
     // Satellite cards use just projected city labels over the skin's own grid.
     if(citiesOnly){
         pixels.assign(w*h,0);

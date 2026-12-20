@@ -1,13 +1,13 @@
 # NORAD@home instrument guide
 
-This guide covers the Default preset, nine category modes and 84 additional readings in NORAD@home. Date, uptime and clock share a rotating wide bar. Provider names, station identifiers and reports retain their original spelling.
+This guide covers the Default preset, ten category modes and 95 additional readings and layers in NORAD@home. Date, uptime and clock share a rotating wide bar. Provider names, station identifiers and reports retain their original spelling.
 
 ![Examples of the Moon, earthquakes, repeaters, daylight, space weather and airports](docs/instrument-preview.png)
 
 ## Try a reading
 
 1. Right-click the tray icon and open **Settings → Readings**.
-2. Jump to one of the nine categories on the left or scroll through all the readings on the right. Click a reading’s name to bring it into view. An off reading turns on, unlocked. Clicking an enabled name toggles its lock. Use the separate switch to turn it off and remove the lock.
+2. Jump to one of the ten categories on the left or scroll through all the readings on the right. Click a reading’s name to bring it into view. An off reading turns on, unlocked. Clicking an enabled name toggles its lock. Use the separate switch to turn it off and remove the lock.
 3. Choose an [operating mode](#operating-modes) to start with a category. Turn on any additional readings you like. Selecting a preset or using **Clear all** clears the locks. Otherwise, locks save with your settings.
 
 Locked readings keep updating and stay visible while the other slots rotate. Each grid has separate limits for large panels and wide bars. Date, uptime and clock share one bar. An explicit preview can use a fully locked slot for about 30 seconds before the locked reading returns.
@@ -31,12 +31,13 @@ The top of the window’s **Mode** menu has checkmarks for **Event priority** an
 | [System](READINGS.md#system) | PC activity, drives, audio, music, battery, meter and history graph |
 | [Hardware](READINGS.md#hardware) | Temperatures, fans, drive health, latency, connectivity and local services |
 | [Network](READINGS.md#network) | Download, upload, adapter, public IP, Internet outages and subsea cables |
-| [Traffic](READINGS.md#traffic) | Aircraft, marine traffic including cruise ships, temporary flight restrictions, world flight counts, trains and highway incidents |
+| [Traffic](READINGS.md#traffic) | Aircraft, marine traffic including cruise ships, temporary flight restrictions, world flight counts, trains, highway incidents, roads, traffic cams, maritime chokepoints and aircraft emergencies |
 | [Radio](READINGS.md#radio) | Radio stations, propagation, cell towers and amateur passes |
 | [Space](READINGS.md#space) | Launches, satellites and counts above the horizon, crewed stations, Orbitals, star chart, solar activity, astronomy, Voyager, the Deep Space Network and Juno |
-| [Environment](READINGS.md#environment) | Local and airport weather, weather stations, parks, pressure, snowpack, earthquakes and counts, air, fire and ocean conditions |
+| [Environment](READINGS.md#environment) | Local and airport weather, weather stations, parks, pressure, snowpack, earthquakes and counts, air, fire and ocean conditions, global disasters and natural events |
 | [Time and place](READINGS.md#time-and-place) | Time bar, clocks, coordinates, magnetic north and event history |
-| [Infrastructure](READINGS.md#infrastructure) | PC power, energy consumption, battery health, UPS, California grid, nearby plants, local solar potential and reservoirs |
+| [Infrastructure](READINGS.md#infrastructure) | PC power, energy consumption, battery health, UPS, California grid, nearby plants, local solar potential, reservoirs and national economies |
+| [News](READINGS.md#news) | World headlines, Local news, Conflict reports, Cyber incidents and Google News |
 
 The [offline maps](third_party/maps/README.md) show terrain, major roads, airports, mountain peaks and US fire lookouts where space allows. These landmarks share the city layer and stay out of the screen saver rotation. Airport weather remains a separate live reading.
 
@@ -45,6 +46,24 @@ In any mode, enable Date, Uptime or Local clock to add the time bar. The enabled
 ![Traffic mode selected with aircraft and marine controls and Radio switched off](docs/traffic-mode.png)
 
 **Clear all** applies to the current mode. It turns off every reading, including the time bar, meter, graph, music, public IP and launches. You can start again with one switch. If the HUD is blank, use the tray icon to open **Readings** and check the selected mode. **Turn all on** enables every reading, including optional inputs. Location, map preferences, event priority and sounds keep their current settings.
+
+## News and regional reports
+
+All five News readings filter for English headlines and excerpts using publisher language tags and offline [Windows language detection](https://learn.microsoft.com/en-us/windows/win32/intl/microsoft-language-detection). The filter can miss short or mixed-language headlines. Publisher names and external articles retain their original languages.
+
+Choose **News** to try all five readings, or use individual switches to keep your current layers. For a broad view, start with **World headlines**. For a town or neighborhood, use **Local news**. Click a newspaper on the Windows map for the report, update and first-seen times, topics, source count and available links. The tray’s **News** menu also lists the current stories and links while using the desktop widget.
+
+The app checks [FairGazette](https://fairgazette.com/developers) about every five minutes in Map and every 15 minutes in the widget. The world reading ranks clusters covered by at least three publishers and rotates the top twelve. Local news accepts single-source reports on any topic. The widget starts with the closest reports within 50 miles of the saved location. Map sends a center rounded to two decimal places and a radius reaching the corners. When that radius exceeds 300 miles, Local news checks about once a minute, alternating full-area searches with searches around towns across the visible map. Moving the map can request a new area after a short cooldown. No account is needed.
+
+**Google News** reads personal RSS searches directly from this computer. Its switch is independent and on by default. Existing Default and News profiles with Local news enabled gain it on upgrade. The reader sends public town names and regional qualifiers to an English edition. It can use the selected town or nearby names from the offline GeoNames index. It preserves the publisher credit and Google News article link. Its [RSS feed notice](https://news.google.com/rss/search?q=Nairobi&hl=en-KE&gl=KE&ceid=KE%3Aen) specifies personal, non-commercial use. Coverage and automatic location matches vary.
+
+Near supported regions the app also reads [ABC30](https://abc30.com/feed/), [Mariposa Gazette](https://www.mariposagazette.com/feed/) and [Sierra News Online](https://sierranewsonline.com/feed/) in central California, along with [ABC7](https://abc7.com/feed/), [KTLA](https://ktla.com/news/local-news/feed/), [Los Angeles Times](https://www.latimes.com/local/rss2.0.xml), [FOX 5](https://fox5sandiego.com/news/local-news/feed/) and [10News](https://www.10news.com/news/local-news.rss) in Southern California, [ABC7 NY](https://abc7ny.com/feed/) and [PIX11](https://pix11.com/news/local-news/feed/) in New York, plus [The Japan Times](https://www.japantimes.co.jp/feed/) and [Tokyo Reporter](https://www.tokyoreporter.com/feed/) near Tokyo. It looks for named cities in the feed’s headline, tags and excerpt. No coordinates are sent to the publishers. Feeds are checked about every 15 minutes and reused as you pan. Article pages open only when you follow a link.
+
+FairGazette supplies short automated summaries, credited under the [FairGazette Open Syndication License](https://fairgazette.com/open-syndication). Use the original publisher links for full coverage. The map checks for a primary city or neighborhood supported by the report text. Place names can be ambiguous and coverage varies, particularly in small towns. Conflict and cyber stories describe published reports. A marker indicates an approximate affected area. It cannot establish an attack’s origin or the precise site of an incident.
+
+**Traffic cams** is a Windows Map layer. It requests directories for up to two nearby California districts and opens a Caltrans image in the browser only when you click **Open camera**. **Highway incidents** checks the California Highway Patrol and DriveBC in British Columbia. **Roads** controls the offline road atlas and close-up streets separately. **Aircraft emergencies** shares the regional flight feed and its request budget. The display accepts reported 7500, 7600 or 7700 signals with a position age up to 90 seconds and expires the signal two minutes after observation. Signal coverage depends on receiver coverage and the timing of each sample.
+
+**Global disasters** checks GDACS about every 15 minutes. **Natural events** checks NASA EONET every 30 minutes for recent open events. **Maritime chokepoints** and **National economies** check daily. PortWatch counts have a reporting delay. The World Bank figures are annual totals with the year shown.
 
 ## Where the readings come from
 
@@ -80,7 +99,9 @@ For the name index, also select `?ship ?name` and add `?ship rdfs:label ?name . 
 | --- | --- | --- |
 | World flights | [adsb.lol](https://www.adsb.lol/live) tracked aircraft and ground count. Totals depend on receiver coverage and the provider’s public statistics page. | 15 min |
 | Trains | [Amtraker](https://amtraker.com/) passenger services in North America, [Fintraffic / digitraffic.fi](https://www.digitraffic.fi/en/railway-traffic/) in Finland and optional local train reports. Includes freight where reported. | 5 min |
-| Highway traffic | [California Highway Patrol](https://media.chp.ca.gov/) reported highway incidents, construction and traffic notices. This feed does not measure travel speeds on every road. | 10 min |
+| Highway incidents | Closures, hazards and construction from [CHP](https://media.chp.ca.gov/) and [DriveBC](https://api.open511.gov.bc.ca/help). | 10 min |
+| Roads | Offline highways and [OpenFreeMap](https://openfreemap.org/) street detail at 30 miles or closer in Map. | As the view changes |
+| Traffic cams | Camera locations and image links from [Caltrans](https://cwwp2.dot.ca.gov/documentation/cctv/cctv.htm). | 1 hour |
 
 ### Radio
 

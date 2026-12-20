@@ -61,7 +61,7 @@ Results localPlaces(const Atlas& atlas,const Place& origin,const wstring& query)
         int n=score(label.folded,q);
         if(n==100)continue;
         auto& p=label.place;
-        if(label.kind==Airport && n==3 && fold(p.name)==q)n=0;
+        if((label.kind==Airport || label.kind==City) && n==3 && fold(p.name)==q)n=0;
         hits.push_back({n,distanceMiles(origin.lat,origin.lon,p.lat,p.lon),&label});
     }
     // Sort only the best few dozen. A single letter can match most cities.
@@ -92,50 +92,87 @@ Results localPlaces(const Atlas& atlas,const Place& origin,const wstring& query)
     return out;
 }
 void History::refresh(const Model& model,const Config& config,ManualMap& manual,Tick utc){
-    auto train=model.instruments.find(Rail);
-    Tick nextRail=train==model.instruments.end()?0:train->second.stamp;
     const auto& fleet=model.marine.feed;
     size_t count=fleet.mapShips.size()+fleet.distantLiners.size();
-    ReadingSet layers;
-    for(auto id:{Aircraft,Marine,Rail})layers[id]=config.on(id);
-    bool filter=government!=config.governmentAircraftOnly || moving!=config.hideStationary;
-    if(!filter && enabled==layers && air==model.air.stamp && sea==model.marine.stamp &&
-       ships==count && rail==nextRail && utc<prune)return;
-    if(filter)saved.clear();
-    enabled=layers;air=model.air.stamp;sea=model.marine.stamp;rail=nextRail;
-    government=config.governmentAircraftOnly;moving=config.hideStationary;ships=count;
+    ReadingSet layers,changed;
+    Config sample=config;
+    sample.alertsOnly=false;
+    sample.setAllReadings(false);
+    // Do not re-project old feeds just because a different layer updated.
+    for(int i=0;i<ReadingEnd;++i){
+        Metric id=Metric(i);
+        if(!datedReport(id) && id!=Disasters && id!=NaturalEvents)continue;
+        layers[i]=config.on(id);
+        auto it=model.instruments.find(id);
+        Tick stamp=id==Aircraft?model.air.stamp:id==Marine?model.marine.stamp:
+            it==model.instruments.end()?0:it->second.stamp;
+        changed[i]=enabled[i]!=layers[i] || (layers[i] && stamps[i]!=stamp);
+        stamps[i]=stamp;
+    }
+    const bool airFilter=government!=config.governmentAircraftOnly;
+    const bool seaFilter=moving!=config.hideStationary;
+    if(airFilter)changed.set(Aircraft);
+    if(seaFilter || ships!=count)changed.set(Marine);
+    if(changed.none() && manual.recent && utc<prune)return;
+    enabled=layers;government=config.governmentAircraftOnly;moving=config.hideStationary;ships=count;
     prune=utc+60;
-    Config vehicles=config;
-    // Keep the latest fix even when its emergency clears. Filtering this
-    // cache on ingestion could bring back a previous emergency squawk.
-    vehicles.alertsOnly=false;
-    vehicles.setAllReadings(false);
-    for(auto id:{Aircraft,Marine,Rail})vehicles.setReading(id,layers[id]);
+    for(int i=0;i<ReadingEnd;++i)if(changed[i] && layers[i])sample.setReading(Metric(i),true);
+    for(auto it=current.begin();it!=current.end();)
+        if(changed[it->first])it=current.erase(it);else ++it;
+    for(auto it=saved.begin();it!=saved.end();){
+        auto id=it->first.first;
+        if(it->second->utc+mapLifetime<utc || (airFilter && id==Aircraft) || (seaFilter && id==Marine))
+            it=saved.erase(it);
+        else ++it;
+    }
     FullMapView view;view.windowed=true;
-    if(layers.any())view.collect(model,vehicles,utc,GetTickCount64(),true);
-    std::map<Id,bool> present;
+    if((changed & layers).any())view.collect(model,sample,utc,GetTickCount64(),true);
     for(auto& target:view.targets){
         auto& p=target.item;
-        if(!p.trackId || !p.utc || p.utc+searchLifetime<utc || p.localOnly)continue;
-        Id id{target.type,p.trackId};
-        present[id]=true;
+        if(!p.utc || p.utc>utc+300 || p.utc+mapLifetime<utc || p.localOnly)continue;
+        if(trackedVehicle(target.type) && !p.trackId)continue;
+        auto k=target.key();
+        auto name=k.track?std::to_wstring(k.track):k.name+format(L"\n%d,%d",k.latitude,k.longitude);
+        Id id{target.type,std::move(name)};
+        current.insert(id);
         auto& old=saved[id];
         if(old && old->utc>=p.utc)continue;
-        auto ll=coordinatesAtOffset(config.place,target.east,target.north);
-        p.lat=ll.first;p.lon=ll.second;p.course=target.heading;
+        p.course=target.heading;
+        p.weatherArea.reset();p.restriction.reset();p.park.reset();
+        if(p.trackId){
+            auto ll=coordinatesAtOffset(config.place,target.east,target.north);
+            p.lat=ll.first;p.lon=ll.second;
+        }
         old=std::make_shared<Contact>(std::move(p));
     }
-    vector<Id> discard;
-    for(auto& [id,p]:saved)if(!layers[id.first] || p->utc+searchLifetime<utc)discard.push_back(id);
-    for(auto& id:discard)saved.erase(id);
-    // Bound memory even after a day spent panning over busy airports.
-    constexpr size_t capacity=2048;
-    vector<Id> missing;
-    for(auto& [id,p]:saved)if(!present.count(id))missing.push_back(id);
-    std::sort(missing.begin(),missing.end(),[&](auto a,auto b){return saved.at(a)->utc>saved.at(b)->utc;});
-    while(saved.size()>capacity && !missing.empty()){saved.erase(missing.back());missing.pop_back();}
+    // Keep separate budgets so a large traffic batch can't evict every
+    // weather station. Static catalogs and prediction grids need no copies.
+    std::array<vector<decltype(saved.begin())>,4> buckets;
+    for(auto it=saved.begin();it!=saved.end();++it){
+        auto id=it->first.first;
+        buckets[id==Aircraft?1:id==Marine?2:id==Rail?3:0].push_back(it);
+    }
     auto snapshot=std::make_shared<vector<LastFix>>();
-    for(auto id:missing)snapshot->push_back({id.first,saved.at(id)});
+    for(auto& bucket:buckets){
+        constexpr size_t capacity=2048;
+        if(bucket.size()>capacity){
+            std::stable_sort(bucket.begin(),bucket.end(),
+                [](auto a,auto b){return a->second->utc>b->second->utc;});
+            // The latest busy port or airport must not evict all the
+            // other parts of the screen between successive area checks.
+            if(&bucket!=&buckets.front() && config.browsingMap){
+                auto area=config.extraCapacity();
+                MapArea::spread(bucket,[&](auto it){
+                    auto& p=*it->second;
+                    return area.polar(distanceMiles(config.place.lat,config.place.lon,p.lat,p.lon),
+                                      bearingTo(config.place,p.lat,p.lon));
+                });
+            }
+            while(bucket.size()>capacity){saved.erase(bucket.back());bucket.pop_back();}
+        }
+        for(auto it:bucket)if(layers[it->first.first] && !current.count(it->first))
+            snapshot->push_back({it->first.first,it->second});
+    }
     manual.recent=std::move(snapshot);
 }
 Results reports(const Model& model,const Config& config,const wstring& query,RecentFixes recent){
@@ -149,6 +186,8 @@ Results reports(const Model& model,const Config& config,const wstring& query,Rec
     for(auto& target:view.targets){
         auto& p=target.item;
         if(!config.readingOn(target.type))continue;
+        Tick observed=reportedAt(target.type,p);
+        if(observed && observed+config.reportAge()<view.utc)continue;
         int n=q.empty()?0:score(fold(p.name),q);
         if(n && !q.empty()){
             auto alias=[&](const wstring& s){
@@ -184,6 +223,7 @@ void center(ManualMap& manual,Place& location,const Result& hit,const MapPicks& 
         return; // A name alone must never place a marker at 0°, 0°.
     }
     location=hit.place;
+    manual.miles=ManualMap::homeRadius;
     if(hit.key.type==Count){
         manual.namedPin=hit.place;
         return;
@@ -220,6 +260,37 @@ Results catalog(const wstring& query,const Config& config){
     std::sort(out.begin(),out.end(),before);
     return out;
 }
+wstring cityQuery(const wstring& text){
+    // A map query may also contain a callsign, URL or coordinates.
+    // Only send place-like text or a short postal code to the geocoder.
+    auto start=text.find_first_not_of(L' ');
+    if(start==wstring::npos || text.size()>96)return {};
+    wstring q=text.substr(start,text.find_last_not_of(L' ')-start+1);
+    if(q.find_first_not_of(L"0123456789")==wstring::npos)
+        return q.size()>=4 && q.size()<=6?q:wstring{};
+    unsigned letters=0;
+    bool qualified=false;
+    for(auto ch:q){
+        if(IsCharAlphaW(ch)){++letters;continue;}
+        if(ch==L','){
+            if(qualified || letters<2)return {};
+            qualified=true;letters=0;
+        }else if(ch!=L' ' && ch!=L'.' && ch!=L'-' && ch!=L'\'' && ch!=0x2019 &&
+                 !(ch>=0x300 && ch<=0x36f))return {};
+    }
+    if(letters<2)return {};
+    // A comma tells the provider to filter by state or country. Accept
+    // common US postal abbreviations even when the comma was omitted.
+    auto pos=q.rfind(L' ');
+    if(!qualified && pos!=wstring::npos && pos>=2 && pos+3==q.size()){
+        static const wstring states=L" AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN "
+                                    L"MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY ";
+        auto suffix=fold(q.substr(pos+1));
+        if(suffix.size()==2 && states.find(L" "+suffix+L" ")!=wstring::npos)q.insert(pos,L",");
+    }
+    return q;
+}
+
 Online lookup(const wstring& text,const Config& config){
     // Restrict online search to plausible identifiers and vessel names.
     // Never send a partial keystroke stream, arbitrary URLs or coordinates.

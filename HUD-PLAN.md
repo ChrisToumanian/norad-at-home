@@ -8,7 +8,7 @@ See the [user guide](README.md) for screenshots and build instructions, and the 
 
 ## Readings and ideas for future versions
 
-**First run** uses Tokyo as the shared location for weather, aircraft and rocket launches. The Readings tab has switches for each feed. Current conditions and the weekly forecast have independent switches and share a single hourly request. The date, uptime and clock can share one rotating strip.
+**First run** uses Fahrenheit and sets Los Angeles, CA as the shared location for weather, aircraft and rocket launches. The Readings tab has switches for each feed. Current conditions and the weekly forecast have independent switches and share a single hourly request. The date, uptime and clock can share one rotating strip.
 
 The table below is a list of candidates for future versions, including ways to extend existing readings. The suggested refresh intervals still need benchmarking.
 

@@ -136,7 +136,7 @@ void Model::prepareCards(const Config& c){
         if(id==PollutionMap && v.airField && v.airField->values[v.airField->peak]>=151)continue;
         auto& compact=cards->instruments[id];
         compact.stamp=v.stamp;compact.kind=v.kind;compact.range=v.range;
-        if(v.kind==Instrument::Map || v.kind==Instrument::World){
+        if(v.kind==Instrument::Map || v.kind==Instrument::World || newsReading(id)){
             for(auto* list:{&v.points,&v.mapExtras})for(auto& p:*list){
                 if(compact.points.size()>=mapHighlightLimit)break;
                 if(alertObject(id,p,viewUtc))compact.points.push_back(p);

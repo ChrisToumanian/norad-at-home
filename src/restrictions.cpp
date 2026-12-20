@@ -186,7 +186,7 @@ void updateRestrictions(Instrument& v,Tick utc){
     v.range=std::max(250.,std::ceil(farthest/250)*250);
 }
 
-Instrument flightRestrictions(const Place& place,Tick utc,Load get){
+Instrument flightRestrictions(const Place& place,Tick utc,Load get,MapArea viewport){
     constexpr auto host=L"tfr.faa.gov";
     if(!place.valid())return {};
     std::map<wstring,Notice> notices;
@@ -198,6 +198,7 @@ Instrument flightRestrictions(const Place& place,Tick utc,Load get){
     std::sort(byDistance.begin(),byDistance.end(),[](auto a,auto b){
         return a->miles==b->miles?a->id<b->id:a->miles<b->miles;
     });
+    if(viewport.height>0)MapArea::spread(byDistance,[&](auto p){return viewport.polar(p->miles,p->bearing);});
     // One national map per refresh. Only download missing or revised schedules,
     // nearest first. Never cache a failed response or retain a withdrawn notice.
     using Cache=std::map<wstring,std::pair<wstring,Schedule>>;
@@ -229,8 +230,9 @@ Instrument flightRestrictions(const Place& place,Tick utc,Load get){
         area->outlines=std::move(item->outlines);
         Contact pt;pt.name=item->location;pt.subtitle=item->reason;
         pt.miles=item->miles;pt.bearing=item->bearing;pt.restriction=area;
+        pt.utc=instant(item->revision);
         v.points.push_back(std::move(pt));
-        if(v.points.size()==10)break;
+        if(v.points.size()==(viewport.limit?viewport.limit:10))break;
     }
     if(get==downloadFeed){
         std::lock_guard<std::mutex> lock(guard);

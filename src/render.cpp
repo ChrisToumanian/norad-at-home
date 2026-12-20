@@ -421,7 +421,7 @@ struct Painter {
         }
     }
     bool backdrop(MapLayer& map,int miles,bool satellite,const Place* center=nullptr){
-        if(!map.prepare(center?*center:config.place,miles,surface.size,satellite,int(moreX),{},0,0,false,terminal(),isScope(),MapLayer::panelLayers(l.focus),config.skin))return false;
+        if(!map.prepare(center?*center:config.place,miles,surface.size,satellite,int(moreX),{},0,0,false,terminal(),isScope(),MapLayer::panelLayers(l.focus==Road && !config.on(Roads)?Count:l.focus),config.skin))return false;
         Bitmap patch(map.width,map.height,map.width*4,PixelFormat32bppPARGB,
                      reinterpret_cast<BYTE*>(map.pixels.data()));
         g.DrawImage(&patch,RectF(8,satellite?31.f:30.f,172+moreX,moreY+(satellite?94.f:108.f)));

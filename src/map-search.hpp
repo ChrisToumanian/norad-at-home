@@ -1,5 +1,6 @@
 #pragma once
 #include "full-map.hpp"
+#include <set>
 
 namespace hud::search {
 // Atlas labels are independent of feeds. Only the park catalog needs a
@@ -14,7 +15,9 @@ struct Label {
 };
 using Atlas=vector<Label>;
 wstring fold(const wstring& value);
-void addPlaces(Atlas& out,const Place& origin);
+struct Edition {wstring country,state,alias;bool ambiguous=true;};
+Edition newsEdition(const Place& city);
+void addPlaces(Atlas& out,const Place& origin,double cityMiles=0,bool towns=false);
 void addParks(Atlas& out,Language language);
 struct Result {
     Place place;
@@ -27,12 +30,14 @@ struct Result {
 using Results=vector<Result>;
 Results localPlaces(const Atlas& atlas,const Place& origin,const wstring& query);
 Results reports(const Model& model,const Config& config,const wstring& query,RecentFixes recent={});
-// Record only the latest observation per vehicle. The renderer shares an
-// immutable snapshot of tracks missing from the current feed.
+// A bounded process-local history. Only the immutable, enabled subset
+// missing from current feeds crosses to the renderer.
 struct History {
-    using Id=std::pair<Metric,unsigned>;
+    using Id=std::pair<Metric,wstring>;
+    std::array<Tick,ReadingEnd> stamps{};
+    std::set<Id> current;
     std::map<Id,std::shared_ptr<const Contact>> saved;
-    Tick air=0,sea=0,rail=0,prune=0;
+    Tick prune=0;
     size_t ships=0;
     bool government=false,moving=false;
     ReadingSet enabled{};
@@ -52,6 +57,10 @@ struct Reply {
     unsigned retry=0;
     bool failed=false;
 };
+// Place lookups are independent of the enabled object feeds.
+wstring cityQuery(const wstring& text);
+Reply cities(const wstring& query,Language language);
+Reply decodeCities(const string& body,const wstring& query);
 Reply fetch(Online request,Config config,const wstring& ledger);
 Reply decode(Metric type,const string& body,Config config,Tick utc);
 string requestData(Metric type,const wstring& path,unsigned& retry);

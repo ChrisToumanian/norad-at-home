@@ -80,10 +80,20 @@ struct RasterView {
     unsigned tint(unsigned rgb,unsigned char value)const;
     unsigned streetColor(unsigned rgb,unsigned char value)const;
 };
+// One session per interactive window. Only its renderer thread touches
+// this ledger. Recreating a renderer for resize or minimize preserves it.
+struct BulletinHistory {
+    std::map<wstring,Tick> lastEnd;
+    Tick pruneAt=0,nextCraft=0,roundStart=0,lastClose=0;
+    Metric lastEvent=Count;
+    wstring lastPublisher;
+    std::array<wstring,3> lastCities{};
+};
 struct ManualMap {
+    std::shared_ptr<BulletinHistory> bulletins=std::make_shared<BulletinHistory>();
     std::shared_ptr<const StreetRaster> streets,contours;
     RecentFixes recent{};
-    static constexpr double homeRadius=50;
+    static constexpr double homeRadius=homeMapMiles;
     double miles=homeRadius;
     float dpi=1;
     Metric layer=Count;
@@ -120,12 +130,14 @@ struct MapPicks {
         void highlight(HDC dc,float x,float y,float size,bool scope) const;
     };
     vector<Mark> marks;
+    vector<std::pair<RECT,Mark>> callouts;
     MapKey selected;
     MapSubject subject;
     // Clean rows beneath the stationary map legend, plus a bounded atlas
     // beyond the visible crop. Only the manual map needs a drag preview.
     struct Neighbor {float x,y,heading; Metric type; bool responder=false,unmeasuredFire=false; Glyph glyph=Glyph::Generic;};
     RECT inspector{},scrollTrack{},scrollThumb{};
+    vector<std::pair<RECT,wstring>> links;
     int maxScroll=0,scrollPage=0;
     vector<Neighbor> neighbors;
     vector<uint32_t> underlay;
@@ -157,6 +169,12 @@ struct FullMapView {
         bool cachedPin=false;
         bool orbital()const{return type==Satellites || type==CrewStations || type==Orbitals;}
         double buffered=0;
+        // Windowed aircraft only. The trail remains measured positions.
+        struct AirMotion {
+            double speed=0,age=0,blend=0;
+            static constexpr double horizon=2*FlightGrid::windowPoll/1000.+5.;
+        } flight{};
+        bool projecting()const{return flight.speed>0;}
         MapKey key() const;
         double remaining(Tick now) const;
         void start(Tick now,Tick utc);
@@ -212,20 +230,21 @@ struct FullMapView {
     RasterView streetView,contourView,shoreView;
     void inspect(Tick now);
 
-    // Short-lived notes belong to the open map, never to the saved settings.
-    struct StationNote {
-        Tick stamp=0,received=0,opened=0;
-        wstring text;
-    };
+    // A single short-lived timeline, shared by all the window's callouts.
     struct CommentCard {
         size_t target;
         float left,top,width,height;
-        Tick opened;
+        Tick opened,until;
+        static constexpr Tick reveal=320,retract=360;
+        bool transitioning(Tick now)const{return now<opened+reveal || now+retract>=until;}
     };
-    std::map<wstring,StationNote> stationNotes;
-    Tick aprsStart=0;
+    struct Cue {Tick opened=0,until=0;bool awaitingReveal=false;};
+    std::map<wstring,Cue> played;
+    Tick nextCue=0,nextNews=0;
+    bool animatingCard=false;
+    double cueRadius=0;
+    std::minstd_rand cueRandom{unsigned(GetTickCount64())};
     vector<CommentCard> comments;
-    void receiveComments(Tick now);
     void placeComments(Tick now);
 
     float unit=1,sideWidth=180,sideGap=16,stripHeight=0;
@@ -246,7 +265,7 @@ struct FullMapView {
     float worldFade() const;
     float cloudOpacity() const;
     void prepareSpace();
-    bool animating() const {return moving || fade<1 || tracking || orbitInterval;}
+    bool animating() const {return moving || fade<1 || tracking || orbitInterval || animatingCard;}
     int frameInterval() const;
     float opacity(Metric type) const;
     ReadingSet completed;

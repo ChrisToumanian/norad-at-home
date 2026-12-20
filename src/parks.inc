@@ -136,7 +136,7 @@ Instrument nearby(const Config& c,search::Atlas* catalog=nullptr){
     string_view data(bytes,SizeofResource(module,res));
     if(data.substr(0,4)!="PRK1")return result;
     data.remove_prefix(4);
-    const double reach=c.browsingMap?std::clamp(c.windowRadius*1.65,175.,2000.):175.;
+    const double reach=c.browsingMap?std::max(175.,double(localNewsMiles(c))):175.;
     const double angle=reach/3958.76;
     const double lonSpan=std::asin(std::clamp(std::sin(angle)/std::max(.00001,std::cos(c.place.lat*deg)),0.,1.))/deg;
     const bool pole=std::abs(c.place.lat)+angle/deg>=90;
@@ -168,6 +168,13 @@ Instrument nearby(const Config& c,search::Atlas* catalog=nullptr){
         tiles.push_back({tile,int(x),int(y),n,distanceMiles(c.place.lat,c.place.lon,latitude(y+.5),lon)});
     }
     std::sort(tiles.begin(),tiles.end(),[](auto a,auto b){return a.distance<b.distance;});
+    if(c.browsingMap && reach>300){
+        const auto area=c.extraCapacity();
+        MapArea::spread(tiles,[&](const Tile& t){
+            double lat=std::atan(std::sinh((1.-2.*(t.y+.5)/t.n)*3.141592653589793))/deg;
+            return area.polar(t.distance,bearingTo(c.place,lat,360.*(t.x+.5)/t.n-180.));
+        });
+    }
     Index parks;size_t budget=100000;
     for(auto& tile:tiles)decode(tile.layer,tile.x,tile.y,tile.n,c,parks,budget);
     for(auto& [id,park]:parks)if(park.score>0 && !park.boundary->outlines.empty()){

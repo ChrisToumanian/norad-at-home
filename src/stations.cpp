@@ -17,7 +17,7 @@ vector<string> columns(string_view s,char sep){
     }
     return v;
 }
-string tile(char tag,const Place& p){
+string tile(char tag,const Place& p,double range){
     auto module=GetModuleHandleW(nullptr);
     auto r=FindResourceW(module,MAKEINTRESOURCEW(4),RT_RCDATA);
     if(!r)return {};
@@ -33,7 +33,7 @@ string tile(char tag,const Place& p){
         uint32_t n=0,m=0;
         memcpy(&n,data+3,4);memcpy(&m,data+7,4);data+=11;
         if(n>size_t(end-data) || m>1024*1024 || !n)break;
-        if(type==tag && (!p.valid() || distanceMiles(p.lat,p.lon,lat,lon)<470)){
+        if(type==tag && (!p.valid() || distanceMiles(p.lat,p.lon,lat,lon)<range)){
             auto len=result.size();
             result.resize(len+m);
             size_t actual=0;
@@ -83,7 +83,7 @@ void repeater(Instrument& card,const Config& config,Contact pt,double hz,double 
     pt.fields.push_back({L"MODE",mode,L""});
     if(offset && hz+offset>0)pt.more(L"Input",format(L"%.4f",(hz+offset)/1e6),L"MHz");
     if(band!=4)pt.more(L"Band",band==1?L"2 m":L"70 cm");
-    card.nearby(config.place,std::move(pt),10,125,config.extraCapacity());
+    card.nearby(config.place,std::move(pt),10,std::max(125,localNewsMiles(config)),config.extraCapacity());
 }
 }
 Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
@@ -164,7 +164,7 @@ Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
             if(!get("type").empty())pt.fields.push_back({L"TYPE",text("type"),L""});
             if(!get("destination").empty())pt.fields.push_back({L"TO",text("destination"),L""});
             pt.more(L"Operator",text("operator"));pt.more(L"Source",L"trains.csv");
-            out[Rail].nearby(c.place,std::move(pt),10,c.browsingMap?2000:175,c.extraCapacity());continue;
+            out[Rail].nearby(c.place,std::move(pt),10,c.browsingMap?12438:175,c.extraCapacity());continue;
         }
         for(auto key:{"frequency","power","format","carrier","technology","speed","course","temperature","dose","status"})
             if(!get(key).empty() && pt.fields.size()<4)pt.fields.push_back({fromBytes(key),text(key),L""});
@@ -178,7 +178,7 @@ Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
             pt.aprs=std::make_shared<AprsReport>(AprsReport::Csv,std::move(message),aprsText(get("packet")),
                                                  comment?L"COMMENT":L"MESSAGE");
         }
-        out[feed].nearby(c.place,pt,10,feed==Aprs?500:175,c.extraCapacity());
+        out[feed].nearby(c.place,pt,10,c.browsingMap?12438:feed==Aprs?500:175,c.extraCapacity());
     }
     return out;
 }
@@ -189,7 +189,7 @@ Series stationViews(Metric feed,const Config& c,Tick){
         if(!local.empty() && !local[feed].empty())return local;
     }
     if(feed!=Repeater && feed!=RadioWx)return out;
-    std::istringstream file(tile(feed==Repeater?'h':'w',c.place));
+    std::istringstream file(tile(feed==Repeater?'h':'w',c.place,std::max(470,localNewsMiles(c)+205)));
     string line;
     while(std::getline(file,line)){
         auto row=columns(line,'\t');
@@ -209,7 +209,7 @@ Series stationViews(Metric feed,const Config& c,Tick){
         if(!val(3).empty())pt.fields.push_back({L"FREQUENCY",val(3),L"MHz"});
         if(!val(5).empty())pt.fields.push_back({L"ERP",val(5),L"W"});
         pt.fields.push_back({L"BEARING",format(L"%03d",int(bearingTo(c.place,pt.lat,pt.lon)+.5)%360),L"°"});
-        out[feed].nearby(c.place,std::move(pt),10,180,c.extraCapacity());
+        out[feed].nearby(c.place,std::move(pt),10,std::max(180,localNewsMiles(c)),c.extraCapacity());
     }
     return out;
 }

@@ -56,7 +56,7 @@ void EnergyMeter::update(Series& out,const Config& c,Tick utc,double cpu,double 
     }
 }
 
-Instrument powerPlants(const Place& p,size_t capacity){
+Instrument powerPlants(const Place& p,MapArea capacity){
     Instrument v;
     auto module=GetModuleHandleW(nullptr);
     auto res=FindResourceW(module,MAKEINTRESOURCEW(7),RT_RCDATA);
@@ -71,12 +71,14 @@ Instrument powerPlants(const Place& p,size_t capacity){
         unsigned fuel=bytes[i+12],len=bytes[i+13];i+=14;
         if(i+len>size)break;
         string_view name(reinterpret_cast<const char*>(bytes+i),len);i+=len;
-        if(std::abs(pos[0]-p.lat)>4)continue;
+        double reach=std::max(250.,std::hypot(capacity.width,capacity.height));
+        if(std::abs(pos[0]-p.lat)>reach/68. ||
+           distanceMiles(p.lat,p.lon,pos[0],pos[1])>reach)continue;
         Contact pt;pt.lat=pos[0];pt.lon=pos[1];pt.name=fromBytes(name);
         pt.subtitle=fuel<std::size(fuels)?fuels[fuel]:L"Other";
         pt.fields={{L"FUEL",pt.subtitle,L""},{L"CAPACITY",format(L"%.1f",pos[2]),L"MW"},
                    {L"CATALOG",L"WRI 2021",L""}};
-        v.nearby(p,std::move(pt),10,250,capacity);
+        v.nearby(p,std::move(pt),10,reach,capacity);
     }
     return v;
 }

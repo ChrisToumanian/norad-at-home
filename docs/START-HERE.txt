@@ -9,13 +9,23 @@ Open norad-at-home.exe. New installations open on Map. Drag to pan,
 scroll to zoom and click a marker for details. Click the city to go home.
 Choose Readings to browse all categories. Resize the window or increase
 Density to fit more panels. The switches are shared across views.
-Press Ctrl+F on Map to search places and enabled readings. Updated within
-filters dated reports on the map and starts at one hour. Search can find
-reports up to 48 hours old. APRS always has a 15-minute limit.
+Press Ctrl+F on Map to find a town, flight, ship or other enabled reading.
+Choosing a result with a position centers the map at a 25-mile radius.
+New installations start in Los Angeles, CA with temperatures in Fahrenheit.
+Updated within starts at 24 hours and goes up to 72 hours. Search can find
+reports up to 48 hours old. APRS has a 15-minute limit.
+
+Choose Mode > News for world headlines, local stories, conflict reports,
+cyber incidents and the separate Google News RSS reader for personal,
+non-commercial use. Pan to explore a different area. Click a newspaper
+or news popup for the story date, available summary and source links.
+Pins indicate approximate locations. Stories with uncertain locations
+stay in Readings. Quiet areas can show stories up to 30 days old.
 
 Under Environment, Topography shows land and ocean contours. Waterways
-adds rivers, lakes and close-up coastlines. Under Traffic, turn on Highway
-traffic for local streets at a radius of 26 miles or less.
+adds rivers, lakes and close-up coastlines. Small towns, local streets
+and detailed waterways appear at 30 miles or closer. Under Traffic,
+toggle Roads, Highway incidents and Traffic cams independently.
 
 Mode > Alerts only filters enabled map layers for hazards and emergency
 services. A rescue vehicle can appear even when its assignment is unknown.

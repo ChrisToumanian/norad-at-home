@@ -801,6 +801,31 @@
             }
         }
     }
+    void headlines(const Instrument& v,size_t index){
+        float w=168+moreX;
+        if(v.points.empty()){
+            label(config.tr(v.headline),10,80+moreY/2,w,12,ice,false,L"Segoe UI",true);
+            return;
+        }
+        auto& p=v.points[index];
+        const Color accent=p.cautionUntil>model.viewUtc?red:mint;
+        auto face=config.locale().font;
+        auto para=[&](const wstring& s,float y,float h,float size,int style,Color color){
+            Font font(face,size,style,UnitPixel);StringFormat fmt;
+            fmt.SetFormatFlags(StringFormatFlagsLineLimit);
+            fmt.SetTrimming(StringTrimmingEllipsisWord);
+            SolidBrush brush(color);
+            g.DrawString(s.c_str(),-1,&font,RectF(10,y,w,h),&fmt,&brush);
+        };
+        auto place=p.utc+config.reportAge()<model.viewUtc?L"EARLIER · "+p.subtitle:p.subtitle;
+        label(place,10,36,w-46,10.2f,accent,false,face,true);
+        label(format(L"%02u/%02u",unsigned(index+1),unsigned(v.points.size())),10,36,w,10,ice,true,L"Consolas");
+        para(p.name,45,49,11.9f,FontStyleBold,hot);
+        para(p.brief,95,40+moreY,10,FontStyleRegular,ice);
+        stroke(10,138+moreY,10+w,138+moreY,faded(ice,112),.7f);
+        label(p.sources.empty()?v.caption:p.sources.front().title,10,149+moreY,w-78,10,accent,false,face);
+        label(config.timeLabel(p.utc,true),10,149+moreY,w,10,ice,true,L"Consolas");
+    }
     void eventTerminal(const SessionLog& log){
         constexpr auto mono=L"Consolas";
         constexpr float font=10.6f;
@@ -867,6 +892,7 @@
             return;
         }
         if(v.session){eventTerminal(*v.session);return;}
+        if(newsReading(l.focus)){headlines(v,focus);return;}
         if(v.airField){pollutionPanel(v);return;}
         if(skin && !v.offline){
             if(v.kind==Instrument::Lunar||v.kind==Instrument::Jovian||v.kind==Instrument::Solar)

@@ -107,7 +107,7 @@ unsigned RasterView::tint(unsigned rgb,unsigned char value)const{
 unsigned RasterView::streetColor(unsigned rgb,unsigned char value)const{
     if(value&128)return mixRgb(rgb,0x428fbd,(value&127)*2);
     // Waterways share the image but retain their own contrast.
-    double fade=std::clamp((26.-radius)/22.,0.,1.);
+    double fade=std::clamp((detailMapMiles-radius)/(detailMapMiles-4.),0.,1.);
     // Give major routes a little more contrast at regional scales.
     const double strength=.64+1.36*fade+std::max(0,int(value)-54)*.045*(1-fade);
     return mixRgb(rgb,0xb3a083,unsigned(std::min(255.,value*strength)));
@@ -177,28 +177,58 @@ void FullMapView::Target::start(Tick now,Tick utc){
 
 // At harbor speeds several minutes of observations can still fit under
 // the ship icon. Keep longer histories on the manual map, in RAM only.
-static Tick historySeconds(Metric id){return id==Aircraft?12*60:id==Rail?20*60:45*60;}
+static Tick historySeconds(Metric id){return id==Aircraft || id==AirEmergency?12*60:id==Rail?20*60:45*60;}
 void FullMapView::Target::record(Tick now,Tick utc,bool active,bool watching){
     if(!item.trackId || !item.utc)return;
-    watching=watching && (type==Aircraft || type==Marine || type==Rail);
+    const bool aircraft=type==Aircraft || type==AirEmergency;
+    watching=watching && (aircraft || type==Marine || type==Rail);
     const Tick lifetime=type==Rail?1200:watching?historySeconds(type):type==Aircraft?flightHistory:300;
     while(!trail.empty() && trail.front().stamp+lifetime<utc)trail.erase(trail.begin());
-    if(trail.empty()){buffered=0;segment=0;plotted={east,north,item.utc,heading};}
+    if(trail.empty()){buffered=0;flight={};segment=0;plotted={east,north,item.utc,heading};}
     if(item.utc+lifetime<utc || (!trail.empty() && item.utc<=trail.back().stamp))return;
     if(!trail.empty()){
         const auto& last=trail.back();
         double gap=std::hypot(east-last.east,north-last.north);
-        if(gap<.001)return;
+        if(gap<.001 && !(watching && aircraft))return;
         Tick dt=item.utc-last.stamp;
         // Cruise reports arrive about five minutes apart, often with
         // different AIS ages. Break the line on long gaps or jumps.
         Tick maximum=watching?(item.glyph==Glyph::Cruise?900:360):(type==Aircraft?30:180);
         if(type==Rail)maximum=660;
-        if(dt>maximum || gap>.05+dt*(type==Aircraft?.36:type==Rail?.10:.04))trail.clear();
+        if(dt>maximum || gap>.05+dt*(aircraft?.36:type==Rail?.10:.04))trail.clear();
         else if(type==Rail && heading<0 && gap>.02)
             heading=std::fmod(360.+std::atan2(east-last.east,north-last.north)/deg,360.);
     }
     if(trail.size()>=(watching?48u:8u))trail.erase(trail.begin());
+    if(watching && aircraft){
+        // Advance the old course to the exact arrival time. The first
+        // frame of the new course starts at that same screen position.
+        bool continuous=!trail.empty() && projecting();
+        if(continuous)interpolate(now);
+        const Fix fix{east,north,item.utc,heading};
+        trail.push_back(fix);
+        segment=trail.size()-1;buffered=0;moveStart=now;flight={};
+        double age=double(utc-std::min(utc,item.utc));
+        if(!active || age>=AirMotion::horizon || !(heading>=0 && heading<=360) ||
+           !(item.speedKt>0 && item.speedKt<=950)){
+            plotted=fix;lead={};return;
+        }
+        flight.speed=item.speedKt*1.150779448/3600.;
+        flight.age=age;
+        if(continuous){
+            double distance=age*flight.speed;
+            double miss=std::hypot(plotted.east-east-distance*std::sin(heading*deg),
+                                   plotted.north-north-distance*std::cos(heading*deg));
+            // Ease ordinary course corrections. A genuinely lost track
+            // should reacquire at the new fix instead of racing across miles.
+            if(miss<=std::max(.1,flight.speed*12)){
+                lead=plotted;
+                flight.blend=std::clamp(miss*6/flight.speed,4.,20.);
+            }
+        }
+        interpolate(now);
+        return;
+    }
     // Add the unplayed fraction so an update never jumps to the end of
     // the previous segment. A late report cannot invent a path across a gap.
     double pending=remaining(now);
@@ -221,6 +251,24 @@ bool FullMapView::Target::interpolate(Tick now){
     }
     if(trail.empty())return false;
     plotted=trail.back();segment=trail.size()-1;
+    if(projecting()){
+        // Knots to map miles once per fix, then integrate by wall time.
+        // Freeze a missed update after two normal checks plus jitter.
+        double elapsed=(now-std::min(moveStart,now))*.001;
+        double age=std::min(AirMotion::horizon,flight.age+elapsed);
+        double vx=flight.speed*std::sin(plotted.heading*deg);
+        double vy=flight.speed*std::cos(plotted.heading*deg);
+        if(elapsed<flight.blend){
+            double u=elapsed/flight.blend;
+            double residual=1-u*u*(3-2*u);
+            plotted.east+=residual*(lead.east-plotted.east-flight.age*vx);
+            plotted.north+=residual*(lead.north-plotted.north-flight.age*vy);
+            plotted.heading=std::fmod(360.+plotted.heading+residual*
+                std::remainder(lead.heading-plotted.heading,360.),360.);
+        }
+        plotted.east+=age*vx;plotted.north+=age*vy;
+        return age<AirMotion::horizon || elapsed<flight.blend;
+    }
     const double left=remaining(now);
     if(left<=0)return false;
     const double time=double(trail.back().stamp)-left;
@@ -266,7 +314,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     }
     if(config.place.lat!=c.place.lat || config.place.lon!=c.place.lon){
         radius=0;
-        stationNotes.clear();aprsStart=0;comments.clear();
+        comments.clear();cueRadius=0;
         if(windowed && config.place.valid()){
             // A pan changes the map origin, not the route a vessel sailed.
             // Reproject the stored fixes once, before matching track IDs.
@@ -310,7 +358,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     bool hasCables=false;pollution.reset();radar.clear();radarRange=0;
     clouds.reset();boundaries.reset();pollutionAt=0;
     auto expired=[&](Tick time){
-        return windowed && time && time+(forSearch?searchLifetime:c.reportAge())<utc;
+        return windowed && time && time+(forSearch?mapLifetime:c.reportAge())<utc;
     };
     if(!c.alertsOnly && c.on(Radar) && model.layers.cloudsAt+7200>utc && !expired(model.layers.cloudsAt))
         clouds=model.layers.clouds;
@@ -318,8 +366,9 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         boundaries=model.layers.fires;
     if(!config.place.valid()){cables.clear();routes.clear();return;}
     bool cleared=false;
+    std::set<wstring> newsNames,newsLinks;
     auto add=[&](Metric id,Contact point,double heading=-1.,std::optional<Satellite::Offset> ahead={}){
-        if(datedReport(id) && expired(point.utc))return;
+        if(!newsReading(id) && expired(reportedAt(id,point)))return;
         if(c.alertsOnly && !alertObject(id,point,utc)){
             // A newer normal report supersedes a previously pinned emergency.
             if(windowed && manual.selected.type==id && trackedVehicle(id) &&
@@ -365,9 +414,14 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     };
     const auto& planes=model.air.feed;
     const bool sameAir=model.air.matches(c.place);
-    if(c.on(Aircraft) && (sameAir || (windowed && model.air.center.valid())) && planes.ok){
+    if((c.on(Aircraft) || c.on(AirEmergency)) && (sameAir || (windowed && model.air.center.valid())) && planes.ok){
         for(auto& flight:planes.mapPlanes.empty()?planes.planes:planes.mapPlanes){
             if(c.governmentAircraftOnly && !flight.government)continue;
+            bool freshSignal=flight.age<=90 && model.air.stamp>=flight.age &&
+                model.air.stamp-flight.age+120>utc;
+            bool code=flight.emergencyCode() && freshSignal;
+            bool emergency=code && c.on(AirEmergency);
+            if(!c.on(Aircraft) && !emergency)continue;
             Contact p;p.name=flight.call;p.miles=flight.miles;p.bearing=flight.bearing;p.utc=model.air.stamp-std::min<Tick>(model.air.stamp,flight.age);
             p.glyph=flight.glyph;
             if(windowed){
@@ -383,9 +437,16 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             if(flight.groundSpeedKt)p.fields.push_back({L"GRND SPEED",std::to_wstring(*flight.groundSpeedKt),L"KT"});
             if(flight.track>=0)p.fields.push_back({L"TRACK",format(L"%03u",unsigned(flight.track+.5)%360),L"°"});
             if(flight.verticalFpm)p.fields.push_back({L"VERT SPEED",format(L"%+d",*flight.verticalFpm),widget?L"FPM":L"FT/MIN"});
-            p.subtitle=flight.description(c,widget && sideWidth<155);p.airPriority=flight.priority;p.responder=flight.emergencyService();
+            p.subtitle=flight.description(c,widget && sideWidth<155);p.airPriority=flight.priority;
+            p.responder=flight.emergencyService() && (freshSignal || (!flight.emergencyCode() && flight.emergency.empty()));
             p.trackId=flight.address;p.speedKt=flight.groundSpeedKt.value_or(-1);
-            add(Aircraft,std::move(p),flight.track);
+            if(freshSignal && (code || !flight.emergency.empty()))p.cautionUntil=p.utc+120;
+            if(code){
+                p.more(L"Alert reason",L"Transponder "+flight.squawk+L" · reported signal, cause unconfirmed");
+                if(emergency)p.fields.insert(p.fields.begin(),{L"SQUAWK",flight.squawk,L""});
+            }else if(p.responder)p.more(L"Alert reason",flight.emergency.empty()?
+                L"Emergency-service role · "+flight.role:L"Reported status · "+flight.emergency);
+            add(emergency?AirEmergency:Aircraft,std::move(p),flight.track);
         }
     }
     const auto& sea=model.marine;
@@ -398,6 +459,12 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             if(!sameSea)relocateReport(sea.center,c.place,p.miles,p.bearing);
             double course=ship.track>=0?ship.track:ship.heading;
             p.responder=ship.emergencyService();
+            if(p.responder){
+                auto prefix=ship.mmsi/1000000;
+                bool beacon=prefix==970 || prefix==972 || prefix==974;
+                if(beacon)p.cautionUntil=p.utc+1800;
+                p.more(L"Alert reason",beacon?L"AIS emergency beacon identifier":L"Service vessel · AIS type or reported name");
+            }
             shipDetails(p,ship);
             if(auto category=ship.category())p.subtitle=category;
             if(ship.speed>=0)p.fields.push_back({L"SPEED",format(L"%.1f",ship.speed),L"KT"});
@@ -469,6 +536,28 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             jupiter.push_back({Juno,std::move(p),0,0,-1});
             continue;
         }
+        if(id==AirEmergency || (id==RoadCameras && !windowed))continue;
+        if(newsReading(id)){
+            // Use the named place only when the report passed geolocation
+            // checks. Several enabled topics may return the same story.
+            for(auto* list:{&data.points,&data.mapExtras})for(const auto& story:*list){
+                if(!story.hasPin || !story.utc || story.utc+newsHorizon(c)<=utc || (forSearch && expired(story.utc)))continue;
+                if(!windowed && areaNews(id) && distanceMiles(c.place.lat,c.place.lon,story.lat,story.lon)>50)continue;
+                if(c.alertsOnly && !alertObject(id,story,utc))continue;
+                if(!newsNames.insert(story.name).second ||
+                   (!story.incidentId.empty() && !newsLinks.insert(story.incidentId).second))continue;
+                // A city is an area, not an address. Give each report its
+                // own stable spot within about a mile of the named center.
+                auto p=story;
+                unsigned seed=2166136261u;
+                for(auto ch:p.sources.empty()?p.name:p.sources.front().url)seed=(seed^unsigned(ch))*16777619u;
+                const double angle=(seed%360)*deg,r=.12+.65*((seed>>12)%1000)/1000.;
+                auto [lat,lon]=coordinatesAtOffset({p.subtitle,p.lat,p.lon},r*std::cos(angle),r*std::sin(angle));
+                atLocation(p,c.place,lat,lon);
+                add(id,std::move(p));
+            }
+            continue;
+        }
         if(id==Alerts){
             // The point endpoint answers "what affects this place?". Never
             // label the queried point as a storm's observed position.
@@ -504,6 +593,10 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         if(data.kind!=Instrument::Map && data.kind!=Instrument::World)continue;
         for(auto* list:{&data.points,&data.mapExtras})for(auto p:*list){
             if(windowed && id==Road && !p.utc)p.utc=data.stamp;
+            if(windowed && id==FlightRestrictions && !p.utc && p.restriction){
+                auto slot=p.restriction->next(utc);
+                if(slot && slot->start<=utc)p.utc=slot->start;
+            }
             if(id==Aprs && p.utc+900<=utc)continue;
             if(id==Fires && p.utc && p.utc+86400<=utc)continue;
             if(data.kind==Instrument::World)atLocation(p,c.place,p.lat,p.lon);
@@ -512,6 +605,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
                 auto slot=p.restriction->next(utc);
                 if(!slot)continue;
                 bool live=slot->start<=utc;
+                if(windowed && live)p.brief=p.restriction->id+L"  ·  "+p.restriction->altitude;
                 p.extraFields.push_back({L"Starts",L"",L"",slot->start,true});
                 p.extraFields.push_back({L"Ends",L"",L"",slot->end,true});
                 p.fields={{live?L"ACTIVE":L"UPCOMING",remaining(live?slot->end:slot->start,utc),L""},
@@ -527,7 +621,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         for(auto& launch:model.mapLaunches){
             if(launch.utc<utc || (c.alertsOnly && !launch.imminent(utc)) || !sites.insert(launch.site).second)continue;
             Contact p;p.name=launch.site;p.subtitle=launch.provider;
-            if(launch.imminent(utc))p.cautionUntil=launch.utc;
+            if(launch.imminent(utc)){p.cautionUntil=launch.utc;p.brief=launch.vehicle+L"  ·  "+launch.mission;}
             atLocation(p,c.place,launch.lat,launch.lon);
             p.more(L"Status",launch.status);p.more(L"Precision",launch.precision);
             p.fields={{L"LAUNCH",L"",L"",launch.utc,true},{L"VEHICLE",launch.vehicle,L""},{L"MISSION",launch.mission,L""}};
@@ -536,11 +630,14 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     }
     if(windowed && manual.recent){
         // Missing vehicles are fixed observations, never predictions.
+        // Other archived events are search-only and cannot revive an alert.
         for(auto& fix:*manual.recent){
             auto& p=*fix.item;
-            if(!c.on(fix.type) || p.utc+(forSearch?searchLifetime:c.reportAge())<utc)continue;
+            if(!trackedVehicle(fix.type) && (!forSearch || c.alertsOnly))continue;
+            if(!c.on(fix.type) || p.utc+(forSearch?mapLifetime:c.reportAge())<utc)continue;
             if(!forSearch && distanceMiles(c.place.lat,c.place.lon,p.lat,p.lon)>manual.miles*5)continue;
             Contact last=p;atLocation(last,c.place,p.lat,p.lon);
+            if(last.cautionUntil && last.cautionUntil<=utc)last.responder=false;
             size_t index=targets.size();
             add(fix.type,std::move(last),p.course);
             if(targets.size()>index)targets.back().cachedPin=true;
@@ -557,44 +654,111 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         pin->east=pin->item.miles*std::sin(pin->item.bearing*deg);
         pin->north=pin->item.miles*std::cos(pin->item.bearing*deg);
     }
+    // Count actual in-frame pins across all news switches after geocoding
+    // and deduplication. Only the newest missing stories can exceed the
+    // slider, and older reports never acquire a fresh alert timestamp.
+    if(!forSearch && !newsNames.empty()){
+        size_t fresh=0;
+        vector<size_t> earlier;
+        for(size_t i=0;i<targets.size();++i){
+            auto& t=targets[i];
+            if(!newsReading(t.type))continue;
+            if(windowed && (std::abs(t.north)>manual.miles ||
+               std::abs(t.east)*mapHeight>manual.miles*mapWidth))continue;
+            if(t.item.utc+c.reportAge()>=utc)++fresh;
+            else if(!c.alertsOnly)earlier.push_back(i);
+        }
+        std::stable_sort(earlier.begin(),earlier.end(),[&](size_t i,size_t j){
+            return targets[i].item.utc>targets[j].item.utc;
+        });
+        std::set<wstring> include;
+        for(auto i:earlier){
+            if(fresh+include.size()>=newsGoal)break;
+            include.insert(targets[i].item.name);
+        }
+        targets.erase(std::remove_if(targets.begin(),targets.end(),[&](const Target& t){
+            return newsReading(t.type) && t.item.utc+c.reportAge()<utc &&
+                   !include.count(t.item.name);
+        }),targets.end());
+    }
     // A pinned item normally survives brief gaps between snapshots. Never
     // resurrect a cleared warning or a service that has stopped matching.
-    if(pin && (cleared || pin->type==Alerts || (c.alertsOnly &&
+    if(pin && (cleared || pin->type==Alerts || pin->type==FlightRestrictions || pin->type==AirEmergency || newsReading(pin->type) || (c.alertsOnly &&
        (!trackedVehicle(pin->type) || !alertObject(pin->type,pin->item,utc)))))pin.reset();
     if(pin && pin->item.utc){
         auto time=pin->item.utc;
         if((pin->type==Aprs && time+900<=utc) ||
-           (datedReport(pin->type) && time+(manual.searchReport?searchLifetime:c.reportAge())<utc))pin.reset();
+           expired(reportedAt(pin->type,pin->item)))pin.reset();
     }
     // Preserve the selected object across new reports, even if its rank changed.
     if(old.empty() && !targets.empty() && !isScene(featured))radius=0;
-    std::stable_sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){
-        if(a.cachedPin!=b.cachedPin)return !a.cachedPin;
-        return a.item.miles<b.item.miles;
-    });
-    // Keep each enabled source represented. Keep the clicked report even
-    // if a slider change would otherwise remove it from the nearest set.
-    if(windowed){
-        std::array<int,ReadingEnd> retained{};
-        int limit=std::clamp(c.windowDensity,10,maxDensity);
-        // On a wide or tall display an offscreen report can be nearer
-        // than a visible one. Fill each layer from the viewport first.
-        std::stable_partition(targets.begin(),targets.end(),[&](const Target& t){
-            return std::abs(t.north)<=manual.miles && std::abs(t.east)*mapHeight<=manual.miles*mapWidth;
+    // Keep the nearest-first tour outside Windowed mode. In the map,
+    // sort small indices instead of repeatedly moving contacts with all
+    // their detail fields and track histories.
+    if(!windowed){
+        std::stable_sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){
+            return a.item.miles<b.item.miles;
         });
-        // A busy harbor can fill every slot before we reach a liner
-        // offshore. Reserve at most one eighth, only for liners on screen.
-        auto linerInView=[&](const Target& t){
-            return t.type==Marine && t.item.glyph==Glyph::Cruise &&
-                std::abs(t.north)<=manual.miles && std::abs(t.east)*mapHeight<=manual.miles*mapWidth;
-        };
-        int liners=std::min(limit/8,int(std::count_if(targets.begin(),targets.end(),linerInView)));
-        retained[Marine]=liners;
-        targets.erase(std::remove_if(targets.begin(),targets.end(),[&](const Target& t){
-            if(liners && linerInView(t)){--liners;return false;}
-            bool pinned=t.type==manual.selected.type && t.key()==manual.selected;
-            return ++retained[t.type]>limit && !pinned;
-        }),targets.end());
+    }else{
+        const auto limit=size_t(std::clamp(c.windowDensity,10,maxDensity));
+        MapArea area(limit,mapHeight>0?manual.miles*mapWidth/mapHeight:0,manual.miles);
+        std::array<vector<size_t>,ReadingEnd> layers;
+        vector<unsigned> cells(targets.size());
+        vector<size_t> chosen;
+        chosen.reserve(targets.size());
+        auto nearer=[&](size_t i,size_t j){return targets[i].item.miles<targets[j].item.miles;};
+        size_t selected=SIZE_MAX;
+        for(size_t i=0;i<targets.size();++i){
+            auto& t=targets[i];
+            if(selected==SIZE_MAX && t.type==manual.selected.type && t.key()==manual.selected){
+                selected=i;chosen.push_back(i);continue;
+            }
+            cells[i]=area.cell(t.east,t.north);
+            layers[t.type].push_back(i);
+        }
+        for(size_t id=0;id<layers.size();++id){
+            auto& order=layers[id];
+            if(order.empty())continue;
+            // A clicked item occupies one slot, even when its latest fix
+            // is temporarily missing and will be reinserted below.
+            auto room=limit-size_t(id==size_t(manual.selected.type) && (selected!=SIZE_MAX || pin));
+            if(order.size()>room){
+                auto end=std::stable_partition(order.begin(),order.end(),[&](size_t i){
+                    return cells[i]!=MapArea::outside;
+                });
+                auto visible=size_t(end-order.begin());
+                if(visible>room){
+                    order.resize(visible);
+                    auto priority=[&](size_t i){
+                        auto& t=targets[i];
+                        const auto& p=t.item;
+                        unsigned key=p.trackId;
+                        if(!key)for(auto ch:p.name)key=(key^unsigned(ch))*16777619u;
+                        return std::make_tuple(p.cautionUntil>utc,!t.cachedPin,p.responder || p.alertSignal,
+                            newsReading(t.type)?p.utc:p.utc/120,MapArea::shuffle(key));
+                    };
+                    std::stable_sort(order.begin(),order.end(),[&](size_t i,size_t j){return priority(i)>priority(j);});
+                    MapArea::spread(order,[&](size_t i){return cells[i];});
+                    // Preserve the existing small allocation for visible
+                    // cruise ships, without exceeding the layer budget.
+                    if(id==Marine){
+                        size_t liners=0;
+                        for(size_t i=0;i<order.size() && liners<limit/8;++i)
+                            if(targets[order[i]].item.glyph==Glyph::Cruise)std::swap(order[liners++],order[i]);
+                    }
+                }else if(visible<room){
+                    // Fill spare slots with nearby offscreen pins for drags.
+                    std::partial_sort(end,order.begin()+room,order.end(),nearer);
+                }
+                order.resize(room);
+            }
+            chosen.insert(chosen.end(),order.begin(),order.end());
+        }
+        std::stable_sort(chosen.begin(),chosen.end(),nearer);
+        vector<Target> retained;
+        retained.reserve(chosen.size());
+        for(auto i:chosen)retained.push_back(std::move(targets[i]));
+        targets.swap(retained);
     }
     // Matching every static marker to every other marker is expensive in
     // dense cities. Only mobile tracks and the current selection have history.
@@ -623,7 +787,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
                 continueOrbit(a,b);
             }else if(a.item.trackId){
                 a.trail=std::move(b.trail);
-                a.moveStart=b.moveStart;a.buffered=b.buffered;
+                a.moveStart=b.moveStart;a.buffered=b.buffered;a.flight=b.flight;
                 a.plotted=b.plotted;a.lead=b.lead;a.segment=b.segment;
             }
             if(j==previous){
@@ -642,11 +806,10 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         return t.type==manual.selected.type && t.key()==manual.selected;
     })){
         pin->cachedPin=true;
-        pin->ahead.reset();pin->trail.clear();pin->segment=0;pin->buffered=0;
+        pin->ahead.reset();pin->trail.clear();pin->segment=0;pin->buffered=0;pin->flight={};
         pin->plotted={pin->east,pin->north,pin->item.utc,pin->heading};
         targets.push_back(std::move(*pin));
     }
-    if(windowed)receiveComments(now);
     if(wasSolo && !targets.empty() && !singleCategory())home=std::min(home,nearRadius);
 }
 
@@ -658,7 +821,7 @@ void FullMapView::resize(int w,int h,int stripCount,int cell,bool multipleRows){
         bars=0;stripHeight=0;
         // Keep labels compact on large monitors and respect Windows DPI.
         unit=std::clamp(std::min(h/680.f,w/1210.f),.82f,1.06f*manual.dpi);
-        sideWidth=210*manual.dpi/unit;sideGap=17;
+        sideWidth=242*manual.dpi/unit;sideGap=17;
         left=0;top=std::max(3,int(5*unit));
         mapWidth=std::max(8,int((width-2*left-(sideWidth+sideGap)*unit)/2)*2);
         mapHeight=std::max(8,(height-2*top)/2*2);
@@ -915,6 +1078,7 @@ MapKey FullMapView::Target::key() const {
 }
 const MapPicks::Mark* MapPicks::nearest(float x,float y,float tolerance) const {
     if(x<plot.left || y<plot.top || x>=plot.right || y>=plot.bottom)return nullptr;
+    for(auto& card:callouts)if(PtInRect(&card.first,POINT{LONG(x),LONG(y)}))return &card.second;
     const Mark* best=nullptr;
     float distance=tolerance*tolerance;
     for(auto& m:marks){
@@ -924,68 +1088,298 @@ const MapPicks::Mark* MapPicks::nearest(float x,float y,float tolerance) const {
     return best;
 }
 
-// The first snapshot is a baseline. A repeated beacon with a fresh
-// timestamp or a new position is not necessarily a new comment.
-void FullMapView::receiveComments(Tick now){
-    if(!config.on(Aprs)){
-        stationNotes.clear();aprsStart=0;
-        return;
+// Only an actual report or a scheduled event can open a bulletin.
+// Reference layers can remain visible without manufacturing activity.
+static bool eventBulletin(Metric id,const Contact& p,Tick utc){
+    switch(id){
+    case FlightRestrictions:return alertObject(id,p,utc);
+    case LaunchBar:case Chokepoints:return p.cautionUntil>utc;
+    case Alerts:return p.utc>utc;
+    case Quakes:return p.strength>3.0;
+    case Wildfires:return !p.unmeasuredFire;
+    case Lightning:case Disasters:case NaturalEvents:case Outages:return true;
+    case Volcano:case Rail:case Road:case Ocean:case Metar:return alertObject(id,p,utc);
+    case Fires:
+        for(auto& f:p.fields)if(f.title==L"CONFIDENCE")return f.value==L"h" || f.value==L"H";
+        return false;
+    default:return false;
     }
-    for(auto it=stationNotes.begin();it!=stationNotes.end();){
-        if(it->second.stamp+900<=utc)it=stationNotes.erase(it);
-        else ++it;
-    }
-    for(const auto& t:targets){
-        const auto& p=t.item;
-        if(t.type!=Aprs || !p.aprs || !p.utc)continue;
-        auto& last=stationNotes[p.name];
-        if(p.utc<=last.stamp)continue;
-        last.stamp=p.utc;
-        const auto& text=p.aprs->text;
-        if(text==last.text)continue;
-        last.text=text;
-        last.opened=0;
-        last.received=aprsStart && p.utc>=aprsStart && text.find_first_not_of(L" \t\r\n")!=wstring::npos?now:0;
-    }
-    if(!aprsStart && !stationNotes.empty())aprsStart=utc;
+}
+static bool redBulletin(Metric id,const Contact& p,Tick utc){
+    if(id==LaunchBar)return false; // A countdown is scheduled, not a warning.
+    return alertObject(id,p,utc);
 }
 
-// A single refresh can deliver a group of nearby reports. Keep open
-// cards in place, letting overlapping comments wait briefly for a turn.
+// Keep clocks independent of frame rate and provider poll boundaries. A
+// position update alone never restarts a bulletin. The newest visible item
+// leads after a camera move, even if it predates the current map session.
 void FullMapView::placeComments(Tick now){
     comments.clear();
-    if(stationNotes.empty())return;
+    // Pan and zoom can reveal new reports. Keep the clock of an open
+    // headline if its marker remains in view.
+    const bool changed=cueRadius!=radius;
+    if(changed){
+        nextCue=now+420+cueRandom()%320;cueRadius=radius;nextNews=0;
+    }
+    for(auto it=played.begin();it!=played.end();)
+        if(it->second.until<=now)it=played.erase(it);else ++it;
+    auto& history=*manual.bulletins;
+    constexpr Tick quietTime=30000;
+    if(now>=history.pruneAt){
+        // Keep the distinction between new and replayable even after the
+        // cooldown. One item per identity for the lifetime of a news story.
+        for(auto it=history.lastEnd.begin();it!=history.lastEnd.end();)
+            if(it->second+storyLifetime*1000<=now)it=history.lastEnd.erase(it);else ++it;
+        history.pruneAt=now+60000;
+    }
     const float s=std::max(.95f,unit),scale=float(mapHeight/(2*radius));
-    const float w=std::min(190*s,mapWidth-12*s);
-    if(w<120*s || mapHeight<160*s)return;
-    for(bool existing:{true,false})for(size_t i=0;i<targets.size();++i){
-        const auto& t=targets[i];
-        if(t.type!=Aprs || !t.item.aprs || !inFrame(t))continue;
-        auto it=stationNotes.find(t.item.name);
-        if(it==stationNotes.end())continue;
-        auto& note=it->second;
-        const auto& lines=t.item.aprs->wideLines;
-        if(!note.received || bool(note.opened)!=existing || lines.empty() ||
-           note.stamp!=t.item.utc || note.text!=t.item.aprs->text)continue;
-        if(existing ? now>=note.opened+12000 : now>=note.received+60000)continue;
+    if(mapWidth<155*s || mapHeight<160*s || (now<nextCue && played.empty()))return;
+    auto group=[](Metric id){
+        if(id==Aprs)return 0;
+        if(newsReading(id))return 1;
+        if(id==Aircraft || id==AirEmergency || id==Marine)return 2;
+        return 3;
+    };
+    auto identity=[this](const Target& t){
+        auto& p=t.item;
+        if(newsReading(t.type))return L"N/"+(p.incidentId.empty()?p.name:p.incidentId);
+        if(t.type==Aprs)return L"R/"+p.name+L"\n"+p.aprs->text;
+        // Follow the physical craft across position fixes and layer changes.
+        if(t.type==FlightRestrictions && p.restriction){
+            auto slot=p.restriction->next(utc);
+            return L"T/"+p.restriction->id+L"/"+std::to_wstring(slot?slot->start:0);
+        }
+        if(t.type==LaunchBar)return L"L/"+p.name+std::to_wstring(p.cautionUntil);
+        // One card per local lightning or hotspot cluster, not per sensor pixel.
+        if(t.type==Lightning || t.type==Fires)
+            return format(L"%d/%.1f/%.1f/%llu",int(t.type),p.lat,p.lon,p.utc/1800);
+        if(t.type==Road && p.incidentId.empty())return p.name+format(L"/%.3f/%.3f",p.lat,p.lon);
+        auto type=t.type==AirEmergency?Aircraft:t.type;
+        auto identity=p.trackId?std::to_wstring(p.trackId):p.incidentId.empty()?p.name:p.incidentId;
+        return std::to_wstring(type)+L"/"+identity;
+    };
+    struct Candidate{size_t index;int group;Tick previous,stamp;wstring key;};
+    vector<Candidate> pool,routine;
+    const bool quietView=windowed && radius<=75 && !config.alertsOnly;
+    struct Live {size_t index;std::map<wstring,Cue>::iterator entry;};
+    vector<Live> live;
+    bool active[4]{};
+    auto fit=[&](size_t i,Tick opened,Tick until,bool probe=false){
+        auto& t=targets[i];auto& p=t.item;
+        int kind=group(t.type);
+        if(!probe && comments.size()>=3)return false;
         float x=mapWidth*.5f+float(t.plotted.east)*scale;
         float y=mapHeight*.5f-float(t.plotted.north)*scale;
-        float h=(27+16*std::min<size_t>(4,lines.size()))*s;
+        if(x<3*s || x>mapWidth-3*s || y<5*s || y>mapHeight-6*s)return false;
+        float w=std::min((kind==0?208:kind==1?298:240)*s,mapWidth-12*s);
+        float h=kind==0?(30+16*std::min<size_t>(4,p.aprs->wideLines.size()))*s:
+                (kind==1 || kind==3?(p.brief.empty()?66:103):82)*s;
         float l=std::clamp(x-w*.5f,6*s,mapWidth-w-6*s);
-        float gap=(i==focus?23:15)*s;
-        float top=y+gap;
-        if(top+h>mapHeight-34*s)top=y-gap-h;
-        if(top<24*s)continue;
-        bool blocked=false;
-        for(const auto& a:comments){
-            if(l<a.left+a.width+5*s && a.left<l+w+5*s &&
-               top<a.top+a.height+5*s && a.top<top+h+5*s)blocked=true;
+        for(auto sign:{1,-1}){
+            float top=y+sign*21*s-(sign<0?h:0);
+            if(top<24*s || top+h>mapHeight-36*s)continue;
+            if(probe)return true;
+            bool overlap=false;
+            for(auto& other:comments){
+                auto& target=targets[other.target];
+                float a=mapWidth*.5f+float(target.plotted.east)*scale;
+                float b=mapHeight*.5f-float(target.plotted.north)*scale;
+                if((std::abs(x-a)<22*s && std::abs(y-b)<22*s) ||
+                   (l<other.left+other.width+10*s && other.left<l+w+10*s &&
+                   top<other.top+other.height+10*s && other.top<top+h+10*s) ||
+                   (a>=l-10*s && a<=l+w+10*s && b>=top-10*s && b<=top+h+10*s) ||
+                   (x>=other.left-10*s && x<=other.left+other.width+10*s &&
+                    y>=other.top-10*s && y<=other.top+other.height+10*s))overlap=true;
+            }
+            if(overlap)continue;
+            comments.push_back({i,l,top,w,h,opened,until});
+            active[kind]=true;return true;
         }
-        if(blocked)continue;
-        if(!note.opened)note.opened=now;
-        comments.push_back({i,l,top,w,h,note.opened});
-        if(comments.size()==3)return;
+        return false;
+    };
+    for(size_t i=0;i<targets.size();++i){
+        auto& t=targets[i];auto& p=t.item;
+        if(t.cachedPin || (!p.utc && t.type!=FlightRestrictions && t.type!=LaunchBar))continue;
+        int kind=group(t.type);
+        if(kind==0 && (!p.aprs || p.aprs->wideLines.empty() || p.utc+900<=utc ||
+           p.aprs->text.find_first_not_of(L" \t\r\n")==wstring::npos))continue;
+        bool secondary=false;
+        if(kind==2){
+            if(p.cautionUntil && p.cautionUntil<=utc)continue;
+            secondary=!alertObject(t.type,p,utc);
+            Tick ttl=t.type==Marine?(secondary?300:1800):(secondary?45:300);
+            if(p.utc+ttl<utc || (secondary && (!quietView || t.type==AirEmergency)))continue;
+        }
+        if(!inFrame(t))continue;
+        // Avoid rescanning alert text on every animation frame between cues.
+        auto key=identity(t);
+        auto it=played.find(key);
+        if(now<nextCue && it==played.end())continue;
+        if(kind==3 && !eventBulletin(t.type,p,utc)){
+            // Quiet local views may feature recent, ordinary observations.
+            // Don't revive expired notices or promote minor seismic events.
+            if(!quietView || !((t.type==Rail && p.utc+600>utc) ||
+               ((t.type==Metar || t.type==Ocean || t.type==Stations) && p.utc+3600>utc)))continue;
+            secondary=true;
+        }
+        if(it!=played.end()){
+            live.push_back({i,it});
+            continue;
+        }
+        // An unplaceable pin at the edge cannot hold the queue open.
+        if(now<nextCue || !fit(i,0,0,true))continue;
+        auto found=history.lastEnd.find(key);
+        Tick previous=found==history.lastEnd.end()?0:found->second;
+        Tick stamp=reportedAt(t.type,p);
+        if(t.type==FlightRestrictions)stamp=p.restriction->next(utc)->start;
+        if(t.type==LaunchBar)stamp=utc;
+        (secondary?routine:pool).push_back({i,kind,previous,stamp?stamp:std::min(p.utc,utc),std::move(key)});
     }
+    if(pool.empty() && live.empty())pool.swap(routine);
+    // Lay out the stationary headlines before moving craft, even when
+    // a new snapshot changes the order of targets under the camera.
+    std::sort(live.begin(),live.end(),[&](const Live& a,const Live& b){
+        bool newsA=newsReading(targets[a.index].type),newsB=newsReading(targets[b.index].type);
+        if(newsA!=newsB)return newsA;
+        return a.entry->second.opened<b.entry->second.opened;
+    });
+    for(auto& card:live){
+        auto& cue=card.entry->second;
+        int kind=group(targets[card.index].type);
+        if((kind!=1 && active[kind]) || !fit(card.index,cue.opened,cue.until))continue;
+        if(cue.awaitingReveal && now>=cue.opened+CommentCard::reveal){
+            // Start the reading time on the first fully open frame. A slow
+            // map render or a late timer tick must not eat into that time.
+            Tick late=now-(cue.opened+CommentCard::reveal);
+            cue.awaitingReveal=false;
+            cue.until+=late;
+            comments.back().until=cue.until;
+            history.lastEnd[card.entry->first]=cue.until;
+            history.lastClose=std::max(history.lastClose,cue.until);
+            if(nextNews)nextNews+=late;
+            if(nextCue>=cue.until-late)nextCue+=late;
+        }
+    }
+    if(changed){
+        for(auto it=played.begin();it!=played.end();){
+            bool visible=std::any_of(live.begin(),live.end(),[&](const Live& card){return card.entry==it;});
+            if(!visible)it=played.erase(it);else ++it;
+        }
+    }
+    if(now<nextCue || comments.size()>=3)return;
+    // A moving vessel gets a newer timestamp every poll. Let available
+    // news lead over routine vehicle updates, then fill the other slots.
+    auto sector=[&](const Target& t){
+        if(radius<=150)return t.item.subtitle;
+        return format(L"%d/%d",int(std::floor(t.plotted.east*scale*4/mapWidth)),
+                              int(std::floor(t.plotted.north*scale*3/mapHeight)));
+    };
+    auto rank=[&](const Candidate& a){
+        auto& t=targets[a.index];
+        bool repeat=a.group==3?t.type==history.lastEvent:
+            a.group==1 && !t.item.sources.empty() && t.item.sources.front().title==history.lastPublisher;
+        // Favor a different source for similarly recent reports. Never put
+        // an old edition above a fresh one just to alternate publishers.
+        bool different=(radius<=150 && (a.group!=1 || t.item.subtitle.empty())) || std::find(history.lastCities.begin(),history.lastCities.end(),
+                                                sector(t))==history.lastCities.end();
+        bool urgent=(a.group==1 && t.item.cautionUntil>utc) ||
+                    (t.type==Alerts && (t.item.subtitle==L"Severe" || t.item.subtitle==L"Extreme"));
+        bool current=a.group!=1 || t.item.utc+config.reportAge()>=utc;
+        return std::make_tuple(urgent,current,a.group!=2,different,a.stamp/10800,!repeat,t.type!=GoogleNews,a.stamp);
+    };
+    nextCue=now+800;
+    if(pool.empty())return;
+    // Fresh reports can interrupt the pause or a replay at any time.
+    auto old=std::stable_partition(pool.begin(),pool.end(),[](const Candidate& a){return !a.previous;});
+    if(old!=pool.begin()){
+        pool.erase(old,pool.end());
+        std::stable_sort(pool.begin(),pool.end(),[&](const Candidate& a,const Candidate& b){
+            return rank(a)>rank(b);
+        });
+        // Occasionally give an ordinary story outside the leading city a
+        // turn ahead of other routine reports. Keep urgent reports first.
+        if(radius>150 && pool.size()>1 && pool.front().group==1 &&
+           !std::get<0>(rank(pool.front())) && cueRandom()%4==0){
+            size_t choice=0;unsigned n=0;
+            for(size_t i=0;i<pool.size();++i)if(pool[i].group==1 && std::get<3>(rank(pool[i])) &&
+                    std::get<1>(rank(pool[i]))==std::get<1>(rank(pool.front())) &&
+                    cueRandom()%(++n)==0)choice=i;
+            if(choice)std::swap(pool.front(),pool[choice]);
+        }
+    }else{
+        // Draw without replacement from the reports left in this round.
+        // The pause starts only after the final visible card closes.
+        auto done=std::partition(pool.begin(),pool.end(),[&](const Candidate& a){
+            return a.previous<history.roundStart;
+        });
+        if(done==pool.begin()){
+            if(!comments.empty())return;
+            Tick resume=history.lastClose+quietTime;
+            if(now<resume){nextCue=std::min(nextCue,resume);return;}
+            history.roundStart=now;
+        }else pool.erase(done,pool.end());
+        std::shuffle(pool.begin(),pool.end(),cueRandom);
+        // Avoid opening a new round with the card that just closed.
+        if(pool.size()>1 && pool.front().previous==history.lastClose){
+            auto other=std::find_if(pool.begin()+1,pool.end(),[&](const Candidate& a){
+                return a.previous!=history.lastClose;
+            });
+            if(other!=pool.end())std::iter_swap(pool.begin(),other);
+        }
+    }
+    auto open=[&](const Candidate& a){
+        auto& p=targets[a.index].item;
+        Tick duration;
+        if(a.group==0)duration=std::clamp<Tick>(6000+3000*p.aprs->wideLines.size(),12000,30000);
+        else if(a.group==1){
+            auto length=std::min<size_t>(200,p.name.size()+p.brief.size());
+            duration=CommentCard::reveal+10000+5*length+CommentCard::retract;
+        }else duration=9000+cueRandom()%3001;
+        if(!fit(a.index,now,now+duration))return false;
+        if(a.group==3)history.lastEvent=targets[a.index].type;
+        if(a.group==1 || radius>150){
+            std::rotate(history.lastCities.begin(),history.lastCities.begin()+1,history.lastCities.end());
+            history.lastCities.back()=sector(targets[a.index]);
+            if(a.group==1 && !p.sources.empty())history.lastPublisher=p.sources.front().title;
+        }
+        played[a.key]={now,now+duration,a.group==1};
+        // Without a separate news gap a backlog of headlines would
+        // replace each card immediately, regardless of the global timer.
+        if(a.group==1)nextNews=std::max<Tick>(nextNews,now+duration+300+cueRandom()%4201);
+        history.lastEnd[a.key]=now+duration;
+        history.lastClose=std::max(history.lastClose,now+duration);
+        if(a.group==2)history.nextCraft=now+40000+cueRandom()%36000;
+        return true;
+    };
+    // Prefer different kinds of report in a burst. When only news fits,
+    // allow a second story if the two markers are well separated.
+    int slots=comments.size()<=1 && pool.size()>1 && cueRandom()%4==0?2:1;
+    auto before=comments.size();
+    for(auto& a:pool){
+        // Keep routine craft spaced out on a busy map. On a quiet map
+        // their separate timer must not extend the end-of-round pause.
+        if(a.group==2 && now<history.nextCraft && now<history.lastClose+quietTime)continue;
+        if(active[a.group] || (a.group==1 && now<nextNews))continue;
+        if(open(a) && !--slots)break;
+    }
+    if(comments.size()==before)return;
+    if(!before && slots && active[1]){
+        const auto& first=targets[comments.front().target];
+        for(auto& a:pool){
+            if(a.group!=1)continue;
+            const auto& other=targets[a.index];
+            if(std::hypot(first.plotted.east-other.plotted.east,
+                          first.plotted.north-other.plotted.north)*scale<190*s)continue;
+            if(open(a))break;
+        }
+    }
+    // Occasionally let *every* card close before the next arrival.
+    // Otherwise mix quick follow-ups with more widely spaced openings.
+    if(cueRandom()%6==0){
+        Tick end=0;
+        for(auto& card:comments)end=std::max(end,card.until);
+        nextCue=end+6000+cueRandom()%4001;
+    }else nextCue=now+(cueRandom()%3==0?450+cueRandom()%1401:1900+cueRandom()%5501);
 }
 
 // The window never runs the tour. Reports and trails keep moving without
@@ -999,9 +1393,24 @@ void FullMapView::inspect(Tick now){
     featured=manual.layer;
     size_t old=focus;
     focus=SIZE_MAX;visible=0;
+    // Several advisories can apply at exactly the same point. Offset the
+    // glyphs, never the reported geography, identity or warning boundary.
+    std::set<std::pair<int,int>> warnings;
     for(size_t i=0;i<targets.size();++i){
         auto& t=targets[i];
         bool movingPoint=t.interpolate(now);
+        if(t.type==Alerts && mapHeight>0 && radius>0){
+            t.plotted.east=t.east;t.plotted.north=t.north;
+            if(inFrame(t)){
+                double step=20*unit*2*radius/mapHeight;
+                for(int n=0;n<20;++n){
+                    t.plotted.east=t.east+(n%2?1:-1)*((n+1)/2)*step;
+                    if(!inFrame(t))continue;
+                    if(warnings.emplace(int(std::round(t.plotted.east/step)),int(std::round(t.north/step))).second)break;
+                }
+                if(!inFrame(t))t.plotted.east=t.east;
+            }
+        }
         if(t.type==manual.selected.type && t.key()==manual.selected){
             focus=i;featured=t.type;
             if(old!=i)focusAt=now;
@@ -1014,6 +1423,10 @@ void FullMapView::inspect(Tick now){
         }
     }
     placeComments(now);
+    // A still map normally redraws once a second. Animate just the
+    // transitions, then let it idle during the reading interval.
+    animatingCard=std::any_of(comments.begin(),comments.end(),
+        [now](const CommentCard& card){return card.transitioning(now);});
 }
 
 void FullMapView::advance(Tick now){
@@ -1427,7 +1840,23 @@ struct Plot {
         if(glyph==Glyph::Train && heading<0){
             g.DrawRectangle(&pen,-2,-5,4,10);g.DrawLine(&pen,-2,0,2,0);
         }else if(!geography::vehicle(g,glyph,color))switch(id){
-        case Aircraft:{
+        case WorldNews:case LocalNews:case ConflictNews:case CyberNews:case GoogleNews:
+            g.FillRectangle(&dark,-6,-5,12,10);g.DrawRectangle(&pen,-6,-5,12,10);
+            g.DrawLine(&pen,-4,-3,4,-3);g.FillRectangle(&brush,-4,-1,4,4);
+            g.DrawLine(&pen,1,0,4,0);g.DrawLine(&pen,1,3,4,3);break;
+        case RoadCameras:
+            g.FillRectangle(&dark,-6,-4,12,8);g.DrawRectangle(&pen,-6,-4,12,8);
+            g.DrawEllipse(&pen,-2,-2,4,4);g.DrawLine(&pen,-3,-6,1,-6);break;
+        case Chokepoints:
+            for(int k:{-1,1}){
+                g.DrawLine(&pen,6*k,-6,2*k,0);g.DrawLine(&pen,2*k,0,6*k,6);
+            }break;
+        case Disasters:case NaturalEvents:{
+            PointF triangle[]={{0,-7},{7,5},{-7,5}};
+            g.FillPolygon(&dark,triangle,3);g.DrawPolygon(&pen,triangle,3);
+            g.DrawLine(&pen,0,-3,0,1);g.FillRectangle(&brush,-1,2,2,2);break;
+        }
+        case AirEmergency:case Aircraft:{
             PointF shape[]={{0,-7},{1,-5},{1,-2},{6,1},{6,2},{1,1},{1,4},{2.5f,5.5f},{2.5f,6},{0,5.5f},{-2.5f,6},{-2.5f,5.5f},{-1,4},{-1,1},{-6,2},{-6,1},{-1,-2},{-1,-5}};
             g.FillPolygon(&brush,shape,int(std::size(shape)));
             break;
@@ -1585,13 +2014,15 @@ struct Plot {
             if(x<-limit || y<-limit || x>width+limit || y>height+limit)continue;
             float used=0;
             Color ink=t.item.responder?Color(255,61,51):scope?(selected?signal:hot):selected?paper:tint(t.type,hot);
-            for(size_t j=t.segment;j>0 && used<limit;--j){
+            // Start at the latest measured dot when the icon has moved
+            // beyond it. Do not save an estimate as a new breadcrumb.
+            for(size_t j=t.segment+size_t(t.projecting());j>0 && used<limit;--j){
                 const auto& f=t.trail[j-1];
                 float xx=cx+float(f.east)*scale,yy=cy-float(f.north)*scale;
                 float len=std::hypot(xx-x,yy-y);
                 if(len<.35f)continue;
                 float span=std::min(limit-used,len);
-                float age=float(view.utc-std::min(view.utc,t.trail[j].stamp));
+                float age=float(view.utc-std::min(view.utc,t.trail[std::min(j,t.trail.size()-1)].stamp));
                 float lifetime=(view.windowed || t.type==Rail)?float(historySeconds(t.type)):(t.type==Aircraft?50.f:300.f);
                 float strength=std::max(0.f,1-age/lifetime);
                 // Leave a small fix dot at the previous report when it
@@ -1732,13 +2163,24 @@ struct Plot {
                 tag(x,y,upper(p.name),accent,2);anchors=reserved.size();
             }
         }
+        // Give remote reports the same chance at a full glyph and a
+        // label when the plot is crowded. Every pin stays selectable.
+        vector<size_t> paintOrder;
+        if(view.windowed && view.radius>150 && points.size()>40){
+            MapArea area(points.size(),cx/scale,cy/scale);
+            paintOrder.reserve(points.size());
+            for(size_t i=0;i<points.size();++i)paintOrder.push_back(i);
+            MapArea::spread(paintOrder,[&](size_t i){
+                return area.cell(points[i].plotted.east,points[i].plotted.north);
+            });
+        }
         for(int z=0;z<3;++z){
             reserved.resize(anchors);
             if(onMap && !points[selected].item.unmeasuredFire && level(points[selected].type)==z){
                 const auto& t=points[selected];
                 float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
                 reserved.emplace_back(x-17*u,y-17*u,34*u,34*u);
-                if(t.type!=Aircraft || !flightTag(x,y,t.item,accent,true))tag(x,y,t.item.name,accent,2);
+                if(t.type!=Aircraft || !flightTag(x,y,t.item,accent,true))tag(x,y,newsReading(t.type)?t.item.subtitle:t.item.name,accent,2);
                 anchors=reserved.size();
             }
             int budget=view.windowed?std::clamp(int(width*height/(symbolScale*symbolScale*2200)),60,1200):
@@ -1760,9 +2202,10 @@ struct Plot {
             }
             struct Mark {size_t i;float x,y;};
             vector<Mark> marks;
-            // One pass per layer before filling the remaining space by distance.
+            // Offer one symbol per layer before filling the remaining space.
             ReadingSet seen;
-            for(int pass=0;pass<2;pass++)for(size_t i=0;i<points.size();++i){
+            for(int pass=0;pass<2;pass++)for(size_t pos=0;pos<points.size();++pos){
+                size_t i=paintOrder.empty()?pos:paintOrder[pos];
                 auto& t=points[i];
                 if(i==selected || t.item.unmeasuredFire || t.type==CrewStations || t.type==Fires || level(t.type)!=z || (t.type==Satellites && world>=1))continue;
                 float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
@@ -1832,19 +2275,31 @@ struct Plot {
                 auto& t=points[mark.i];
                 auto color=t.item.responder || t.item.cautionUntil>view.utc?Color(255,73,53):scope?hot:tint(t.type,hot);
                 if(t.cachedPin)color=dim(color,106);
-                symbol(t.type,mark.x,mark.y,float(t.plotted.heading),layer(t.type,color),symbolScale,t.item.glyph);
+                if(!view.windowed || t.type!=Alerts)symbol(t.type,mark.x,mark.y,float(t.plotted.heading),layer(t.type,color),symbolScale,t.item.glyph);
                 if(labels<budget/3){
                     if(t.type==Aircraft && flightTag(mark.x,mark.y,t.item,layer(t.type,color),false))++labels;
-                    else if(tag(mark.x,mark.y,t.item.name,layer(t.type,color,225),1))++labels;
+                    else if(tag(mark.x,mark.y,newsReading(t.type)?t.item.subtitle:t.item.name,layer(t.type,color,225),1))++labels;
                 }
             }
-            if(!z && !view.moving)geography::landmarks(g,view.base,cx,cy,zoom,u,true,std::clamp(cap/19,3,9),reserved,
-                [&](const RectF& r){return room(r);},
-                [&](float x,float y,const wstring& s,Color color){return tag(x,y,s,color,0);});
+            if(!z && !view.moving){
+                auto peaks=view.windowed?geography::windowSummits(width,height,u,density,view.visible):geography::SummitStyle{};
+                geography::landmarks(g,view.base,cx,cy,zoom,u,true,std::clamp(cap/19,3,9),reserved,
+                    [&](const RectF& r){return room(r);},
+                    [&](float x,float y,const wstring& s,Color color){return tag(x,y,s,color,0);},peaks);
+            }
         }
         if(!view.windowed){
             brackets(cx-5*u,cy-5*u,10*u,10*u,4*u,1.3f*u,signal);
             box(cx-u,cy-u,2*u,2*u,paper);
+        }
+        // A closing card must never take its warning icon with it. Paint
+        // these last so label crowding cannot reduce them to a single pixel.
+        if(view.windowed)for(auto& t:points)if(t.type==Alerts && view.inFrame(t)){
+            float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
+            auto color=Color(255,128,92);
+            if(t.east!=t.plotted.east)line(cx+float(t.east)*scale,y,x,y,dim(color,130),u);
+            symbol(Alerts,x,y,-1,color,u*1.22f);
+            if(picks)picks->marks.push_back({x+view.left,y+view.top,-1,t.key()});
         }
         // Named active fires remain prominent. Hotspots are under the text.
         for(auto& t:points)if(t.type==Wildfires && !t.item.unmeasuredFire){
@@ -1875,31 +2330,120 @@ struct Plot {
             }
         }
     }
-    void commentCards(Tick now){
+    void craftCard(const FullMapView::Target& t,const FullMapView::CommentCard& r){
+        auto& p=t.item;
+        const float s=std::max(.95f,u),x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
+        const bool emergency=alertObject(t.type,p,view.utc);
+        const Color tintColor=emergency?Color(255,96,86):ice;
+        const Color soft=emergency?Color(255,190,180):Color(192,206,215);
+        float l=r.left+10*s,w=r.width-20*s;
+        line(x,y,std::clamp(x,l,l+w),y<r.top?r.top:r.top+r.height,dim(tintColor,175),s);
+        circle(x,y,11*s,tintColor,1.2f*s);
+        symbol(t.type,x,y,float(t.plotted.heading),tintColor,s*1.2f,p.glyph);
+        if(picks)picks->marks.push_back({x+view.left,y+view.top,float(t.plotted.heading),t.key(),emergency,false,p.glyph});
+        GraphicsPath path;hud::aero::rounded(path,{r.left,r.top,r.width,r.height},6*s);
+        SolidBrush fill(emergency?Color(246,38,15,21):Color(246,14,21,29));Pen border(dim(tintColor,175),s);
+        g.FillPath(&fill,&path);g.DrawPath(&border,&path);
+        bool sea=t.type==Marine;
+        wstring heading=emergency?(sea?L"MARINE SERVICE":L"AIR SERVICE"):
+            (sea?L"MARINE TRAFFIC":L"FLIGHT GRID");
+        if(emergency)for(auto& field:p.extraFields){
+            if(field.title==L"Squawk" && (field.value==L"7500" || field.value==L"7600" || field.value==L"7700"))
+                heading=L"SQUAWK "+field.value;
+            if(field.title==L"Emergency")heading=upper(field.value);
+        }
+        if(sea && p.cautionUntil>view.utc)heading=L"AIS BEACON";
+        label(heading,l,r.top+13*s,w-45*s,11*s,tintColor,false,true);
+        label(c.timeLabel(p.utc),l,r.top+13*s,w,10*s,soft,true,true);
+        label(p.name,l,r.top+32*s,w,14*s,paper);
+        label(p.subtitle.empty()?(emergency && sea?L"Rescue / service vessel":L"Reported signal"):p.subtitle,
+              l,r.top+50*s,w,11.4f*s,soft);
+        wstring stats;
+        for(auto& f:p.fields)if(f.title==L"ALTITUDE" || f.title==L"SPEED" || f.title==L"GRND SPEED" ||
+            f.title==L"TRACK" || f.title==L"COURSE"){
+            if(!stats.empty())stats+=L"   ";
+            stats+=f.value+L" "+f.unit;
+        }
+        if(stats.empty())stats=distance(p.miles)+L" MI";
+        label(stats,l,r.top+68*s,w,11*s,paper,false,true);
+    }
+    void headlineCard(const FullMapView::Target& t,const FullMapView::CommentCard& r){
+        const auto& p=t.item;
+        float s=std::max(.95f,u),x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
+        const bool warning=redBulletin(t.type,p,view.utc);
+        const auto accent=warning?Color(255,112,91):ice;
+        float end=std::clamp(x,r.left+8*s,r.left+r.width-8*s);
+        line(x,y,end,y<r.top?r.top:r.top+r.height,dim(accent,176),s);
+        symbol(t.type,x,y,-1,accent,s*1.22f);
+        // The visible newspaper wins hit testing for co-located reports.
+        if(picks)picks->marks.push_back({x+view.left,y+view.top,-1,t.key()});
+        GraphicsPath shape;
+        hud::aero::rounded(shape,{r.left,r.top,r.width,r.height},6*s);
+        SolidBrush fill(warning?Color(246,38,15,21):Color(246,14,21,29));Pen border(dim(accent,134),s);
+        g.FillPath(&fill,&shape);g.DrawPath(&border,&shape);
+        float l=r.left+10*s,w=r.width-20*s;
+        wstring source=newsReading(t.type) && !p.sources.empty()?p.sources.front().title:
+            t.type==LaunchBar?L"LAUNCH":channel(t.type).name;
+        auto stamp=t.type==Alerts?L"EXP "+c.timeLabel(p.utc):c.timeLabel(p.utc,newsReading(t.type) || view.utc>p.utc+86400);
+        if(t.type==FlightRestrictions && p.restriction){
+            source=L"ACTIVE TFR";
+            if(auto slot=p.restriction->next(view.utc))stamp=L"END "+c.timeLabel(slot->end,true);
+        }
+        if(t.type==LaunchBar)stamp=L"T−"+remaining(p.cautionUntil,view.utc);
+        if(!p.subtitle.empty())source+=(newsReading(t.type)?L"  /  ≈ ":L"  /  ")+p.subtitle;
+        label(source,l,r.top+13*s,w-std::max(54.f,stamp.size()*6.2f)*s,11*s,accent);
+        label(stamp,l,r.top+13*s,w,10*s,accent,true,true);
+        label(p.name,l,r.top+42*s,w,13*s,paper,false,false,true);
+        if(!p.brief.empty())label(p.brief,l,r.top+80*s,w,11.8f*s,Color(192,206,215),false,false,true);
+    }
+    void radioCard(Tick now,const FullMapView::Target& t,const FullMapView::CommentCard& r){
         const float s=std::max(.95f,u);
-        const Color accent=scope?signal:terminal?hot:Color(183,172,255);
-        for(const auto& r:view.comments){
-            const auto& t=view.targets[r.target];
-            const auto& lines=t.item.aprs->wideLines;
-            float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
-            bool below=y<r.top;
-            float edge=below?r.top:r.top+r.height;
-            line(x,y+(below?7:-7)*s,x,edge,accent,1.1f*s);
-            GraphicsPath shape;
-            hud::aero::rounded(shape,{r.left,r.top,r.width,r.height},5*s);
-            SolidBrush fill(Color(243,17,21,29));
-            Pen border(dim(accent,122),s);
-            g.FillPath(&fill,&shape);g.DrawPath(&border,&shape);
-            float l=r.left+9*s,w=r.width-18*s;
-            label(t.item.name,l,r.top+12*s,w-46*s,11.5f*s,accent,false,true);
-            label(c.timeLabel(t.item.utc),l,r.top+12*s,w,10*s,ice,true,true);
-            // Preview several lines. The pinned sidebar can scroll the full packet.
-            size_t rows=std::min<size_t>(4,lines.size());
-            size_t first=std::min<size_t>(lines.size()-rows,(now-r.opened)/3000);
-            for(size_t i=0;i<rows;i++){
-                bool more=i+1==rows && first+rows<lines.size();
-                label(lines[first+i]+(more?L"…":L""),l,r.top+(30+16*i)*s,w,12*s,paper,false,true);
+        const Color accent=redBulletin(t.type,t.item,view.utc)?Color(255,112,91):scope?signal:terminal?hot:Color(183,172,255);
+        const auto& lines=t.item.aprs->wideLines;
+        float x=cx+float(t.plotted.east)*scale,y=cy-float(t.plotted.north)*scale;
+        bool below=y<r.top;
+        float edge=below?r.top:r.top+r.height;
+        line(x,y+(below?7:-7)*s,x,edge,accent,1.1f*s);
+        GraphicsPath shape;
+        hud::aero::rounded(shape,{r.left,r.top,r.width,r.height},5*s);
+        SolidBrush fill(Color(243,17,21,29));
+        Pen border(dim(accent,122),s);
+        g.FillPath(&fill,&shape);g.DrawPath(&border,&shape);
+        float l=r.left+9*s,w=r.width-18*s;
+        label(t.item.name,l,r.top+12*s,w-46*s,11.5f*s,accent,false,true);
+        label(c.timeLabel(t.item.utc),l,r.top+12*s,w,10*s,ice,true,true);
+        // Preview several lines. The pinned sidebar can scroll the full packet.
+        size_t rows=std::min<size_t>(4,lines.size());
+        size_t first=std::min<size_t>(lines.size()-rows,(now-r.opened)/3000);
+        for(size_t i=0;i<rows;i++){
+            bool more=i+1==rows && first+rows<lines.size();
+            label(lines[first+i]+(more?L"…":L""),l,r.top+(30+16*i)*s,w,12*s,paper,false,true);
+        }
+    }
+    void commentCards(Tick now){
+        for(auto& r:view.comments){
+            auto& t=view.targets[r.target];
+            auto saved=g.Save();
+            // Reveal from the marker, then retract. The placement itself
+            // stays still during the reading interval.
+            float mix=std::min({1.f,float(now-r.opened)/r.reveal,float(r.until-now)/r.retract});
+            if(mix<1){
+                mix=mix*mix*(3-2*mix);
+                float anchor=cy-float(t.plotted.north)*scale;
+                float edge=anchor<r.top?r.top+r.height+2:r.top-2;
+                float end=anchor+(edge-anchor)*mix;
+                g.SetClip(RectF(0,std::min(anchor,end),width,std::abs(end-anchor)),CombineModeIntersect);
             }
+            if(picks && mix>.5f){
+                RECT box{view.left+int(r.left),view.top+int(r.top),view.left+int(r.left+r.width),view.top+int(r.top+r.height)};
+                MapPicks::Mark mark{cx+float(t.plotted.east)*scale+view.left,cy-float(t.plotted.north)*scale+view.top,
+                    float(t.plotted.heading),t.key(),t.item.responder,t.item.unmeasuredFire,t.item.glyph};
+                picks->callouts.emplace_back(box,std::move(mark));
+            }
+            if(t.type==Aprs)radioCard(now,t,r);
+            else if(t.type==Aircraft || t.type==Marine || t.type==AirEmergency)craftCard(t,r);
+            else headlineCard(t,r);
+            g.Restore(saved);
         }
     }
     void surround(){
@@ -1946,7 +2490,7 @@ struct Plot {
         }))addCredit(shipCredit(ShipSource::Aishub));
         if(auto* active=view.current();active && active->type==Marine && active->item.shipSource!=ShipSource::Aishub)
             addCredit(shipCredit(active->item.shipSource));
-        if((view.windowed && view.manual.streets && (c.on(Road) || c.waterways)) ||
+        if((view.windowed && view.manual.streets && (c.on(Roads) || c.waterways)) ||
            (c.on(Parks) && std::any_of(view.targets.begin(),view.targets.end(),[](const auto& t){return t.type==Parks;})))
             addCredit(L"OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors");
         if(c.on(Rail) && finnishRail(c.place))addCredit(L"Fintraffic / digitraffic.fi · CC BY 4.0");
@@ -2059,7 +2603,7 @@ struct Plot {
     // The widget, screen saver and app inspector share the same telemetry.
     vector<FieldValue> details(const FullMapView::Target* active,Metric id,bool air)const{
         vector<FieldValue> fields;
-        if(active && (id==Planets || id==Juno))fields=active->item.fields;
+        if(active && (id==Planets || id==Juno || newsReading(id)))fields=active->item.fields;
         else if(active){
             double miles=std::hypot(active->plotted.east,active->plotted.north);
             double bearing=std::fmod(std::atan2(active->plotted.east,active->plotted.north)/deg+360.,360.);
@@ -2094,8 +2638,10 @@ struct Plot {
             id==LaunchBar?L"The Space Devs":channel(id).source;
         if(note)source=note->source==AprsReport::World?L"APRS World":
             note->source==AprsReport::Stream?L"APRS-IS":L"aprs.csv";
-        // The timestamp remains the actual report time. Never project
-        // past a fix or present a cached course as a live observation.
+        // The timestamp remains the actual report time. The automatic
+        // tour replays past observations. Windowed estimates are labeled.
+        if(target.projecting())return upper(c.tr(L"Estimated"));
+        if(view.windowed && (id==Aircraft || id==AirEmergency))return source;
         if(id==Aircraft && target.item.utc && target.item.utc+15<view.utc){
             bool playing=target.remaining(now)>0;
             source=upper(c.tr(playing?L"Replay":L"Cached"));
@@ -2544,13 +3090,16 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     int step=level(radius);
     auto air=(windowed?manual.layer:featured)==PollutionMap && !moving?pollution:nullptr;
     int range=air?int(std::ceil(radius)):scale(step);
+    // The 1.6x cache steps straddle the town-label threshold. Give the
+    // last close-up its own scale so 30 miles is inclusive at any aspect.
+    if(radius<=detailMapMiles)range=std::min(range,detailMapMiles);
     const bool wire=config.selectedSkin().terminal,pixelMap=config.selectedSkin().scope;
     unsigned networks=MapLayer::layers(config);
     if(windowed && shoreView.source)networks|=MapLayer::FineShore;
     // Once local streets cover the plot, avoid drawing the older, displaced
     // highway a second time along it.
-    if(windowed && manual.streets && config.on(Road) && (radius<=10 || shoreView.source) &&
-       radius<=manual.streets->radius*1.25 && manual.streets->radius<=26)
+    if(windowed && manual.streets && config.on(Roads) && (radius<=10 || shoreView.source) &&
+       radius<=manual.streets->radius*1.25 && manual.streets->radius<=detailMapMiles)
         networks=(networks&~MapLayer::Highways)|MapLayer::HideRoads;
     auto matches=[&](const MapLayer& b){
         return b.width==mapWidth && b.height==mapHeight && b.lat==config.place.lat &&
@@ -2605,8 +3154,8 @@ void FullMapView::prepareTerrain(bool aheadOnly){
 
 void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
     if(picks){
-        picks->marks.clear();
-        picks->inspector={};picks->scrollTrack={};picks->scrollThumb={};
+        picks->marks.clear();picks->callouts.clear();
+        picks->links.clear();picks->inspector={};picks->scrollTrack={};picks->scrollThumb={};
         picks->maxScroll=picks->scrollPage=0;
         picks->plot={left,top,left+mapWidth,top+mapHeight};
     }
@@ -2615,7 +3164,7 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
     if(windowed && picks){
         picks->selected=manual.selected;
         picks->subject={};
-        if(auto* t=current();t && !t->item.localOnly){
+        if(auto* t=current();t && !t->item.localOnly && t->type<RoadCameras){
             auto& item=t->item;
             auto& s=picks->subject;
             s.type=t->type;s.track=item.trackId;s.object={item.name,item.lat,item.lon};
@@ -2636,7 +3185,7 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
         if(windowed){
             // Only a complete set of matching Waterways tiles may replace
             // the atlas. Partial first loads keep the offline shoreline.
-            auto shore=config.waterways && manual.streets && radius<=25 &&
+            auto shore=config.waterways && manual.streets && radius<=detailMapMiles &&
                 radius<=manual.streets->radius*1.25?manual.streets->shore:nullptr;
             shoreView.bind(shore,config.place,mapWidth,mapHeight,radius);
         }
@@ -2658,11 +3207,12 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
             std::copy_n(image.pixels.data()+j*image.width,image.width,pixels.data()+(y+j)*width+x);
     }else if(!isScene(featured)){
         terrain(*this,pixels);
-        if(windowed && manual.streets && (config.on(Road) || config.waterways)){
+        if(windowed && manual.streets && (config.on(Roads) || config.waterways)){
             for(int j=0;j<mapHeight;++j){
                 auto* dst=pixels.data()+size_t(j+top)*width+left;
                 for(int i=0;i<mapWidth;++i)
-                    if(auto alpha=streetView.at(i,j))dst[i]=streetView.streetColor(dst[i],alpha);
+                    if(auto alpha=streetView.at(i,j);alpha && ((alpha&128)?config.waterways:config.on(Roads)))
+                        dst[i]=streetView.streetColor(dst[i],alpha);
             }
         }
         if(moving)zoomRoutes(*this,pixels);

@@ -3,6 +3,29 @@
 #include <future>
 #include <string_view>
 namespace hud {
+// Hold the longest available window in RAM. Changing the slider can
+// reveal previously received news without fetching the edition again.
+constexpr Tick storyLifetime=30*86400;
+inline Tick newsHorizon(const Config& c){
+    return c.browsingMap && !c.alertsOnly?storyLifetime:7*86400;
+}
+constexpr size_t newsGoal=22; // Roughly five minutes at the normal popup pace.
+inline int localNewsMiles(const Config& c){
+    if(!c.browsingMap)return 50;
+    return int(std::clamp(std::ceil(c.windowRadius*std::hypot(1.,c.windowAspect)),2.,12450.));
+}
+// One query per scheduled check. This cursor belongs to the viewport,
+// independent of the origin of the most recently returned snapshot.
+struct MapSweep {
+    Place origin;
+    double radius=0,aspect=0;
+    unsigned turn=0,pass=0;
+    vector<Place> stops;
+    bool matches(const Config& c)const;
+    Place next(const Config& c,Metric id,double reach);
+};
+void mergeMapSamples(Instrument& next,const Instrument& previous,Metric id,const Config& c,Tick utc);
+void retainMapStories(Instrument& next,const Instrument& previous,Tick utc);
 constexpr Tick unixBase=11644473600ULL;
 constexpr double deg=3.14159265358979323846/180.;
 using std::string;
@@ -52,7 +75,7 @@ std::pair<double,double> coordinatesAtOffset(const Place& origin,double east,dou
 Place offsetPlace(const Place& origin,double east,double north);
 void relocateReport(const Place& from,const Place& to,double& miles,double& bearing);
 vector<string> columns(string_view s,char sep=',');
-string tile(char tag,const Place& p={});
+string tile(char tag,const Place& p={},double range=470);
 const vector<vector<POINT>>& continents();
 struct PassData {Series series;};
 void clocks(Series& cards,const Config& c,Tick utc);
@@ -164,7 +187,7 @@ struct EnergyMeter {
     ~EnergyMeter(){save();}
     void update(Series& out,const Config& c,Tick utc,double cpu,double gpu);
 };
-Instrument powerPlants(const Place& place,size_t capacity=0);
+Instrument powerPlants(const Place& place,MapArea capacity=0);
 struct FlightArea : MapShape {
     struct Window { Tick start,end; };
     vector<Window> windows;
@@ -186,7 +209,7 @@ struct CruiseService {
     void update(MarineGrid& sea,Tick now,bool showing,bool localChanged,size_t limit);
     MarineFeed combined(const Place& center,Tick utc,size_t limit) const;
 };
-Instrument flightRestrictions(const Place& place,Tick utc,Load get);
+Instrument flightRestrictions(const Place& place,Tick utc,Load get,MapArea area={});
 void updateRestrictions(Instrument& v,Tick utc);
 struct LocalReader {
     struct Impl;
@@ -224,6 +247,7 @@ struct Instruments {
         Metric feed=Count;
         Place origin;
         unsigned revision=0;
+        bool browsing=false;
     };
     std::array<Task,2> tasks;
     std::future<RegionalLayers> layerTask;
@@ -237,6 +261,10 @@ struct Instruments {
     ReadingSet mapFeeds,waitingForArea,loadingLayers,failedRequests,manualChecks;
     bool wasBrowsing=false;
     int lightningCoverage=0;
+    std::array<int,EndMetric> newsCoverage{};
+    std::array<unsigned,EndMetric> newsSweeps{};
+    std::map<Metric,MapSweep> sweeps;
+    std::array<Tick,EndMetric> areaBudget{};
     double nearParkRange=0;
     Language parkLanguage=Language::English;
     bool parkWindow=false;

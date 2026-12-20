@@ -300,6 +300,7 @@ SatelliteSky OrbitCatalog::predict(const Place& place,Tick utc,bool hideStarlink
     sky.crew=a.crew;
     Observer viewer(place,utc);
     vector<size_t> selected;
+    vector<std::pair<size_t,Satellite>> visible;
     const auto capacity=std::clamp<size_t>(markerLimit,mapFeedLimit,maxDensity);
     selected.reserve(capacity+1);
     bool scan=!a.scanned || a.hideStarlink!=hideStarlink || a.hideNorad!=hideNorad || utc<a.scanned || utc-a.scanned>=60 ||
@@ -315,9 +316,13 @@ SatelliteSky OrbitCatalog::predict(const Place& place,Tick utc,bool hideStarlink
         if(!propagate(orbit,utc,r) || !viewer.project(r,item))return;
         // Keep a generous margin around nearby objects, including those
         // just below the horizon. Recheck the entire catalog every minute.
-        if(scan && item.miles<1800)a.nearby.push_back(index);
+        if(scan && (item.miles<1800 || (markerArea.limit && item.elevation>=-6)))a.nearby.push_back(index);
         sky.computed=utc;
         if(item.elevation<=0)return;
+        if(markerArea.limit){
+            item.id=orbit.id;
+            visible.emplace_back(index,std::move(item));return;
+        }
         auto& items=sky.mapObjects;
         if(items.size()==capacity && item.miles>=items.back().miles)return;
         if(std::any_of(items.begin(),items.end(),[&](auto& other){return other.id==orbit.id;}))return;
@@ -336,6 +341,22 @@ SatelliteSky OrbitCatalog::predict(const Place& place,Tick utc,bool hideStarlink
         a.hideNorad=hideNorad;
         a.scanned=utc;
     }else for(auto i:a.nearby)consider(i);
+    if(markerArea.limit){
+        auto nearest=[](const auto& x,const auto& y){return x.second.miles<y.second.miles;};
+        std::sort(visible.begin(),visible.end(),nearest);
+        if(visible.size()>capacity){
+            MapArea::spread(visible,[&](const auto& hit){
+                auto& sat=hit.second;return markerArea.polar(sat.groundMiles(),sat.bearing);
+            });
+            visible.resize(capacity);
+            std::sort(visible.begin(),visible.end(),nearest);
+        }
+        for(auto& hit:visible){
+            selected.push_back(hit.first);
+            hit.second.name=a.catalog[hit.first].name;
+            sky.mapObjects.push_back(std::move(hit.second));
+        }
+    }
     // Only propagate the retained markers a second time. This is a local
     // look-ahead, with one second of overlap between five-second samples.
     Observer future(place,utc+Satellite::horizon);

@@ -108,6 +108,7 @@ struct App {
     PublicAddress publicAddress;
     bool discardAddress=false;
     std::future<AircraftFeed> aircraftTask;
+    MapSweep flightSweep,vesselSweep;
     Place aircraftRequest;
     bool regionalRequest=false,mapAirEnabled=false,mapAirCheck=false;
     wstring flightLedger;
@@ -115,7 +116,7 @@ struct App {
     std::future<MarineFeed> marineTask;
     Place marineRequest;
     CruiseService liners;
-    int marineRequested=0,marineCoverage=0;
+    int marineRequested=0;
     LaunchTracker tracker;
     std::future<LaunchFeed> launchTask;
     bool scrolling=false,rollingRows=false;
@@ -318,9 +319,10 @@ struct App {
                 auto utc=utcSeconds();
                 for(auto& item:tracker.feed.items){
                     if(item.utc<utc || (config.spaceXOnly && item.provider!=L"SpaceX"))continue;
-                    if(distanceMiles(view.place.lat,view.place.lon,item.lat,item.lon)<=config.launchRadius)
+                    double reach=mapping()?std::max(config.launchRadius,localNewsMiles(view)):config.launchRadius;
+                    if(distanceMiles(view.place.lat,view.place.lon,item.lat,item.lon)<=reach)
                         model.mapLaunches.push_back(item);
-                    if(model.mapLaunches.size()==size_t(mapping()?view.windowDensity:32))break;
+                    if(model.mapLaunches.size()==size_t(mapping()?maxDensity:32))break;
                 }
             }
             if(saver.window){saver.update(model,view);return;}
@@ -391,6 +393,7 @@ struct App {
             }
             return;
         }
+        if(mapOnly(id))return;
         if(hidden)showHud();
         auto now=GetTickCount64();
         if(extra(id))board.show(model,id,now);
@@ -409,7 +412,7 @@ struct App {
             ReadingSet busy;
             for(auto& task:board.tasks)if(task.work.valid())
                 for(const auto& spec:channels)if(spec.feed==task.feed && view.on(spec.id))busy.set(spec.id);
-            if(aircraftTask.valid() && view.on(Aircraft))busy.set(Aircraft);
+            if(aircraftTask.valid())for(auto id:{Aircraft,AirEmergency})if(view.on(id))busy.set(id);
             if((marineTask.valid() || liners.pending.valid()) && view.on(Marine))busy.set(Marine);
             if(launchTask.valid() && view.launches)busy.set(LaunchBar);
             if(satelliteTask.valid())
@@ -419,10 +422,9 @@ struct App {
             auto waiting=board.waitingOnMap(view);
             auto& air=model.air;
             auto& sea=model.marine;
-            if(view.on(Aircraft) && (mapAirCheck || !air.matches(view.place) || !air.feed.ok || now<air.blockedUntil ||
+            if((view.on(Aircraft) || view.on(AirEmergency)) && (mapAirCheck || !flightSweep.matches(view) || !air.feed.ok || now<air.blockedUntil ||
                (now<nextFlightRequest && now>=air.refreshAt)))waiting.set(Aircraft);
-            if(view.on(Marine) && (sea.center.lat!=view.place.lat || sea.center.lon!=view.place.lon ||
-               marineCoverage<marineRadius(view.place,view.windowRadius) || !sea.feed.ok || now<sea.blockedUntil))waiting.set(Marine);
+            if(view.on(Marine) && (!vesselSweep.matches(view) || !sea.feed.ok || now<sea.blockedUntil))waiting.set(Marine);
             if(view.launches && (!tracker.feed.ok || tracker.failed))waiting.set(LaunchBar);
             if(!model.satellites.sky.computed)
                 for(auto id:{Satellites,CrewStations})if(view.on(id))waiting.set(id);
@@ -436,15 +438,19 @@ struct App {
             if(board.nextBoundaries && model.instruments.count(Wildfires) && board.nextBoundaries>utc)
                 times[Wildfires]=std::min(times[Wildfires],board.nextBoundaries);
             Tick flight=air.refreshAt;
-            if((mapAirCheck || !air.matches(view.place)) && !flightLedger.empty() && flight>=FlightGrid::interval)
-                flight=flight-FlightGrid::interval+60000;
-            else if(flight>=FlightGrid::interval && !flightLedger.empty() && air.feed.ok &&
-                    monitor.map.image.mapType==Aircraft && (!air.feed.planes.empty() || !air.feed.mapPlanes.empty()))
-                flight=flight-FlightGrid::interval+FlightGrid::burst;
-            times[Aircraft]=at(std::max({flight,nextFlightRequest,air.blockedUntil}));
+            if(flight>=FlightGrid::interval && !flightLedger.empty()){
+                bool moved=mapAirCheck || !flightSweep.matches(view);
+                if(moved || air.feed.ok)
+                    flight=flight-FlightGrid::interval+(moved?FlightGrid::areaPoll:FlightGrid::windowPoll);
+            }
+            times[AirEmergency]=times[Aircraft]=at(std::max({flight,nextFlightRequest,air.blockedUntil}));
+            if(view.on(AirEmergency))waiting.set(AirEmergency,waiting[Aircraft]);
             Tick vessel=sea.refreshAt;
-            if(sea.feed.ok && vessel>=MarineGrid::interval)
-                vessel=vessel-MarineGrid::interval+MarineGrid::mapInterval;
+            if(vessel>=MarineGrid::interval){
+                bool moved=!vesselSweep.matches(view);
+                if(moved || sea.feed.ok)
+                    vessel=vessel-MarineGrid::interval+(moved?MarineGrid::areaPoll:MarineGrid::windowPoll);
+            }
             times[Marine]=at(std::max(vessel,sea.blockedUntil));
             if(liners.next>now)times[Marine]=std::min(times[Marine],at(std::max(liners.next,sea.blockedUntil)));
             times[LaunchBar]=at(tracker.refreshAt);
@@ -465,6 +471,7 @@ struct App {
         if(!saver.window)active.fullMap=!readingWindow() && widget.showing;
         auto displayed=saver.window?&saver.image.displayed:widget.showing?&widget.image.displayed:nullptr;
         board.update(model,active,settings,now,orbitPath,hidden,displayed);
+        monitor.rememberReports(model,active,utcSeconds());
         if(active.on(Adapter))updateAddress(current.adapter,now);
         bool stagger=record && lastSample && now-lastSample>=800 && now-lastSample<2000;
         if(record){
@@ -553,8 +560,9 @@ struct App {
             }
         }
         const bool full=(active.browsingMap || saver.window || widget.showing) && active.fullMap;
-        bool visible=active.on(Aircraft)&&!hidden&&(full || board.demand[Aircraft] || (!saver.window && model.layout.shows(Aircraft)));
-        const bool burst=full && (active.browsingMap?monitor.map.image:saver.window?saver.image:widget.image).mapType==Aircraft && !flightLedger.empty();
+        bool visible=!hidden && (active.on(AirEmergency) || (active.on(Aircraft) &&
+            (full || board.demand[Aircraft] || (!saver.window && model.layout.shows(Aircraft)))));
+        const bool burst=full && !active.browsingMap && (saver.window?saver.image:widget.image).mapType==Aircraft && !flightLedger.empty();
         // A cached narrow snapshot can be empty. Permit one wider search
         // on entering the map, still subject to the burst gap and ledger.
         bool widen=full && visible && air.matches(center) && !regionalRequest && air.feed.ok &&
@@ -563,21 +571,28 @@ struct App {
         const bool manualAir=active.browsingMap && visible;
         if(!manualAir)mapAirCheck=false;
         else if(!mapAirEnabled && !aircraftTask.valid())mapAirCheck=true;
-        bool changedArea=manualAir && (!air.matches(center) || mapAirCheck) &&
+        bool changedArea=manualAir && (!flightSweep.matches(active) || mapAirCheck) &&
                          !flightLedger.empty() && now>=air.blockedUntil &&
-                         now+FlightGrid::interval>=air.refreshAt+60000;
+                         now+FlightGrid::interval>=air.refreshAt+FlightGrid::areaPoll;
+        bool periodicAir=manualAir && air.feed.ok && !flightLedger.empty() && now>=air.blockedUntil &&
+                         now+FlightGrid::interval>=air.refreshAt+FlightGrid::windowPoll;
         mapAirEnabled=manualAir;
-        if(!aircraftTask.valid() && now>=nextFlightRequest && (changedArea || widen || air.due(now,visible,burst))){
+        if(!aircraftTask.valid() && now>=nextFlightRequest && (changedArea || periodicAir || widen || air.due(now,visible,burst))){
             auto wait=flightLedger.empty()?0:flightAllowance(flightLedger,utcSeconds());
             nextFlightRequest=now+wait*1000;
             if(!wait){
                 // Keep the last complete feed at its original coordinates
                 // until its replacement is ready. The map reprojects it.
                 mapAirCheck=false;
-                aircraftRequest=center;
+                // Keep the density slider independent from the search
+                // radius when a wide view needs the full regional query.
+                int requestedDensity=manualAir && localNewsMiles(active)>250?maxDensity:active.windowDensity;
+                int reach=std::clamp(FlightGrid::regionalRadius+(requestedDensity-defaultDensity)/2,
+                                     FlightGrid::regionalRadius,250);
+                aircraftRequest=flightSweep.next(active,Aircraft,reach);
                 regionalRequest=active.browsingMap || (full && air.feed.mapPlanes.size()<=FlightGrid::contextLimit);
                 aircraftTask=std::async(std::launch::async,fetchMapAircraft,aircraftRequest,regionalRequest,
-                                         active.browsingMap?active.windowDensity:0);
+                                         active.browsingMap?requestedDensity:0);
             }
         }
         if(active.on(Aircraft)){
@@ -603,7 +618,6 @@ struct App {
                 sea.accept(std::move(result),marineRequest,now);
                 if(sea.center.lat==marineRequest.lat && sea.center.lon==marineRequest.lon){
                     marineChanged=true;
-                    marineCoverage=marineRequested;
                 }
             }
         }
@@ -612,9 +626,13 @@ struct App {
         liners.update(sea,now,showShips,marineChanged,shipLimit);
         if(active.on(Marine)){
             const bool showing=showShips;
-            if(!marineTask.valid() && sea.due(now,showing,full)){
-                marineRequest=center;
-                marineRequested=active.browsingMap?marineRadius(center,active.windowRadius):MarineGrid::radius;
+            bool changed=!vesselSweep.matches(active);
+            bool windowDue=active.browsingMap && showing && now>=sea.blockedUntil && (changed || sea.feed.ok) &&
+                           now+MarineGrid::interval>=sea.refreshAt+(changed?MarineGrid::areaPoll:MarineGrid::windowPoll);
+            if(!marineTask.valid() && (windowDue || sea.due(now,showing,full))){
+                auto span=localNewsMiles(active);
+                marineRequest=vesselSweep.next(active,Marine,marineRadius(center,span));
+                marineRequested=active.browsingMap?marineRadius(marineRequest,span):MarineGrid::radius;
                 marineTask=std::async(std::launch::async,fetchMapMarine,marineRequest,shipLimit,marineRequested);
             }
             auto status=sea.status(now);
@@ -646,7 +664,8 @@ struct App {
             const bool showing=active.on(Satellites) && !hidden && (full || board.demand[Satellites] || (!saver.window && model.layout.shows(Satellites)));
             const bool catalogDue=passData && !hidden && (!sat.sky.computed || utc>=sat.sky.computed+1800);
             if((showing||catalogDue) && !satelliteTask.valid() && (utc>=sat.nextAt || utc<sat.sky.computed)){
-                orbitCatalog.markerLimit=active.browsingMap?std::max<size_t>(mapFeedLimit,active.windowDensity):mapFeedLimit;
+                orbitCatalog.markerLimit=active.browsingMap?maxDensity:mapFeedLimit;
+                orbitCatalog.markerArea=active.extraCapacity();
                 satelliteTask=std::async(std::launch::async,&OrbitCatalog::poll,&orbitCatalog,center,orbitPath,config.hideStarlink,config.hideNorad);
             }
             auto status=sat.status(utc);
@@ -839,6 +858,32 @@ struct App {
         }
         // Snapshot the reports. The highlight and live feed can both change
         // while the user is choosing a callsign in TrackPopupMenu.
+        // The transparent desktop cannot accept clicks. Keep source
+        // links accessible in the tray, including list-only stories.
+        vector<wstring> articles;
+        auto menuText=[](const wstring& s){
+            wstring name;
+            for(auto ch:s){name+=ch;if(ch==L'&')name+=ch;}
+            return name;
+        };
+        auto news=CreatePopupMenu();
+        for(auto id:{WorldNews,LocalNews,ConflictNews,CyberNews,GoogleNews}){
+            auto it=model.instruments.find(id);
+            if(!config.on(id) || it==model.instruments.end() || it->second.points.empty())continue;
+            auto list=CreatePopupMenu();
+            for(auto& story:it->second.points){
+                auto sources=CreatePopupMenu();
+                for(auto& l:story.sources){
+                    AppendMenuW(sources,MF_STRING,10000+articles.size(),menuText(l.title).c_str());
+                    articles.push_back(l.url);
+                }
+                auto name=story.name.size()>74?story.name.substr(0,73)+L"…":story.name;
+                AppendMenuW(list,MF_POPUP,UINT_PTR(sources),menuText(name).c_str());
+            }
+            AppendMenuW(news,MF_POPUP,UINT_PTR(list),config.tr(channel(id).name));
+        }
+        if(!articles.empty())AppendMenuW(m,MF_POPUP,UINT_PTR(news),config.tr(L"News"));
+        else DestroyMenu(news);
         vector<Contact> stations;
         if(auto it=model.instruments.find(Aprs);config.on(Aprs) && it!=model.instruments.end() && !it->second.points.empty()){
             auto packets=CreatePopupMenu();
@@ -866,15 +911,17 @@ struct App {
                !setup.install(host))
                 MessageBoxW(host,config.tr(L"Could not open screen saver setup. Extract both programs from the same ZIP and try again."),L"NORAD@home",MB_OK|MB_ICONWARNING);
         }
+        else if(cmd>=10000 && cmd-10000<articles.size())openReport(host,articles[cmd-10000]);
         else if(cmd==Quit)DestroyWindow(host);
         else if(cmd>=AprsFirst && cmd-AprsFirst<stations.size())showPackets(stations[cmd-AprsFirst]);
         else if(cmd>=ModeFirst && cmd<ModeFirst+ModeCount){config.selectMode(Mode(cmd-ModeFirst));change();if(settings.window)settings.build();}
         else if(cmd==Notice){
             auto module=GetModuleHandleW(nullptr);
             auto res=FindResourceW(module,MAKEINTRESOURCEW(2),RT_RCDATA);
-            wstring credits=L"NORAD@home   /   1.27.0   /   ZIPFX\n";
+            wstring credits=L"NORAD@home   /   1.28.0   /   ZIPFX\n";
             credits+=L"Independent project. No affiliation with or endorsement by NORAD.\n";
             credits+=L"github.com/ChrisToumanian/norad-at-home\n\n";
+            credits+=L"FairGazette · GDACS · NASA EONET · Caltrans · DriveBC · IMF PortWatch · World Bank\n";
             credits+=config.tr(L"Weather by Open-Meteo.com");
             credits+=L"  ·  CC BY 4.0\n";
             credits+=L"Power plants · WRI et al. 2021 · reduced Global Power Plant Database · CC BY 4.0\n";
@@ -1026,7 +1073,7 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else if(a.mapping())a.draw();
             break;
         case ChangeAge:
-            a.config.windowMinutes=std::clamp(int(lp),5,1440);
+            a.config.windowMinutes=std::clamp(int(lp),5,maxReportMinutes);
             a.dirty=true;SetTimer(hwnd,SaveSoon,400,nullptr);
             if(a.mapping())a.draw();
             break;

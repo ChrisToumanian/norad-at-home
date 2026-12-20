@@ -219,7 +219,7 @@ void Model::chooseBars(const Config& c,Channels& used){
     for(auto& bar:bars)for(auto id:{bar.auxiliary,bar.meter,bar.graph})if(id!=Count)used.set(id);
 }
 
-static bool fullPanel(Metric id){return id==PollutionMap || id==EventLog;}
+static bool fullPanel(Metric id){return id==PollutionMap || id==EventLog || newsReading(id);}
 
 // Keep the column, highlighted marker and name on a single report.
 void Model::readingDetails(Panel& p,const Config& c,Tick now) const {

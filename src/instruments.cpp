@@ -1,9 +1,24 @@
 #include "instruments.hpp"
 #include <mmsystem.h>
 #include <mutex>
+#include <set>
 
 namespace hud {
 #include "map-alerts.inc"
+
+// New batches displace older stories in the widget. Keep recent pins in
+// memory for the map, without making additional requests or storing a log.
+void retainMapStories(Instrument& next,const Instrument& previous,Tick utc){
+    std::set<wstring> seen;
+    auto key=[](const Contact& p)->const wstring&{
+        return p.sources.empty()?p.name:p.sources.front().url;
+    };
+    for(auto* list:{&next.points,&next.mapExtras})for(auto& p:*list)seen.insert(key(p));
+    for(auto* list:{&previous.points,&previous.mapExtras})for(auto& p:*list){
+        if(next.mapExtras.size()>=512)return;
+        if(p.hasPin && p.utc+storyLifetime>utc && seen.insert(key(p)).second)next.mapExtras.push_back(p);
+    }
+}
 
 Channels defaultChannels(){
     Channels result;
@@ -11,7 +26,8 @@ Channels defaultChannels(){
     // First run and Default share one preset. Category modes still include every member.
     for(auto id:{Broadcast,Aprs,PollutionMap,Metar,HamPass,Antipode,Towers,Position,
                  Fires,Lightning,Radar,GpsWeek,Locator,Repeater,HF,Ocean,Plants,Radiation,Water,
-                 Sidereal,TrainsSky,Cables,RadioWx,Stations,Rail,Parks})result.reset(id);
+                 Sidereal,TrainsSky,Cables,RadioWx,Stations,Rail,Parks,
+                 Road,RoadCameras,Economies})result.reset(id);
     return result;
 }
 bool inMode(Mode mode,Metric id){
@@ -164,8 +180,9 @@ void relocateReport(const Place& from,const Place& to,double& miles,double& bear
 
 // Reuse still-fresh reports at their actual positions until the next poll.
 // Gridded imagery is tied to its original center and can't be translated.
-static bool relocateLayer(Instrument& data,const Place& from,const Place& to){
-    if(data.kind!=Instrument::Map && data.kind!=Instrument::World)return false;
+static bool relocateLayer(Metric id,Instrument& data,const Place& from,const Place& to){
+    if(newsReading(id))return true; // Includes batches containing only retained map pins.
+    if(id!=Alerts && data.kind!=Instrument::Map && data.kind!=Instrument::World)return false;
     for(auto* list:{&data.points,&data.mapExtras})for(auto& p:*list){
         relocateReport(from,to,p.miles,p.bearing);
         auto moveOutline=[&](auto& shape){
@@ -180,13 +197,14 @@ static bool relocateLayer(Instrument& data,const Place& from,const Place& to){
         };
         if(p.restriction)moveOutline(p.restriction);
         if(p.park)moveOutline(p.park);
+        if(p.weatherArea)moveOutline(p.weatherArea);
     }
     return true;
 }
 void Instrument::add(wstring key,wstring value,wstring u){
     if(!value.empty() && fields.size()<4)fields.push_back({std::move(key),std::move(value),std::move(u)});
 }
-void Instrument::nearby(const Place& p,Contact v,size_t limit,double radius,size_t capacity){
+void Instrument::nearby(const Place& p,Contact v,size_t limit,double radius,MapArea capacity){
     if(!limit || !(std::abs(v.lat)<=90 && std::abs(v.lon)<=180) || v.name.empty())return;
     // A closer routine report must not displace a warning from a full map.
     auto first=[](const Contact& a,const Contact& b){
@@ -199,7 +217,40 @@ void Instrument::nearby(const Place& p,Contact v,size_t limit,double radius,size
     // normal panel's ordering, warning priority, or selection cycle.
     auto retain=[&](Contact&& candidate){
         const size_t extraLimit=capacity>limit?capacity-limit:limit==10?30:0;
-        if(!extraLimit || (mapExtras.size()>=extraLimit && !first(candidate,mapExtras.back())))return;
+        if(!extraLimit)return;
+        if(capacity.height>0 && capacity.limit){
+            if(sampleCells.size()!=mapExtras.size()){
+                sampleCells.clear();sampleCounts.fill(0);
+                for(auto& item:mapExtras){
+                    auto cell=capacity.polar(item.miles,item.bearing);
+                    sampleCells.push_back(static_cast<unsigned char>(cell));++sampleCounts[cell];
+                }
+            }
+            auto cell=capacity.polar(candidate.miles,candidate.bearing);
+            if(mapExtras.size()<extraLimit){
+                sampleCells.push_back(static_cast<unsigned char>(cell));++sampleCounts[cell];
+                mapExtras.push_back(std::move(candidate));return;
+            }
+            // Evict offscreen items first, then take a slot from a more
+            // crowded cell. Keep active warnings ahead of routine reports.
+            unsigned victim=MapArea::outside;
+            if(!sampleCounts[victim]){
+                if(cell==MapArea::outside)return;
+                victim=unsigned(std::max_element(sampleCounts.begin(),sampleCounts.end())-sampleCounts.begin());
+                if(sampleCounts[cell]+1>=sampleCounts[victim])victim=cell;
+            }
+            auto hash=MapArea::shuffle(++sampleSerial);
+            if(victim==cell && !candidate.cautionUntil && hash%8)return;
+            for(size_t k=0;k<mapExtras.size();++k){
+                size_t i=(hash+k)%mapExtras.size();
+                if(sampleCells[i]!=victim || (mapExtras[i].cautionUntil && !candidate.cautionUntil))continue;
+                if(cell==victim && candidate.utc<mapExtras[i].utc && !candidate.cautionUntil)return;
+                --sampleCounts[victim];++sampleCounts[cell];
+                sampleCells[i]=static_cast<unsigned char>(cell);mapExtras[i]=std::move(candidate);return;
+            }
+            return;
+        }
+        if(mapExtras.size()>=extraLimit && !first(candidate,mapExtras.back()))return;
         auto pos=std::upper_bound(mapExtras.begin(),mapExtras.end(),candidate,first);
         mapExtras.insert(pos,std::move(candidate));
         if(mapExtras.size()>extraLimit)mapExtras.pop_back();
@@ -242,6 +293,7 @@ size_t Instrument::pick(Tick utc,int* firstLine) const{
             elapsed-=seconds;
         }
     }
+    if(kind==Table && !points.empty() && !points.front().sources.empty())return size_t(elapsed/18)%count;
     return size_t(elapsed/4)%count;
 }
 void sound(int kind){
@@ -298,12 +350,14 @@ bool mapSource(Metric id){
         case Wildfires:case Lightning:case Radar:case Volcano:case Ocean:case Radiation:
         case Outages:case Cables:case Water:case Rail:case Road:case Stations:case Alerts:
         case Metar:case Plants:case FlightRestrictions:case Parks:case PollutionMap:
+        case Roads:case RoadCameras:case Chokepoints:case AirEmergency:case Disasters:case NaturalEvents:case Economies:case WorldNews:case LocalNews:case ConflictNews:case CyberNews:case GoogleNews:
             return true;
         default:return false;
     }
 }
 static bool alertSource(Metric id){
     switch(id){
+        case Disasters:case AirEmergency:
         case LaunchBar:case Quakes:case SpaceWx:case Fires:case Wildfires:
         case Lightning:case Alerts:case AirQuality:case Iss:case FlightRestrictions:
         case Health:case Connectivity:case LocalAI:case Temperatures:case Disk:
@@ -318,7 +372,7 @@ void Instruments::plan(Model& m,const Config& c,Tick tick,bool hidden,const Read
     demand.reset();
     for(int i=0;i<ReadingEnd;++i){
         auto id=Metric(i);
-        if(id==Count || id==EndMetric || !c.readingOn(id))continue;
+        if(id==Count || id==EndMetric || id==Roads || !c.readingOn(id))continue;
         if(alertSource(id) || (id==Aircraft && c.priority && !layout.held && !hidden)){demand.set(i);continue;}
         if(hidden)continue;
         bool visible=wall?wall->test(i):layout.shows(id) ||
@@ -341,7 +395,7 @@ void Instruments::plan(Model& m,const Config& c,Tick tick,bool hidden,const Read
     if(layout.focusAt<=tick+5000)slots=std::max(slots,1);
     if(!slots)return;
     auto eligible=[&](Metric id){
-        if(id==Count || !c.on(id) || c.wideReading(id) || layout.shows(id))return false;
+        if(id==Count || mapOnly(id) || !c.on(id) || c.wideReading(id) || layout.shows(id))return false;
         if(extra(id)){
             if(m.instruments.count(id))return true;
             // A pending fetch already owns this slot. Do not discard the
@@ -363,19 +417,77 @@ void Instruments::plan(Model& m,const Config& c,Tick tick,bool hidden,const Read
     }
 }
 
-// Reconsider only the enabled feeds affected by a move or a new switch.
-// Track request time, including unsuccessful attempts, so repeatedly
-// toggling a layer cannot bypass the cooldown or start concurrent copies.
+// Only point queries travel. Raster overlays and point-specific warnings
+// stay anchored to the actual viewer. Global feeds already cover the plot.
+static double sampleReach(Metric id){
+    switch(id){
+    case Aprs:return 500;
+    case Metar:case Stations:return 220;
+    case RoadCameras:return 175;
+    case Broadcast:case Towers:return 80;
+    case Road:return 90;
+    case Water:return 140;
+    default:return 0;
+    }
+}
+void mergeMapSamples(Instrument& next,const Instrument& previous,Metric id,const Config& c,Tick utc){
+    const auto area=c.extraCapacity();
+    Tick lifetime=id==Aprs?900:id==Metar?10800:id==Road?1200:3600;
+    vector<Contact> pool;
+    std::map<wstring,size_t> index;
+    auto include=[&](const Contact& p,Tick checked){
+        Tick received=p.checkedAt?p.checkedAt:checked;
+        if(received+lifetime<=utc || ((id==Aprs || id==Metar) && p.utc+lifetime<=utc))return;
+        wstring key=p.name;
+        if(id!=Aprs && id!=Metar && id!=Stations)key+=format(L"/%.5f,%.5f",p.lat,p.lon);
+        auto [it,added]=index.emplace(key,pool.size());
+        if(!added && pool[it->second].utc>=p.utc)return;
+        if(added)pool.emplace_back();
+        auto& entry=pool[it->second];entry=p;entry.checkedAt=received;
+        if(id==Road && !entry.utc)entry.utc=received;
+    };
+    for(auto* list:{&next.points,&next.mapExtras})for(auto& p:*list)include(p,utc);
+    for(auto* list:{&previous.points,&previous.mapExtras})for(auto& p:*list)include(p,previous.stamp);
+    if(pool.size()>maxDensity){
+        std::stable_sort(pool.begin(),pool.end(),[](auto& a,auto& b){
+            if(a.alertSignal!=b.alertSignal)return a.alertSignal;
+            return a.utc>b.utc;
+        });
+        MapArea::spread(pool,[&](const Contact& p){return area.polar(p.miles,p.bearing);});
+        pool.resize(maxDensity);
+    }
+    std::stable_sort(pool.begin(),pool.end(),[](auto& a,auto& b){return a.miles<b.miles;});
+    next.points.clear();next.mapExtras.clear();next.sampleCells.clear();next.sampleCounts.fill(0);
+    for(auto& p:pool)(next.points.size()<10?next.points:next.mapExtras).push_back(std::move(p));
+}
+
+// Interactive map cadence. Leave slower catalogs and outside-the-map
+// readings on their usual schedules. All times here are seconds.
+static unsigned mapPoll(Metric id){
+    if(newsReading(id) && id!=GoogleNews)return 300;
+    switch(id){
+    case Quakes:case Aprs:case Lightning:case Rail:case Alerts:return 60;
+    case Road:return 120;
+    case Metar:case Wildfires:return 300;
+    case Radar:return 600;
+    default:return channel(id).seconds;
+    }
+}
+
+// Reconsider feeds affected by a move or a new switch. Track failed
+// attempts too, so toggling cannot bypass a provider cooldown.
 void Instruments::refreshMapFeeds(const Config& c,Tick utc,bool moved){
     ReadingSet enabled;
     if(moved || !c.browsingMap)waitingForArea.reset();
     if(c.browsingMap)for(const auto& spec:channels){
-        if(!mapSource(spec.id) || !c.on(spec.id))continue;
+        if(spec.id==Roads || !mapSource(spec.id) || !c.on(spec.id))continue;
         Metric feed=spec.feed;
         if(enabled[feed])continue;
         enabled.set(feed);
         const bool switched=wasBrowsing && !mapFeeds[feed];
-        const bool wider=feed==Lightning && c.lightningRange()>lightningCoverage;
+        const bool wider=(sweeps.count(feed) && !sweeps.at(feed).matches(c)) ||
+                         (feed==Lightning && c.lightningRange()>lightningCoverage) ||
+                         (areaNews(feed) && localNewsMiles(c)!=newsCoverage[feed]);
         bool busy=std::any_of(tasks.begin(),tasks.end(),[&](auto& t){
             return t.work.valid() && t.feed==feed;
         });
@@ -383,20 +495,30 @@ void Instruments::refreshMapFeeds(const Config& c,Tick utc,bool moved){
         // are occupied. A running request for this area already counts.
         if(switched && !busy)manualChecks.set(feed);
         if(!lastRequest[feed] || (!moved && !wider && mapFeeds[feed]))continue;
+        // A pan only needs to reproject global feeds, never refetch them.
+        if(feed==WorldNews || feed==CyberNews || feed==ConflictNews || feed==Disasters ||
+           feed==NaturalEvents || feed==Chokepoints || feed==Economies || feed==AirEmergency){
+            manualChecks.reset(feed);continue;
+        }
         bool newArea=wider || requestCenters[feed]!=std::make_pair(c.place.lat,c.place.lon);
         if(newArea)waitingForArea.set(feed);
-        Tick age=std::min<Tick>(channel(feed).seconds,300);
+        Tick age=std::min<Tick>(mapPoll(feed),60);
         switch(feed){
         case Parks:case Plants:case RadioWx:case Repeater:age=0;break; // Bundled catalogs.
-        case Aprs:case Rail:case Road:case Lightning:case Metar:case Quakes:
-        case Towers:case Broadcast:case Water:case Wildfires:age=60;break;
+        case LocalNews:case GoogleNews:case RoadCameras:case Aprs:case Rail:case Road:
+        case Towers:case Broadcast:case Water:case Wildfires:case Lightning:
+            // Allow a few quick moves, then refill one area request every
+            // 15 seconds. A pan while busy supersedes the queued position.
+            age=newArea || switched?2:15;break;
+        case Alerts:age=30;break;
         case Fires:case Cables:case PollutionMap:age=900;break;
         default:break;
         }
         Tick earliest=lastRequest[feed]+age;
-        if(failedRequests[feed])earliest=std::max(earliest,due[feed]);
+        if(age && areaBudget[feed]>30)earliest=std::max(earliest,areaBudget[feed]-30);
+        if(failedRequests[feed] && !newArea)earliest=std::max(earliest,due[feed]);
         if(newArea || manualChecks[feed] || utc>=earliest)
-            due[feed]=std::min(due[feed],earliest);
+            due[feed]=due[feed]?std::min(due[feed],earliest):earliest;
     }
     manualChecks&=enabled;
     waitingForArea&=enabled;
@@ -408,7 +530,7 @@ ReadingSet Instruments::waitingOnMap(const Config& c)const{
     ReadingSet waiting;
     for(auto& spec:channels){
         auto feed=spec.feed;
-        if(feed==CrewStations || !mapSource(spec.id) || !c.on(spec.id))continue;
+        if(feed==Roads || feed==CrewStations || feed==AirEmergency || !mapSource(spec.id) || !c.on(spec.id))continue;
         // Ordinary time between successful polls is idle, not a pending load.
         if(manualChecks[feed] || waitingForArea[feed] || failedRequests[feed] || !lastRequest[feed] || now>=due[feed])
             waiting.set(spec.id);
@@ -429,6 +551,16 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         for(auto& [id,v]:views)if(!v.offline && v.stamp)
             notices[id]=c.timeLabel(v.stamp==1?utc:v.stamp)+L"  "+channel(id).source;
     }
+    // Keep previous pins in memory, but never show a different city's
+    // shortlist after changing location or leaving the interactive map.
+    auto resetLocalNews=[&](Metric id){
+        if(auto it=views.find(id);it!=views.end()){
+            Instrument prior;prior.kind=Instrument::Table;prior.caption=channel(id).source;
+            retainMapStories(prior,it->second,utc);
+            prior.headline=L"Updating…";it->second=std::move(prior);
+        }
+        due[id]=0;notices[id].clear();
+    };
     const bool moved=place.valid() && (place.lat!=c.place.lat || place.lon!=c.place.lon);
     const unsigned filter=c.radioModes+32*c.radioBands+unsigned(c.fahrenheit)*512;
     if(c.place.lat!=place.lat || c.place.lon!=place.lon || !place.valid()){
@@ -441,10 +573,12 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         if(!pan)nextClouds=nextBoundaries=0;
         for(auto& spec:channels)if(spec.id!=Dsn && spec.id!=Juno){
             auto id=spec.id;
+            if(newsReading(id) && !areaNews(id))continue;
+            if(areaNews(id) && !pan){resetLocalNews(id);continue;}
             if(pan){
                 if(id==Repeater || id==RadioWx || id==Plants || id==Parks)due[spec.feed]=0;
                 auto old=views.find(id);
-                if(old!=views.end() && !relocateLayer(old->second,before,place))views.erase(old);
+                if(old!=views.end() && !relocateLayer(id,old->second,before,place))views.erase(old);
                 if(due[spec.feed]>utc && notices[id].empty())notices[id]=c.tr(L"Updating…");
                 continue;
             }
@@ -460,6 +594,18 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         }
         filters=filter;
     }
+    if(c.browsingMap!=wasBrowsing){
+        // A widget must never inherit a remote sector as its local feed.
+        sweeps.clear();
+        for(auto& spec:channels)if(sampleReach(spec.id) || spec.id==Repeater ||
+            spec.id==RadioWx || spec.id==Plants || spec.id==FlightRestrictions){
+            views.erase(spec.id);expires[spec.id]=0;
+            due[spec.feed]=lastRequest[spec.feed]?std::min(due[spec.feed],lastRequest[spec.feed]+15):0;
+        }
+        // A widget cannot borrow a wider viewport's local results.
+        for(auto id:{LocalNews,GoogleNews})if(localNewsMiles(c)!=newsCoverage[id])resetLocalNews(id);
+        if(!c.browsingMap)views.erase(RoadCameras);
+    }
     panned=c.mapPanned;
     refreshMapFeeds(c,utc,moved);
     if(tick>=requestedUntil || !c.on(requested))requested=Count;
@@ -474,16 +620,35 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             auto found=result.find(id);
             if(found!=result.end() && found->second.offline){
                 notices[id]=c.tr(found->second.headline);
+                if(newsReading(id) && views.count(id) && utc<expires[id])continue;
                 if(!c.browsingMap || !mapSource(id) || !views.count(id) || utc>=expires[id])views.erase(id);
                 continue;
             }
+            if(id==Alerts && found!=result.end() && found->second.unlocatedAlerts){
+                // Moving the point query can omit an active zone advisory.
+                // Keep its last known anchor only while NWS confirms the ID.
+                auto& v=found->second;
+                auto ids=std::move(v.unlocatedAlerts);
+                if(auto prev=views.find(Alerts);prev!=views.end()){
+                    for(auto* list:{&prev->second.points,&prev->second.mapExtras})for(auto& p:*list){
+                        if(v.mapExtras.size()>=maxDensity || p.utc<=utc || p.incidentId.empty() ||
+                           !std::binary_search(ids->begin(),ids->end(),p.incidentId))continue;
+                        auto& copy=v.mapExtras.emplace_back(p);
+                        for(auto& f:copy.extraFields)if(f.title==L"Map marker")f.value=L"Previously checked point";
+                    }
+                }
+            }
+            bool sampled=c.browsingMap && sampleReach(id)>0 && localNewsMiles(c)>sampleReach(id);
             if(found==result.end() || found->second.empty()){
+                if(sampled && views.count(id) && !views[id].offline && utc<expires[id])continue;
                 notices[id]=c.tr(id==Iss?L"No visible pass":id==TrainsSky?L"No group pass":L"No reports");
-                if(!views.count(id) || views[id].offline || id==Alerts || id==Lightning || id==Wildfires || id==Dsn || id==FlightRestrictions || id==Aprs || id==Parks)views.erase(id);
+                if(!views.count(id) || views[id].offline || id==Alerts || id==Lightning || id==Wildfires || id==Dsn || id==FlightRestrictions || id==Aprs || id==Parks || id==RoadCameras || id==AirEmergency)views.erase(id);
                 continue;
             }
             auto& v=found->second;
             if(!v.stamp)v.stamp=utc;
+            if(sampled && views.count(id) && !views[id].offline)
+                mergeMapSamples(v,views[id],id,c,utc);
             if(c.on(id) && !v.event.empty() && v.event!=seen[id]){
                 seen[id]=v.event;note(spec.name,v.event,utc);
                 if(c.priority && v.alertUntil>=utc && tick>=priorityAt && !m.layout.held && !extra(requested)){
@@ -491,6 +656,10 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
                     if(c.tones)sound(1);
                 }
             }else if(v.event.empty())seen[id].clear();
+            if(newsReading(id)){
+                auto previous=views.find(id);
+                if(previous!=views.end())retainMapStories(v,previous->second,utc);
+            }
             if(id==Dsn){
                 auto previous=views.find(id);
                 if(previous!=views.end())appendDsnHistory(v,previous->second);
@@ -503,7 +672,8 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
                 if(v.jovian->perijoves.empty() && views.count(id) && views.at(id).jovian)
                     v.jovian->perijoves=views.at(id).jovian->perijoves;
             }
-            expires[id]=((id==Dsn || id==PollutionMap)?v.stamp:utc)+std::max<unsigned>(8,spec.seconds*2);
+            expires[id]=newsReading(id)?utc+storyLifetime:
+                ((id==Dsn || id==PollutionMap)?v.stamp:utc)+std::max<unsigned>(8,spec.seconds*2);
             notices[id]=c.timeLabel(v.stamp==1?utc:v.stamp)+L"  "+spec.source;
             views[id]=std::move(v);
         }
@@ -511,8 +681,14 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
     for(auto& task:tasks)if(ready(task.work)){
         Series result;
         try{result=task.work.get();}catch(...){}
+        if(areaNews(task.feed) && !c.browsingMap && newsCoverage[task.feed]!=50){due[task.feed]=0;continue;}
+        if(task.browsing!=c.browsingMap && (sampleReach(task.feed) || task.feed==Repeater ||
+           task.feed==RadioWx || task.feed==Plants || task.feed==FlightRestrictions)){
+            due[task.feed]=0;continue;
+        }
+        if(task.feed==RoadCameras && !c.browsingMap){due[RoadCameras]=0;continue;}
         if(task.revision==revision || task.feed==Dsn || task.feed==Juno){
-            waitingForArea.reset(task.feed);
+            if(!areaNews(task.feed) || newsCoverage[task.feed]==localNewsMiles(c))waitingForArea.reset(task.feed);
             auto item=result.find(task.feed);
             failedRequests.set(task.feed,item!=result.end() && item->second.offline);
             publish(std::move(result),task.feed);
@@ -520,12 +696,31 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
                  (task.origin.lat!=place.lat || task.origin.lon!=place.lon)){
             // An earlier request may finish after the drag.
             for(auto it=result.begin();it!=result.end();){
-                if(!relocateLayer(it->second,task.origin,place))it=result.erase(it);
+                if(!relocateLayer(it->first,it->second,task.origin,place))it=result.erase(it);
                 else ++it;
             }
             if(!result.empty())publish(std::move(result),task.feed);
         }else due[task.feed]=0;
     }
+    if(c.on(AirEmergency)){
+        const auto& grid=m.air;
+        const auto& air=grid.feed;
+        Series result;
+        if(air.ok && grid.stamp+120>utc && grid.matches(c.place)){
+            for(auto& f:air.mapPlanes.empty()?air.planes:air.mapPlanes){
+                if(!f.emergencyCode() || f.age>90 || f.age+utc>grid.stamp+120 ||
+                   (c.governmentAircraftOnly && !f.government))continue;
+                Contact p;p.name=f.call;p.subtitle=f.description(c,false);p.miles=f.miles;p.bearing=f.bearing;
+                p.utc=grid.stamp-f.age;p.cautionUntil=p.utc+120;
+                p.fields.push_back({L"SQUAWK",f.squawk,L""});
+                if(f.altitudeFt)p.fields.push_back({L"ALTITUDE",std::to_wstring(*f.altitudeFt),L"FT"});
+                auto& v=result[AirEmergency];v.kind=Instrument::Map;v.stamp=grid.stamp;
+                v.event=f.call+L" / "+f.squawk;v.alertUntil=p.cautionUntil;v.range=std::max(v.range,f.miles*1.1);
+                v.points.push_back(std::move(p));
+            }
+        }
+        publish(std::move(result),AirEmergency);
+    }else views.erase(AirEmergency);
     // Parks are local. Do not queue them behind slow network requests.
     if(c.on(Parks) && c.place.valid() && (utc>=due[Parks] || parkLanguage!=c.language ||
         nearParkRange!=c.windowRadius || parkWindow!=c.browsingMap)){
@@ -630,6 +825,12 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             updateRestrictions(v,utc);
             if(v.points.empty()){notices[id]=c.tr(L"No reports");it=views.erase(it);continue;}
         }
+        if(newsReading(id) && !v.offline){
+            for(auto* list:{&v.points,&v.mapExtras})
+                list->erase(std::remove_if(list->begin(),list->end(),
+                    [&](const auto& p){return p.utc+storyLifetime<=utc;}),list->end());
+            if(v.points.empty())v.headline=L"No recent reports";
+        }
         if(id==Alerts || id==Lightning || id==Aprs){
             auto expired=[&](const auto& pt){
                 return (id==Alerts?pt.utc:pt.utc+(id==Aprs?900:1800))<=utc;
@@ -690,14 +891,16 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         Metric target=Count;int best=-1;
         for(auto& spec:channels){
             Metric feed=spec.feed;
-            if(!c.on(spec.id) || hardware(feed)||feed==Zulu||feed==EventLog||feed==Parks||feed==CrewStations||utc<due[feed])continue;
+            if(!c.on(spec.id) || hardware(feed)||feed==Zulu||feed==EventLog||feed==Parks||feed==CrewStations||feed==AirEmergency||
+               feed==Roads||(feed==RoadCameras && !c.browsingMap)||utc<due[feed])continue;
             if(feed==Iss && !m.satellites.sky.computed)continue;
             // Shared sources are requested once if any enabled consumer needs
             // them. Local calculations and bundled data incur no network calls.
             if(!demand[spec.id] && feed!=Moon && feed!=StarChart && feed!=Repeater &&
                feed!=RadioWx && feed!=Plants && feed!=Iss)continue;
             if((tasks[0].work.valid() && tasks[0].feed==feed)||(tasks[1].work.valid() && tasks[1].feed==feed))continue;
-            int rank=manualChecks[feed]?11:spec.id==requested?10:alertSource(spec.id)?9:
+            bool firstLocal=c.browsingMap && areaNews(feed) && (!lastRequest[feed] || waitingForArea[feed]);
+            int rank=manualChecks[feed]?13:spec.id==requested?12:firstLocal?11:waitingForArea[feed]?10:alertSource(spec.id)?9:
                      m.layout.shows(spec.id)?8:demand[spec.id]?7:feed==Moon?6:!due[feed]?4:1;
             if(rank>best){best=rank;target=feed;}
         }
@@ -709,26 +912,67 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             for(auto& other:tasks)if(other.work.valid() && usesJpl(other.feed))busy=true;
             if(busy)break;
         }
-        auto interval=channel(target).seconds;
+        auto interval=c.browsingMap?mapPoll(target):channel(target).seconds;
         manualChecks.reset(target);
         if(target==Lightning)lightningCoverage=c.lightningRange();
+        unsigned sweep=0;
+        if(areaNews(target)){
+            int span=localNewsMiles(c);
+            if(newsCoverage[target]!=span || requestCenters[target]!=std::make_pair(place.lat,place.lon))
+                newsSweeps[target]=0;
+            newsCoverage[target]=span;
+            if(c.browsingMap && (span>300 || target==GoogleNews)){
+                sweep=newsSweeps[target]++;
+                interval=span<=300?150:target==LocalNews?60:90;
+            }
+        }
+        if(c.browsingMap && sampleReach(target) && localNewsMiles(c)>sampleReach(target))
+            interval=std::min(interval,target==Metar?120u:300u);
+        if(c.browsingMap)areaBudget[target]=std::max(utc,areaBudget[target])+15;
         lastRequest[target]=utc;
         requestCenters[target]={place.lat,place.lon};
         due[target]=utc+interval;
         for(auto& ch:channels)if(ch.feed==target && c.on(ch.id))notices[ch.id]=c.tr(L"Updating…");
-        task.feed=target;task.revision=revision;task.origin=c.place;
-        task.work=std::async(std::launch::async,[target,c,utc,path]{
+        task.feed=target;task.revision=revision;task.origin=c.place;task.browsing=c.browsingMap;
+        auto request=c;
+        if(c.browsingMap && (target==Repeater || target==RadioWx || target==Plants))
+            sweeps[target].next(c,target,12450); // Remember the local catalog footprint for zoom changes.
+        if(c.browsingMap && sampleReach(target)>0){
+            bool privateRadio=target==Aprs &&
+                (GetFileAttributesW((telemetryPath()+L"aprs-call.txt").c_str())!=INVALID_FILE_ATTRIBUTES ||
+                 GetFileAttributesW((telemetryPath()+L"aprs.csv").c_str())!=INVALID_FILE_ATTRIBUTES);
+            if(!privateRadio)request.place=sweeps[target].next(c,target,sampleReach(target));
+        }
+        request.newsSweep=sweep;
+        if(target==GoogleNews && c.browsingMap){
+            std::set<wstring> current;
+            for(auto& [id,v]:views)if(newsReading(id) && c.on(id)){
+                for(auto* list:{&v.points,&v.mapExtras})for(auto& story:*list){
+                    if(!story.hasPin || story.utc+c.reportAge()<utc)continue;
+                    double d=distanceMiles(place.lat,place.lon,story.lat,story.lon);
+                    double b=bearingTo(place,story.lat,story.lon)*deg;
+                    if(std::abs(d*std::sin(b))<=c.windowRadius*c.windowAspect &&
+                       std::abs(d*std::cos(b))<=c.windowRadius)current.insert(story.name);
+                }
+            }
+            request.sparseNews=current.size()<newsGoal;
+        }
+        task.work=std::async(std::launch::async,[target,home=c.place,c=std::move(request),utc,path]{
             if(target==Iss)return predictFromDisk(c.place,path,utc);
             if(target==StarChart)return Series{{StarChart,starChart(c.place,utc)}};
             if(target==Moon){Series out;ephemeris(out,c.place,utc);return out;}
             if(target==Repeater||target==RadioWx)return stationViews(target,c,utc);
-            return getViews(target,c,utc);
+            auto result=getViews(target,c,utc);
+            if(c.place.lat!=home.lat || c.place.lon!=home.lon)
+                for(auto& [id,view]:result)relocateLayer(id,view,c.place,home);
+            return result;
         });
     }
     for(const auto& spec:channels){
         auto id=spec.id;
         // Latency is a network probe on a rotating strip. Reserve
         // its slot before the first measurement so it can be prefetched.
+        if(mapOnly(id))continue;
         if((id!=requested && !c.locks[id] && id!=Latency) || !c.on(id) ||
            (views.count(id) && !views.at(id).offline))continue;
         auto& card=views[id];

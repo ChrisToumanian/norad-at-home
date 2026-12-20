@@ -53,7 +53,11 @@
 | Marine map | Coastlines, cities and landmarks. Marine traffic adds dashed international routes and US shipping lane and fairway outlines. | [Eurostat SeaRoute](https://github.com/eurostat/searoute) · [NOAA / US Coast Guard](https://gis.charttools.noaa.gov/arcgis/rest/services/NavigationChartData/MarineTransportation/MapServer/0) · [Natural Earth coastlines](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/) · [GeoNames cities](https://download.geonames.org/export/dump/readme.txt) · [Offline atlas](third_party/maps/README.md) |
 | World flights | Global count of tracked aircraft with airborne and ground totals where available. | [adsb.lol statistics](https://www.adsb.lol/live) · [Optional `aircraft.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |
 | Trains | Train type, speed, direction and route or service details where available. Includes freight in Finland and local reports. Fading trails and offline rail lines. | [Amtraker](https://amtraker.com/) · [Fintraffic](https://www.digitraffic.fi/en/railway-traffic/) · [Optional local CSV](MAP-DETAILS.md#local-train-reports) · [Natural Earth](third_party/maps/README.md#transport-layers) |
-| Highway traffic | Major roads worldwide with incident and construction reports in California. | [Natural Earth](third_party/maps/README.md#transport-layers) · [California Highway Patrol](https://media.chp.ca.gov/) |
+| Highway incidents | Reported road hazards, closures and construction in California and British Columbia. | [California Highway Patrol](https://media.chp.ca.gov/) · [DriveBC](https://api.open511.gov.bc.ca/help) |
+| Roads | Main road lines worldwide, with additional street detail in Map at 30 miles or closer. | [Natural Earth](third_party/maps/README.md#transport-layers) · [OpenFreeMap](https://openfreemap.org/) · [OpenStreetMap](https://www.openstreetmap.org/copyright) |
+| Traffic cams | Map only. Click a California highway camera for its public image, road, district and county. | [Caltrans CCTV](https://cwwp2.dot.ca.gov/documentation/cctv/cctv.htm) |
+| Maritime chokepoints | Major maritime passages with dated transit counts, vessel mix and a prior-week comparison when available. | [IMF PortWatch](https://portwatch.imf.org/) · [Daily transits](https://www.arcgis.com/home/item.html?id=3da2b9ca97684916b75c4013f95d18ab) |
+| Aircraft emergencies | Fresh regional transponder codes 7500, 7600 and 7700. The cause is unconfirmed. | [adsb.lol](https://www.adsb.lol/docs/open-data/api) |
 
 ## Radio
 
@@ -118,6 +122,8 @@
 | Air pressure | Sea-level pressure and its trend over the past day. | [Open-Meteo forecast](https://open-meteo.com/en/docs) |
 | Weather stations | Nearby aviation weather stations with identifiers, locations and elevations. | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) |
 | Airport weather | Airport observations including flight category, visibility, temperature and wind. | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) |
+| Global disasters | Recent disaster reports with severity, affected areas, impact and a link to the original report. | [Global Disaster Alert and Coordination System](https://www.gdacs.org/) |
+| Natural events | Latest reported positions of open natural events including storms, floods, landslides, dust and sea ice. | [NASA EONET](https://eonet.gsfc.nasa.gov/docs/v3) |
 
 ## Time and place
 
@@ -155,3 +161,16 @@
 | Power plants | Highlights up to eight nearby plants rated 10 MW or more, with fuel and capacity, within 250 miles. | [WRI Global Power Plant Database, 2021](third_party/energy/README.md) |
 | Solar potential | Estimated 24-hour output of a flat 1 kWp reference array at your selected location. | [Open-Meteo shortwave radiation](https://open-meteo.com/en/docs) · [Model](src/feeds.cpp) |
 | Reservoirs | Storage and percentage of capacity for nearby California reservoirs. | [California DWR / CDEC](https://cdec.water.ca.gov/) · [Reservoir dataset](https://services.arcgis.com/aa38u6OgfNoCkTJ6/ArcGIS/rest/services/CDEC_Reservoir_Levels_Daily_Updated_Points/FeatureServer/0) |
+| National economies | Latest annual GDP in current US dollars, marked near the country center with the reporting year. | [World Bank](https://data.worldbank.org/indicator/NY.GDP.MKTP.CD) |
+
+## News
+
+All five readings filter for English. The map can include older, dated coverage in quiet areas. [How the local news queue works](MAP-DETAILS.md#map-bulletins)
+
+| Reading | What it shows | Sources |
+| --- | --- | --- |
+| World headlines | Leading stories from three or more outlets. The map includes additional placeable reports within the chosen time window. | [FairGazette](https://fairgazette.com/) · [Syndication](https://fairgazette.com/open-syndication) |
+| Local news | Any topic within 50 miles of the saved place or around the area being explored on the map. City pins are approximate. | [FairGazette area search](https://fairgazette.com/developers) and linked publishers. Regional feeds include [ABC7](https://abc7.com/feed/), [KTLA](https://ktla.com/news/local-news/feed/), [Los Angeles Times](https://www.latimes.com/local/rss2.0.xml), [FOX 5](https://fox5sandiego.com/news/local-news/feed/) and [10News](https://www.10news.com/news/local-news.rss) in Southern California, [ABC7 NY](https://abc7ny.com/feed/) and [PIX11](https://pix11.com/news/local-news/feed/) in New York, plus [The Japan Times](https://www.japantimes.co.jp/feed/) and [Tokyo Reporter](https://www.tokyoreporter.com/feed/) near Tokyo. |
+| Google News | Personal RSS reader for cities in view or near your saved location. Includes publisher links and approximate city pins. | [Google News RSS](https://news.google.com/rss/search?q=Nairobi&hl=en-KE&gl=KE&ceid=KE%3Aen) for personal, non-commercial use · [GeoNames](https://www.geonames.org/) |
+| Conflict reports | Recent coverage with a summary, date and publisher links. Only stories with a supported location get pins. | [FairGazette](https://fairgazette.com/) and linked publishers |
+| Cyber incidents | Reports of breaches, ransomware and other incidents. Markers refer to reported areas, without inferring who was responsible. | [FairGazette](https://fairgazette.com/) and linked publishers |

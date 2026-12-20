@@ -146,28 +146,55 @@ inline wstring caption(const MapLayer::Landmark& p,Kind kind,bool large){
     if(kind==Summit && large && name.size()<=19)name+=format(L" %d m",p.priority);
     return name;
 }
+struct SummitStyle {
+    int limit=0; // Use the card's regular landmark limit outside Windowed mode.
+    BYTE opacity=193;
+};
+
+inline SummitStyle windowSummits(float width,float height,float scale,float density,int reports){
+    // Base this on the area available to labels at the current Windows DPI.
+    // A few passing targets should leave a quiet map unchanged.
+    float area=std::max(1.f,width*height/(scale*scale));
+    float crowd=std::clamp((7800.f*reports/area-.12f)/.88f,0.f,1.f);
+    int quiet=std::clamp(int(area*(1+.38f*density)/120000+.5f),4,24);
+    return {std::max(2,int(quiet*(1-.72f*crowd)+.5f)),BYTE(193-93*crowd)};
+}
+
 template<class Clear,class Label>
 void landmarks(Graphics& g,const MapLayer& layer,float cx,float cy,float zoom,float scale,
-               bool large,int limit,vector<RectF>& busy,Clear clear,Label label){
+               bool large,int limit,vector<RectF>& busy,Clear clear,Label label,SummitStyle summits={}){
     if(!limit)return;
     auto group=[&](Kind kind,const vector<MapLayer::Landmark>& sites,int maxLabels,Color tone){
         int count=0;
-        for(auto& p:sites){
-            if(count>=maxLabels)break;
-            float x=cx+p.x*zoom,y=cy+p.y*zoom,r=5*scale;
-            RectF icon(x-r,y-r,2*r,2*r);
-            if(!clear(icon))continue;
-            auto name=caption(p,kind,large);
-            if(name.empty() || !label(x,y,name,tone))continue;
-            drawMark(g,kind,x,y,scale,tone);
-            icon.Inflate((large?13:4)*scale,(large?10:4)*scale);
-            busy.push_back(icon);
-            ++count;
+        // Prefer high peaks, but give other ridges a turn before filling
+        // the gaps. Use screen space because the cached patch can extend
+        // well beyond the current view. Only successful labels claim space.
+        // Keep the order independent of report count. When a plane enters,
+        // the last label may fade out without reshuffling the other peaks.
+        float pitch=kind==Summit && maxLabels>1?.94f*std::min(cx,cy):0;
+        vector<PointF> peaks;
+        if(pitch)peaks.reserve(maxLabels);
+        for(float gap:{pitch,pitch*.65f,pitch*.4f,0.f}){
+            for(auto& p:sites){
+                float x=cx+p.x*zoom,y=cy+p.y*zoom,r=5*scale;
+                RectF icon(x-r,y-r,2*r,2*r);
+                if(std::any_of(peaks.begin(),peaks.end(),[&](auto q){
+                    return (q.X-x)*(q.X-x)+(q.Y-y)*(q.Y-y)<=gap*gap;
+                }) || !clear(icon))continue;
+                auto name=caption(p,kind,large);
+                if(name.empty() || !label(x,y,name,tone))continue;
+                drawMark(g,kind,x,y,scale,tone);
+                icon.Inflate((large?13:4)*scale,(large?10:4)*scale);
+                busy.push_back(icon);
+                if(++count>=maxLabels)return;
+                if(pitch)peaks.push_back({x,y});
+            }
+            if(!pitch)break;
         }
     };
     group(Airport,layer.airports,limit,Color(196,146,177,212));
     group(Lookout,layer.lookouts,std::max(1,limit/2),Color(194,209,168,104));
-    group(Summit,layer.summits,limit,Color(193,146,191,160));
+    group(Summit,layer.summits,summits.limit?summits.limit:limit,Color(summits.opacity,146,191,160));
 }
 }
 }

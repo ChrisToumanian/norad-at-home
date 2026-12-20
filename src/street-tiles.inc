@@ -37,10 +37,10 @@ static double tileY(double lat,int count){
 vector<Key> coverage(const Camera& camera){
     auto& p=camera.origin;
     vector<Key> keys;
-    if(!(camera.radius>=1 && camera.radius<=100 && std::abs(p.lat)<85) || camera.w<1 || camera.h<1)return keys;
+    if(!(camera.radius>=1 && camera.radius<=detailMapMiles && std::abs(p.lat)<85) || camera.w<1 || camera.h<1)return keys;
     // Include just the visible rectangle, in order from the center out.
     int z=camera.radius<=2.5?13:camera.radius<=6?12:camera.radius<=15?11:
-          camera.radius<=26?10:camera.radius<=40?9:camera.radius<=80?8:7;
+          10;
     const auto padded=camera.padded();
     double span=padded.radius/69.*1.015;
     double dx=span*padded.w/padded.h/std::cos((std::abs(p.lat)+span)*deg);
@@ -248,7 +248,7 @@ struct StreetLoader {
         c.describe(*mask,padded);
         mask->ink.resize(size_t(padded.w)*padded.h);
         std::shared_ptr<StreetRaster> shore;
-        if(c.water && c.radius<=25){
+        if(c.water && c.radius<=detailMapMiles){
             shore=std::make_shared<StreetRaster>();
             c.describe(*shore,padded);
             shore->ink.assign(mask->ink.size(),1);
@@ -314,8 +314,8 @@ void MapWindow::stopStreets(){
 void MapWindow::updateStreets(const Config& c){
     auto plot=plotRect();
     int w=plot.right-plot.left,h=plot.bottom-plot.top;
-    bool roads=c.on(Road) && manual.miles<=26;
-    bool water=c.waterways && manual.miles<=100;
+    bool roads=c.on(Roads) && manual.miles<=detailMapMiles;
+    bool water=c.waterways && manual.miles<=detailMapMiles;
     if(!c.browsingMap || (!roads && !water) || !c.place.valid() ||
        w<=0 || h<=0 || std::abs(c.place.lat)>=85){
         stopStreets();

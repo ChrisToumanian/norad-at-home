@@ -1,25 +1,51 @@
 #include "hud.hpp"
 
 namespace hud {
-// One token every 200 seconds, with room for 16 requests after idle
-// time. Even a full bucket plus a day of refills stays below 500.
-// Share only timing data between the widget and standalone .scr.
+// Share request times only between search, the widget and the .scr.
+// A short burst bucket smooths drags. A separate rolling 24-hour ceiling
+// protects the anonymous daily allowance across restarts and longer runs.
 Tick flightAllowance(const wstring& ledger,Tick utc,unsigned retrySeconds){
-    struct Times {Tick next=0,blocked=0;};
-    constexpr Tick refill=200,capacity=16;
+    constexpr Tick refill=19,capacity=16;
+    struct Times {
+        Tick next=0,blocked=0;
+        std::array<Tick,480> sent{};
+    };
     HANDLE file=CreateFileW(ledger.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,
                             OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(file==INVALID_HANDLE_VALUE)return 60;
     Times times{};
     DWORD n=0;
-    if(!ReadFile(file,&times,sizeof(times),&n,nullptr) || (n && n!=sizeof(times)))times={};
+    if(!ReadFile(file,&times,sizeof(times),&n,nullptr) || (n && n!=sizeof(times) && n!=2*sizeof(Tick))){
+        CloseHandle(file);return 60;
+    }
+    if(n==2*sizeof(Tick)){
+        // Migrate any unrefilled debt from the previous 200-second bucket.
+        auto debt=times.next>utc?std::min<Tick>(16,(times.next-utc+199)/200):0;
+        std::fill_n(times.sent.begin(),debt,utc);
+        times.next=utc+debt*refill;
+    }
     if(times.next>utc+capacity*refill)times.next=utc+capacity*refill;
     if(times.blocked>utc+7*86400)times.blocked=0;
+    auto& timespan=times.sent;
+    auto end=std::remove_if(timespan.begin(),timespan.end(),[&](Tick t){return !t || t+86400<=utc;});
+    std::fill(end,timespan.end(),0);
     Tick ready=std::max(times.blocked,std::max(times.next,(capacity-1)*refill)-(capacity-1)*refill);
+    if(end==timespan.end())ready=std::max(ready,timespan.front()+86400);
+    else if(end-timespan.begin()>=400){
+        // Spread the reserve over the rest of the day instead of using
+        // the last calls in a few minutes and going silent overnight.
+        auto remaining=timespan.end()-end;
+        const Tick last=*(end-1);
+        if(timespan.front()+86400>last)
+            ready=std::max(ready,last+(timespan.front()+86400-last)/remaining);
+    }
     Tick wait=ready>utc?ready-utc:0;
     if(retrySeconds || !wait){
         if(retrySeconds)times.blocked=std::max(times.blocked,utc+retrySeconds);
-        else times.next=std::max(utc,times.next)+refill;
+        else if(end!=timespan.end()){
+            times.next=std::max(utc,times.next)+refill;
+            *end=utc;
+        }
         if(SetFilePointer(file,0,nullptr,FILE_BEGIN)==INVALID_SET_FILE_POINTER ||
            !WriteFile(file,&times,sizeof(times),&n,nullptr) || n!=sizeof(times))wait=60;
     }

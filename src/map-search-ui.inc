@@ -1,7 +1,8 @@
 // The edit is a native Unicode control (including paste and IME). The
 // result list is a clipped child so moving symbols never flash through it.
 namespace {
-constexpr UINT findTimer=5,expireIndex=6;
+// Window timers 5 and 6 already drive street tiles and terrain.
+constexpr UINT findTimer=7,expireIndex=8;
 constexpr COLORREF fieldColor=RGB(39,39,41);
 template<class T> bool finished(std::future<T>& work){
     return work.valid() && work.wait_for(std::chrono::seconds(0))==std::future_status::ready;
@@ -44,7 +45,7 @@ void MapWindow::stopSearch(){
     auto& f=finder;
     if(!f.active)return;
     f.active=false;++f.serial;f.query.clear();f.live.clear();f.rows.clear();
-    f.needReports=f.wantOnline=false;f.pendingShip=0;
+    f.needReports=f.wantOnline=f.wantCity=f.pendingEnter=false;f.pendingShip=0;
     if(GetFocus()==f.edit)SetFocus(window);
     ShowWindow(f.list,SW_HIDE);ShowWindow(f.edit,SW_HIDE);
     KillTimer(window,findTimer);
@@ -58,12 +59,14 @@ void MapWindow::typeSearch(){
     GetWindowTextW(f.edit,value,97);
     f.query=value;f.typed=GetTickCount64();++f.serial;
     f.index=f.first=0;f.down=f.hover=-1;f.pendingShip=0;
-    f.failed=f.wantOnline=f.needReports=false;
+    f.failed=f.wantOnline=f.needReports=f.pendingEnter=false;
+    f.cityText=search::cityQuery(f.query);
+    f.wantCity=!f.cityText.empty() && (f.cityText!=f.cachedCity || f.cachedLanguage!=prefs->language);
     f.live.clear();f.rows.clear();
     if(!search::fold(f.query).empty()){
         // The model stays on the tray thread. Its next submission gives us
         // a fresh snapshot including contacts outside the density limit.
-        f.needReports=true;f.wantOnline=true;
+        f.needReports=true;f.wantOnline=f.cityText.find(L',')==wstring::npos;
         PostMessageW(host,mapEvent,RedrawMap,0);
         SetTimer(window,findTimer,60,nullptr);
         checkSearch();
@@ -79,7 +82,20 @@ void MapWindow::showMatches(){
     if(!f.active || f.query.empty())return;
     auto old=f.rows;
     f.rows=f.live;
+    const Tick now=utcSeconds();
+    f.rows.erase(std::remove_if(f.rows.begin(),f.rows.end(),[&](auto& r){
+        auto at=r.report?reportedAt(r.key.type,*r.report):0;
+        return at && at+prefs->reportAge()<now;
+    }),f.rows.end());
     search::combine(f.rows,search::catalog(f.query,*prefs));
+    // Merge the provider first so a duplicate atlas marker keeps its
+    // region and country in the dropdown. Object results still sort first.
+    if(!f.cityText.empty() && f.cachedCity==f.cityText && f.cachedLanguage==prefs->language){
+        auto hits=f.cities;
+        for(auto& hit:hits)
+            hit.miles=distanceMiles(f.origin.lat,f.origin.lon,hit.place.lat,hit.place.lon);
+        search::combine(f.rows,std::move(hits));
+    }
     if(f.atlas && f.parks==prefs->on(Parks))
         search::combine(f.rows,search::localPlaces(*f.atlas,f.origin,f.query));
     // Let late results sort into the correct section. Keep the keyboard
@@ -122,13 +138,36 @@ void MapWindow::checkSearch(){
             });
         }catch(...){f.atlas=std::make_shared<search::Atlas>();}
     }
+    if(finished(f.cityWork)){
+        search::Reply reply;
+        try{reply=f.cityWork.get();}catch(...){reply.failed=true;}
+        f.nextCity=std::max(f.nextCity,now+1000ull*reply.retry);
+        if(f.wantCity && f.cityText==f.sentCity && prefs->language==f.sentLanguage){
+            f.wantCity=false;update=true;
+            if(reply.failed)f.failed=true;
+            else{
+                f.cachedCity=f.sentCity;f.cachedLanguage=f.sentLanguage;
+                f.cities=std::move(reply.results);
+            }
+        }
+    }
+    if(f.wantCity && now>=f.typed+480){
+        if(now>f.typed+5300 || f.nextCity>f.typed+5300){
+            f.wantCity=false;f.failed=true;update=true;
+        }else if(!f.cityWork.valid() && now>=f.nextCity){
+            f.sentCity=f.cityText;f.sentLanguage=prefs->language;
+            f.nextCity=now+800;
+            try{f.cityWork=std::async(std::launch::async,search::cities,f.sentCity,f.sentLanguage);}
+            catch(...){f.wantCity=false;f.failed=true;update=true;}
+        }
+    }
     if(finished(f.online)){
         search::Reply more;
         try{more=f.online.get();}catch(...){more.failed=true;}
         auto& next=f.provider==Aircraft?f.nextAir:f.nextSea;
         next=std::max(next,now+1000ull*more.retry);
         if(f.request==f.serial && prefs->readingOn(f.provider)){
-            f.failed=more.failed;
+            f.failed|=more.failed;
             if(f.provider==Marine && !more.results.empty()){
                 f.shipCache=more.results;f.shipCacheUntil=now+30000;
                 f.shipOrigin=center;f.movingOnly=prefs->hideStationary;
@@ -155,7 +194,11 @@ void MapWindow::checkSearch(){
     if(f.online.valid() && f.request==f.serial && now>f.typed+5300){
         ++f.serial;f.failed=true; // An old response must never revive a dismissed list.
     }
-    if(!f.needReports && !f.wantOnline && !f.building.valid() && !(f.online.valid() && f.request==f.serial)){
+    if(f.pendingEnter && !f.wantCity && !f.needReports && !f.building.valid() && !f.rows.empty()){
+        f.pendingEnter=false;chooseMatch(f.index);
+        if(!f.active)return;
+    }
+    if(!f.busy()){
         KillTimer(window,findTimer);
         InvalidateRect(f.list,nullptr,FALSE);
         if(f.pendingShip){
@@ -180,6 +223,7 @@ void MapWindow::chooseMatch(int index){
         return;
     }
     if(focus!=r.key.type)focus=Count;
+    if(r.kind==search::City)newsTown=r.place;
     search::center(manual,location,r,map.image.picks);
     pan={};pointer={-1,-1};
     stopSearch();
@@ -189,7 +233,16 @@ void MapWindow::chooseMatch(int index){
 void MapWindow::searchKey(UINT k){
     auto& f=finder;
     if(k==VK_ESCAPE || k==VK_TAB){stopSearch();return;}
-    if(k==VK_RETURN){chooseMatch(f.index);return;}
+    if(k==VK_RETURN){
+        // Don't jump to a partial atlas match while the exact town is
+        // still loading. Explicit choices and exact matches are immediate.
+        const bool partial=f.wantCity && f.index==0 && !f.rows.empty() &&
+                           f.rows.front().key.type==Count && f.rows.front().rank>0;
+        if((f.rows.empty() && f.busy()) || partial)f.pendingEnter=true;
+        else chooseMatch(f.index);
+        return;
+    }
+    f.pendingEnter=false;
     if(f.rows.empty())return;
     f.pendingShip=0;
     int step=(k==VK_PRIOR || k==VK_NEXT)?f.visible:1;
@@ -244,7 +297,7 @@ void MapWindow::paintMatches(HDC dc,RECT r){
     auto& f=finder;
     fill(dc,r,RGB(34,34,36));
     if(f.rows.empty()){
-        bool busy=f.wantOnline || f.needReports || f.building.valid() || (f.online.valid() && f.request==f.serial);
+        bool busy=f.busy();
         label(dc,normal,tr(busy?L"Updating…":f.failed?L"Search failed. Check your internet connection.":L"No results"),
               {px(14),0,r.right-px(10),r.bottom},muted);
     }
@@ -275,7 +328,10 @@ void MapWindow::paintMatches(HDC dc,RECT r){
             if(result.kind==search::Airport)name+=p.region;
             kind=tr(result.kind==search::City?L"City":result.kind==search::Region?L"Region":
                     result.kind==search::Airport?L"Airport":result.kind==search::Peak?L"Peak":L"Location");
-            kind+=format(L"  ·  %.2f°%lc  %.2f°%lc",std::abs(p.lat),p.lat<0?L'S':L'N',std::abs(p.lon),p.lon<0?L'W':L'E');
+            if(result.kind==search::City && !p.region.empty()){
+                auto start=p.region.find_first_not_of(L", ");
+                if(start!=wstring::npos)kind+=L"  ·  "+p.region.substr(start);
+            }else kind+=format(L"  ·  %.2f°%lc  %.2f°%lc",std::abs(p.lat),p.lat<0?L'S':L'N',std::abs(p.lon),p.lon<0?L'W':L'E');
         }
         auto distance=result.kind==search::Catalog?std::to_wstring(result.key.track):
             format(result.miles<10?L"%.1f %ls":L"%.0f %ls",result.miles,tr(L"MI"));

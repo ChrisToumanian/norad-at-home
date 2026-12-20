@@ -5,6 +5,7 @@
 #include <objidl.h>
 #include <shlobj.h>
 #include <gdiplus.h>
+#include "map-symbols.hpp"
 #include <commctrl.h>
 #include <set>
 #include <iostream>
@@ -13,6 +14,7 @@ using namespace hud;
 #define CHECK(test) do{if(!(test)){std::cerr<<"Failed at line "<<__LINE__<<": "<<#test<<std::endl;return 1;}}while(false)
 
 #include "instruments.inc"
+#include "regional.inc"
 
 static int testSkins(){
     Skin custom;
@@ -243,12 +245,28 @@ static int testMapTracks(){
     const Tick utc=1800000000;
     auto ledger=settingsPath(false)+format(L".air-budget-%lu",GetCurrentProcessId());
     // Reopening on every attempt models separate launches of the .scr.
-    for(int i=0;i<16;++i)CHECK(!flightAllowance(ledger,utc+i*10));
-    CHECK(flightAllowance(ledger,utc+160)==40);
-    CHECK(!flightAllowance(ledger,utc+200));
+    for(int i=0;i<16;++i)CHECK(!flightAllowance(ledger,utc+i));
+    CHECK(flightAllowance(ledger,utc+16)==3);
+    CHECK(!flightAllowance(ledger,utc+19));
     flightAllowance(ledger,utc+210,900);
     CHECK(flightAllowance(ledger,utc+401)==709);
     CHECK(!flightAllowance(ledger,utc+1110));
+    CHECK(DeleteFileW(ledger.c_str()));
+    // Simulate two hours of continuous viewing with occasional pans.
+    int checks=0;
+    for(Tick t=0;t<7200;){
+        auto wait=flightAllowance(ledger,utc+t);
+        if(wait){CHECK(wait<=19);t+=wait;}
+        else{++checks;t+=(checks%7?FlightGrid::windowPoll:FlightGrid::areaPoll)/1000;}
+    }
+    CHECK(checks>=360 && checks<400);
+    for(Tick t=7200;t<86400;){
+        auto wait=flightAllowance(ledger,utc+t);
+        if(wait)t+=wait;
+        else{++checks;t+=5;}
+    }
+    CHECK(checks<=480 && checks>400);
+    CHECK(!flightAllowance(ledger,utc+86400));
     CHECK(DeleteFileW(ledger.c_str()));
 
     Config c;c.fullMap=true;c.setAllReadings(false);
@@ -673,7 +691,11 @@ static int testFullMap(){
         v.paint(pixels,settled);
         CHECK(v.base.range>localScale && v.base.range>=v.radius);
         MapLayer reference;
-        CHECK(reference.prepare(options.place,v.base.range,320,false,0,nullptr,v.mapWidth,v.mapHeight));
+        // Only the selected markers should be present. The old default
+        // base included faint roads even after Clear all.
+        CHECK(!options.on(Roads) && v.base.transport==MapLayer::HideRoads);
+        CHECK(reference.prepare(options.place,v.base.range,320,false,0,nullptr,v.mapWidth,v.mapHeight,
+                                false,false,false,MapLayer::HideRoads));
         CHECK(v.base.pixels==reference.pixels);
         double wideRadius=v.radius;
         CHECK(v.featured==Quakes && v.position==1 && v.focusAt==settled+5000);
@@ -1409,6 +1431,10 @@ static int testObjectDetails(){
     // The card must not pick up the combined map's transport or landmarks.
     Config allLayers;allLayers.setAllReadings(true);
     CHECK(MapLayer::layers(allLayers)==(MapLayer::RailLines|MapLayer::Highways|MapLayer::Shipping));
+    allLayers.setReading(Road,false);
+    CHECK((MapLayer::layers(allLayers)&MapLayer::Highways)!=0);
+    allLayers.setReading(Road,true);allLayers.setReading(Roads,false);
+    CHECK((MapLayer::layers(allLayers)&MapLayer::HideRoads)!=0 && allLayers.on(RoadCameras));
     MapLayer card;
     auto drawCard=[&](Metric id){
         return card.prepare({L"Long Beach",33.77,-118.1937},35,400,true,0,{},0,0,false,false,false,MapLayer::panelLayers(id));
@@ -1470,7 +1496,10 @@ static int testReadingWindow(){
     CHECK(!prefs.anyReading());
     for(int i=1;i<ModeCount;++i)window.toggleGroup(prefs,Mode(i));
     for(int i=0;i<ReadingEnd;++i)
-        if(i!=Count && i!=EndMetric)CHECK(prefs.readingOn(Metric(i)));
+        if(i!=Count && i!=EndMetric)CHECK(prefs.readingOn(Metric(i))==!mapOnly(Metric(i)));
+    window.readings=false;
+    CHECK(MapWindow::supports(RoadCameras) && MapWindow::supports(Roads));
+    window.readings=true;
     for(int i=1;i<ModeCount;++i)window.toggleGroup(prefs,Mode(i));
     CHECK(!prefs.anyReading());
 
@@ -1556,21 +1585,73 @@ static int testReadingWindow(){
 }
 
 static int testMapSearch(){
-    Config c;
+    Config c;c.place={L"Tokyo",35.6895,139.6917};
     c.setAllReadings(false);
     CHECK(c.hideStarlink);
     CHECK(search::lookup(L"Princess",c).type==Count && search::lookup(L"UAL123",c).type==Count);
-    CHECK(search::catalog(L"Princess",c).empty() && c.reportAge()==3600);
+    CHECK(search::catalog(L"Princess",c).empty() && c.reportAge()==86400);
+    c.windowMinutes=60; // Exercise a shorter filter and its independent search horizon.
     CHECK(search::fold(L"São-Paulo")==search::fold(L"sao paulo"));
     search::Atlas atlas;
     search::addPlaces(atlas,c.place);
     CHECK(atlas.size()>=34294);
+    {
+        Place rural{L"map",37.485,-119.966};
+        MapLayer base;
+        auto labelled=[&](const wchar_t* name){
+            return std::any_of(base.cities.begin(),base.cities.end(),[&](auto& item){return item.name==name;});
+        };
+        CHECK(detailMapMiles==30 && ManualMap::homeRadius==25);
+        CHECK(base.prepare(rural,31,320,false,0,{},850,600));
+        CHECK(!labelled(L"MARIPOSA"));
+        CHECK(base.prepare(rural,30,320,false,0,{},850,600));
+        CHECK(labelled(L"MARIPOSA") && labelled(L"MIDPINES") && labelled(L"BOOTJACK"));
+        search::Atlas nearby;
+        search::addPlaces(nearby,rural);
+        CHECK(!search::localPlaces(nearby,rural,L"Mariposa, CA").empty());
+        // The same atlas covers towns outside the US.
+        CHECK(base.prepare({L"UK",51.85,-1.35},25,320,false,0,{},850,600));
+        CHECK(labelled(L"WOODSTOCK"));
+    }
     auto islands=search::localPlaces(atlas,{L"Long Beach",33.766,-118.18},L"catalina island");
     CHECK(std::any_of(islands.begin(),islands.end(),[](auto& p){
         return p.place.name==L"Santa Catalina Island" && p.miles<50;
     }));
     auto cities=search::localPlaces(atlas,c.place,L"tokyo");
     CHECK(!cities.empty() && cities.front().kind==search::City && cities.front().miles<1);
+    // Online place results work even when every live reading is disabled.
+    CHECK(search::cityQuery(L"  Mariposa CA ")==L"Mariposa, CA");
+    CHECK(search::cityQuery(L"Paris, TX")==L"Paris, TX");
+    CHECK(search::cityQuery(L"São Paulo, Brazil")==L"São Paulo, Brazil");
+    CHECK(search::cityQuery(L"95338")==L"95338");
+    CHECK(search::cityQuery(L"UAL123").empty() && search::cityQuery(L"310661000").empty());
+    CHECK(search::cityQuery(L"33.5, -117.2").empty() && search::cityQuery(L"https://example.org").empty());
+    CHECK(search::cityQuery(L"Mariposa, ").empty() && search::cityQuery(L"M").empty());
+    {
+        const string json=R"({"results":[
+            {"name":"Mariposa","admin1":"California","country_code":"US","latitude":37.48494,"longitude":-119.96628,"feature_code":"PPLA2"},
+            {"name":"Mariposa Peak","latitude":37.6,"longitude":-120,"feature_code":"MT"},
+            {"name":"Mariposa","longitude":-120,"feature_code":"PPL"}
+        ]})";
+        auto reply=search::decodeCities(json,L"Mariposa, CA");
+        CHECK(!reply.failed && reply.results.size()==1 && reply.results.front().rank==0);
+        CHECK(parsePlaces(json).matches.size()==2);
+        CHECK(search::decodeCities("",L"Mariposa").failed);
+        auto rows=reply.results;
+        search::combine(rows,{{{L"Mariposa",37.485,-119.966},search::City}});
+        CHECK(rows.size()==1 && rows.front().place.region==L", California, US");
+        ManualMap view;
+        Place pin;
+        view.miles=2;
+        search::center(view,pin,rows.front(),{});
+        CHECK(view.miles==25);
+        CHECK(view.namedPin.valid() && pin.name==L"Mariposa" && std::abs(pin.lat-37.48494)<.00001);
+        CHECK(std::abs(pin.lon+119.96628)<.00001 && view.selected.type==Count);
+        search::Result vessel{{L"Mariposa",33,-118},search::Report};
+        vessel.key.type=Marine;
+        search::combine(rows,{vessel});
+        CHECK(rows.size()==2 && rows.front().key.type==Marine && rows.back().kind==search::City);
+    }
     auto airports=search::localPlaces(atlas,c.place,L"KLAX");
     CHECK(std::any_of(airports.begin(),airports.end(),[](auto& p){return p.kind==search::Airport;}));
     search::Atlas parks;
@@ -1608,14 +1689,16 @@ static int testMapSearch(){
     CHECK(reachedCity && reachedOther);
     auto catalogHit=search::catalog(L"royal princess",c);
     CHECK(catalogHit.size()==1 && catalogHit.front().key.track==ship.mmsi);
-    Place here=c.place;ManualMap unlocated;
+    Place here=c.place;ManualMap unlocated;unlocated.miles=133;
     search::center(unlocated,here,catalogHit.front(),{});
-    CHECK(!unlocated.catalogShip.empty() && !unlocated.searchReport && here.lat==c.place.lat && here.lon==c.place.lon);
+    CHECK(unlocated.miles==133 && !unlocated.catalogShip.empty() && !unlocated.searchReport && here.lat==c.place.lat && here.lon==c.place.lon);
     const auto sampleTime=parseLaunchTime(L"2026-12-19T08:00:00Z");
     auto ferry=R"({"type":"FeatureCollection","features":[{"geometry":{"type":"Point","coordinates":[139.71,35.7]},"properties":{"kind":"vessel","source":"station:ed25519:test","mmsi":123450001,"name":"GARDEN FERRY","type":60,"sog":8,"seen":"2026-12-19T08:00:00Z"}}]})";
-    auto dated=search::decode(Marine,ferry,c,sampleTime+172800);
+    auto searchWindow=c;searchWindow.windowMinutes=48*60;
+    CHECK(search::decode(Marine,ferry,c,sampleTime+172800).results.empty());
+    auto dated=search::decode(Marine,ferry,searchWindow,sampleTime+172800);
     CHECK(dated.results.size()==1 && dated.results[0].report->shipSource==ShipSource::Volunteer);
-    CHECK(search::decode(Marine,ferry,c,sampleTime+172801).results.empty());
+    CHECK(search::decode(Marine,ferry,searchWindow,sampleTime+172801).results.empty());
     CHECK(parseMarine(ferry,c.place,sampleTime+1).mapShips.empty());
     auto hits=search::reports(m,c,L"Princess");
     CHECK(hits.size()==1 && hits[0].key.track==ship.mmsi && hits[0].place.valid());
@@ -1642,15 +1725,21 @@ static int testMapSearch(){
         board.collect(sample,wide,utc+3601,4000);
         CHECK(board.targets.size()==1);
         sample.viewUtc=utc+172800;
+        CHECK(search::reports(sample,c,L"Princess",screen.recent).empty());
+        c.windowMinutes=48*60;
         CHECK(search::reports(sample,c,L"Princess",screen.recent).size()==1);
         sample.viewUtc++;
         CHECK(search::reports(sample,c,L"Princess",screen.recent).empty());
         auto disabled=c;disabled.setReading(Marine,false);
         history.refresh(sample,disabled,screen,utc+100);
+        CHECK(!history.saved.empty() && screen.recent->empty());
+        history.refresh(sample,c,screen,utc+101);
+        CHECK(screen.recent->size()==1);
+        history.refresh(sample,c,screen,utc+mapLifetime+1);
         CHECK(history.saved.empty() && screen.recent->empty());
     }
     {
-        Config timed=c;
+        Config timed=c;timed.windowMinutes=60;
         timed.setReading(Aprs,true);timed.setReading(Quakes,true);
         Model sample;sample.viewUtc=utc;
         for(auto id:{Aprs,Quakes}){
@@ -1661,18 +1750,22 @@ static int testMapSearch(){
         FullMapView v;v.windowed=true;v.collect(sample,timed,utc,0);
         CHECK(v.targets.empty());
         auto found=search::reports(sample,timed,L"Sample");
-        CHECK(found.size()==1 && found[0].key.type==Quakes);
+        CHECK(found.empty());
         timed.windowMinutes=1440;v.collect(sample,timed,utc,0);
+        found=search::reports(sample,timed,L"Sample");
+        CHECK(found.size()==1 && found[0].key.type==Quakes);
         CHECK(v.targets.size()==1 && v.targets.front().type==Quakes);
         sample.instruments[Aprs].points[0].utc=utc-899;
         timed.windowMinutes=5;v.collect(sample,timed,utc,0);
+        CHECK(v.targets.empty());
+        sample.instruments[Aprs].points[0].utc=utc-240;v.collect(sample,timed,utc,0);
         CHECK(v.targets.size()==1 && v.targets.front().type==Aprs);
     }
     auto initial=c.place;
     Place center;ManualMap manual;manual.miles=100;
     search::center(manual,center,hits.front(),{});
     CHECK(manual.selected.track==ship.mmsi && std::abs(distanceMiles(center.lat,center.lon,c.place.lat,c.place.lon)-1200)<.01);
-    CHECK(c.place.lat==initial.lat && manual.miles==100);
+    CHECK(c.place.lat==initial.lat && manual.miles==25);
     FullMapView v;v.windowed=true;v.manual=manual;
     Config moved=c;moved.place=center;
     m.marine.feed.distantLiners.clear();
@@ -1750,6 +1843,33 @@ static int testMapWindow(){
     CHECK(offsetPlace({L"Arctic",89.99,120},5,15).valid());
     source.setAllReadings(true);
     source.skin=Skin::Jet;source.color=RGB(22,200,251);
+    // One minute at 360 knots covers six nautical miles. A 20-second
+    // arrival interval must not be compressed into the tour's 12 seconds.
+    for(auto type:{Aircraft,AirEmergency}){
+        FullMapView::Target jet{};
+        jet.type=type;jet.heading=90;jet.item.trackId=121;jet.item.speedKt=360;
+        double perSecond=360*1.150779448/3600;
+        for(unsigned check=0;check<3;++check){
+            auto ms=1000+20000*check;
+            jet.east=check*20*perSecond;jet.item.utc=40000+check*20;
+            jet.record(ms,jet.item.utc,true,true);
+            for(int i=0;i<=20;++i){
+                CHECK(jet.interpolate(ms+1000*i));
+                CHECK(std::abs(jet.plotted.east-(20*check+i)*perSecond)<1e-6);
+            }
+        }
+        double before=jet.plotted.east;
+        jet.item.utc+=20;jet.east=before+.05;jet.heading=88;
+        jet.record(61000,jet.item.utc,true,true);
+        CHECK(jet.interpolate(61000) && std::abs(jet.plotted.east-before)<1e-6);
+        CHECK(jet.interpolate(66000) && jet.plotted.east>before);
+        CHECK(!jet.interpolate(107000));
+        auto held=jet.plotted.east;
+        CHECK(!jet.interpolate(157000) && jet.plotted.east==held && jet.trail.size()==4);
+        jet.item.utc+=120;jet.item.speedKt=0;
+        jet.record(181000,jet.item.utc,true,true);
+        CHECK(!jet.interpolate(183000) && !jet.projecting());
+    }
     // A regular cruise interval and a quiet flight feed can both span
     // five minutes. Keep real movements, ignore repeats and reject jumps.
     for(auto id:{Aircraft,Marine}){
@@ -1761,7 +1881,8 @@ static int testMapWindow(){
             t.record(1000+300000*i,t.item.utc,true,true);
         }
         t.interpolate(680000);
-        CHECK(t.trail.size()==3 && t.segment==2 && t.plotted.east==t.east);
+        CHECK(t.trail.size()==3 && t.segment==2 && t.trail.back().east==t.east);
+        CHECK(std::abs(t.plotted.east-t.east-(id==Aircraft?45*120*1.150779448/3600:0))<1e-6);
         t.east+=200;t.item.utc+=10;t.record(690000,t.item.utc,true,true);
         CHECK(t.trail.size()==1);
     }
@@ -1784,9 +1905,9 @@ static int testMapWindow(){
         CHECK(board.due[Aprs]==1300 && !board.waitingOnMap(radio)[Aprs]);
         radio.place=across;
         board.refreshMapFeeds(radio,1020,true);
-        CHECK(board.due[Aprs]==1060 && board.waitingOnMap(radio)[Aprs]);
+        CHECK(board.due[Aprs]==1002 && board.waitingOnMap(radio)[Aprs]);
         board.refreshMapFeeds(radio,1040,true);
-        CHECK(board.due[Aprs]==1060);
+        CHECK(board.due[Aprs]==1002);
         board.mapFeeds.reset();board.due[Aprs]=1300;
         board.requestCenters[Aprs]={radio.place.lat,radio.place.lon};
         board.refreshMapFeeds(radio,1150,false);
@@ -1795,7 +1916,7 @@ static int testMapWindow(){
         CHECK(!board.manualChecks[Aprs]);
         board.lastRequest[Aprs]=1150;board.due[Aprs]=1450;
         radio.setReading(Aprs,true);board.refreshMapFeeds(radio,1152,false);
-        CHECK(board.due[Aprs]==1210 && board.waitingOnMap(radio)[Aprs]);
+        CHECK(board.due[Aprs]==1152 && board.waitingOnMap(radio)[Aprs]);
         radio.setReading(Aprs,false);board.refreshMapFeeds(radio,1153,false);
         board.due[Aprs]=1450;board.failedRequests.set(Aprs);
         radio.setReading(Aprs,true);board.refreshMapFeeds(radio,1154,false);
@@ -1834,7 +1955,7 @@ static int testMapWindow(){
         CHECK(preview.vicinity->pixels.size()<=1800000 && preview.lat==active.place.lat);
     }
     auto& v=frame->survey;
-    CHECK(v.radius==50 && !v.current() && !v.moving && frame->picks.marks.size()==1);
+    CHECK(v.radius==25 && !v.current() && !v.moving && frame->picks.marks.size()==1);
     auto mark=frame->picks.marks.front();
     auto hit=frame->picks.nearest(mark.x+1,mark.y-1,9);
     CHECK(hit && hit->glyph==Glyph::Twin && hit->key.track==4242 && !frame->picks.nearest(0,0,10));
@@ -1880,9 +2001,9 @@ static int testMapWindow(){
     CHECK(frame->render(model,active,1101,650,model.air.stamp,now+300));
     CHECK(v.current() && !v.current()->cachedPin && v.current()->item.trackId==4242);
     v.advance(now+300000);
-    CHECK(v.radius==50 && !v.moving && v.current() && v.current()->item.trackId==4242);
+    CHECK(v.radius==25 && !v.moving && v.current() && v.current()->item.trackId==4242);
     v.manual.zoom(1);v.advance(now+310000);
-    CHECK(v.radius==40 && v.current() && !v.moving);
+    CHECK(v.radius==20 && v.current() && !v.moving);
     v.manual.zoom(-100);v.advance(now+320000);
     CHECK(v.radius==2000 && v.worldFade()==0 && !v.globeActive);
     CHECK(ManualMap::limit(3000,1000)==2000 && ManualMap::limit(8000,1000)<2000);
@@ -1918,7 +2039,7 @@ static int testMapWindow(){
     v.manual.zoom(200);v.advance(now+330000);CHECK(v.radius==1);
     v.manual={};
     v.advance(now+340000);
-    CHECK(!v.current() && v.radius==50 && v.featured==Count && v.visible==26);
+    CHECK(!v.current() && v.radius==25 && v.featured==Count && v.visible==26);
     // A dense snapshot can be thinned and expanded again without a fetch.
     for(unsigned i=0;i<550;i++){
         plane.address=1000+i;plane.miles=5+.01*i;plane.bearing=i*137%360;
@@ -1931,9 +2052,10 @@ static int testMapWindow(){
     CHECK(frame->render(model,active,1101,650,model.air.stamp,now));
     CHECK(frame->picks.marks.size()==512 && v.visible==512);
     CHECK(frame->picks.vicinity==geography);
-    active.place=offsetPlace(source.place,128,0);
+    // Pan beyond the visible frame but stay inside the neighboring marker buffer.
+    active.place=offsetPlace(source.place,v.radius*2.56,0);
     CHECK(frame->render(model,active,1101,650,model.air.stamp,now));
-    CHECK(frame->picks.marks.empty() && v.radius==50 && !v.moving);
+    CHECK(frame->picks.marks.empty() && v.radius==25 && !v.moving);
     CHECK(frame->picks.vicinity!=geography && !frame->picks.neighbors.empty());
     source.setReading(Aircraft,false);
     active=map.selection(source);
@@ -1974,6 +2096,9 @@ static int testMapComments(){
     auto frame=std::make_unique<SaverFrame>();
     auto& v=frame->survey;
     v.windowed=true;
+    // Test the short gap deterministically. The full pause and overlapping
+    // cards are exercised with a range of seeds in regional.inc.
+    v.cueRandom.seed(51);
     // Keep these fixtures near the bottom edge to exercise card placement.
     v.manual.miles=20;
     Model model;
@@ -1996,38 +2121,38 @@ static int testMapComments(){
         return frame->render(model,config,1100,630,utc,now);
     };
     CHECK(render() && v.comments.empty());
-    now+=300000;utc+=300;
-    // A new position with the same comment stays quiet. Another station
-    // first appearing with old data shouldn't announce itself either.
-    feed.points[0]=report(L"TEST-1",utc-10,11,310,L"Monitoring");
-    feed.mapExtras={report(L"TEST-2",utc-430,16,165,L"Old report")};
+    now+=900;
+    CHECK(render() && v.comments.size()==1 && !v.current());
+    CHECK(v.targets[v.comments.front().target].item.name==L"TEST-1");
+    Tick opened=now;
+    feed.mapExtras={report(L"TEST-2",utc-6,16,165,L"Harbor report"),
+                     report(L"TEST-3",utc-1,32,180,L"Outside view"),
+                     report(L"TEST-4",utc-2,10,90,L"    ")};
+    now+=9000;
+    CHECK(render() && v.comments.size()==1 && v.comments[0].opened==opened);
+    now+=3200;
+    CHECK(render() && v.comments.size()==1 && v.targets[v.comments[0].target].item.name==L"TEST-2");
+    Tick finalClose=v.comments[0].until;
+    auto& station=v.targets[v.comments[0].target];
+    CHECK(v.comments[0].top+v.comments[0].height<v.mapHeight*.5*(1-station.plotted.north/v.radius));
+    now+=13000;feed.points[0].utc=utc;
+    CHECK(render() && v.comments.empty()); // Repeated beacon, unchanged text.
+    config.place.lat+=.01;
     CHECK(render() && v.comments.empty());
-    now+=300000;utc+=300;
-    feed.points[0]=report(L"TEST-1",utc-22,11,310,L"Field station online. Listening on 146.520 MHz.");
-    feed.mapExtras={report(L"TEST-2",utc-9,16,165,L"Checking in from the south trailhead."),
-                    report(L"TEST-3",utc-8,32,180,L"Outside view"),
-                    report(L"TEST-4",utc-7,10,90,L"    ")};
-    CHECK(render() && v.comments.size()==2 && !v.current() && v.radius==20);
-    for(const auto& card:v.comments){
-        const auto& station=v.targets[card.target];
-        auto y=v.mapHeight*.5*(1-station.plotted.north/v.radius);
-        if(station.item.name==L"TEST-1")CHECK(card.top>y);
-        else CHECK(station.item.name==L"TEST-2" && card.top+card.height<y);
-    }
-    const auto opened=now;
+    now+=950;
+    CHECK(render() && v.comments.empty()); // Panning cannot replay a station.
+    v.manual.miles=21;now+=4000;
+    CHECK(render() && v.comments.empty());
     now+=1000;
-    feed.mapExtras.push_back(report(L"TEST-5",utc-6,11.1,311,L"Queued nearby"));
-    CHECK(render() && v.comments.size()==2 && v.comments[0].opened==opened);
-    now=opened+12000;
-    CHECK(render() && v.comments.size()==1 && v.targets[v.comments[0].target].item.name==L"TEST-5");
-    auto pixels=frame->pixels;
-    now+=12000;
-    CHECK(render() && v.comments.empty() && pixels!=frame->pixels);
-    feed.points[0].utc=utc;
     CHECK(render() && v.comments.empty());
+    feed.mapExtras.clear();
+    // TEST-1's individual cooldown would have elapsed. TEST-2 finished
+    // later, and its close starts the pause for the entire rotation.
+    now=finalClose+29000;utc+=30;feed.points[0].utc=utc;
+    CHECK(render() && v.comments.empty());
+    now+=1100;
+    CHECK(render() && v.comments.size()==1 && v.targets[v.comments[0].target].item.name==L"TEST-1");
     config.setReading(Aprs,false);
-    CHECK(render() && v.stationNotes.empty() && v.comments.empty());
-    config.setReading(Aprs,true);
     CHECK(render() && v.comments.empty());
     return 0;
 }
@@ -2202,6 +2327,9 @@ static int testHiddenSettings(){
         CHECK(button(L"Infrastructure") && reading(L"Reservoirs"));
         const auto saved=config;
         SendMessageW(FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Infrastructure"),BM_CLICK,0,0);
+        CHECK(dialog.readingScroll==dialog.categoryOffsets.at(InfrastructureMode-1));
+        CHECK(button(L"News") && reading(L"Local news"));
+        SendMessageW(button(L"News"),BM_CLICK,0,0);
         CHECK(dialog.readingScroll==dialog.categoryOffsets.back());
         CHECK(!FindWindowExW(dialog.readingList,nullptr,L"EDIT",nullptr));
         CHECK(reading(L"PC power") && reading(L"Energy consumption"));
@@ -2304,6 +2432,9 @@ static int testHiddenSettings(){
         SendMessageW(button(L"°C"),BM_CLICK,0,0);
         CHECK(!config.fahrenheit);
         dialog.tab=Settings::ReadingsPage;dialog.build();
+        // The subcontrols are enabled only while the reading is on.
+        if(!config.on(Satellites))SendMessageW(reading(L"Satellite grid"),BM_CLICK,0,0);
+        CHECK(config.on(Satellites));
         auto satMap=reading(L"Ground map with cities");
         CHECK(satMap && dialog.checked(GetDlgCtrlID(satMap)));
         SendMessageW(satMap,BM_CLICK,0,0);
@@ -2836,7 +2967,8 @@ static int testWeeklyForecast(){
     auto clipped=parseWeather(partial);
     CHECK(clipped.weather.days.size()==5 && clipped.weather.days[2].date.wDay==2);
     Config cfg;
-    CHECK(cfg.on(Weekly) && cfg.wantsWeather());
+    CHECK(cfg.on(Weekly) && cfg.wantsWeather() && cfg.degrees(0)==32);
+    cfg.fahrenheit=false;
     CHECK(cfg.degrees(-7)==-7);
     cfg.fahrenheit=true;
     CHECK(cfg.degrees(-7)==19 && cfg.degrees(40)==104);
@@ -3163,7 +3295,7 @@ static int testCooling(){
     CHECK(shown[2].value==0 && shown[2].unit==Sensor::RPM);
     shown=sensors.visible(1);
     CHECK(shown[0].label==L"GPU" && shown[1].label==L"F:" && shown[2].value==1230);
-    Config units;
+    Config units;units.fahrenheit=false;
     CHECK(shown[0].displayValue(units)==48 && wstring(shown[0].displayUnit(units))==L"°C");
     units.fahrenheit=true;
     CHECK(shown[0].displayValue(units)==118 && wstring(shown[0].displayUnit(units))==L"°F");
@@ -3299,7 +3431,7 @@ static int testCooling(){
 
 static int testMaps(){
     MapLayer map;
-    Config c;
+    Config c;c.place={L"Tokyo",35.6895,139.6917};
     CHECK(!map.prepare({},25,400,false));
     CHECK(map.prepare(c.place,25,400,false));
     CHECK(map.width==215 && map.height==135 && map.cities.size()<=48);
@@ -3331,6 +3463,52 @@ static int testMaps(){
     CHECK(map.lookouts.empty() && map.summits.front().priority>3700);
     auto summit=center();
     CHECK((summit>>24)>0 && (summit>>24)<=26 && (summit&255)>((summit>>16)&255));
+    // A 13-mile view of the San Gabriels uses a 17-mile cached patch.
+    // The highest summits cluster at its east end. Other ridges still fit.
+    {
+        using namespace Gdiplus;
+        MapLayer peaks;
+        constexpr int w=1540,h=1136;
+        CHECK(peaks.prepare({L"San Gabriels",34.291,-118.161},17,320,false,0,{},w,h));
+        CHECK(peaks.summits.size()<=96);
+        peaks.lookouts.clear();peaks.airports.clear();
+        auto quiet=geography::windowSummits(w,h,1.06f,1,8);
+        auto busy=geography::windowSummits(w,h,1.06f,1,300);
+        CHECK(quiet.limit>9 && busy.limit<quiet.limit && busy.opacity<quiet.opacity);
+        Bitmap img(w,h);
+        Graphics g(&img);
+        vector<wstring> quietNames;
+        for(auto style:{quiet,busy}){
+            vector<RectF> occupied;
+            std::set<int> columns;
+            vector<wstring> names;
+            auto clear=[&](const RectF& r){
+                if(r.X<3 || r.Y<3 || r.GetRight()>w-3 || r.GetBottom()>h-3)return false;
+                for(auto& taken:occupied)if(taken.IntersectsWith(r))return false;
+                return true;
+            };
+            geography::landmarks(g,peaks,w/2,h/2,17.f/13,1.06f,true,9,occupied,clear,
+                [&](float x,float y,const wstring& name,Color ink){
+                    if(ink.GetA()!=style.opacity)return false;
+                    float len=6*name.size()+8;
+                    RectF text(x+6,y-8,len,16);
+                    if(!clear(text))text.X=x-6-len;
+                    if(!clear(text))return false;
+                    occupied.push_back(text);
+                    columns.insert(int(x*4/w));names.push_back(name);
+                    return true;
+                },style);
+            CHECK(!names.empty() && names.front().find(L"WILLIAMSON")!=wstring::npos);
+            CHECK(names.size()<=size_t(style.limit));
+            if(style.limit==quiet.limit){
+                CHECK(columns.size()==4 && names.size()>9);
+                quietNames=names;
+            }else{
+                CHECK(names.size()<quietNames.size());
+                CHECK(std::equal(names.begin(),names.end(),quietNames.begin()));
+            }
+        }
+    }
     Place inland{L"Murrieta",33.55,-117.21};
     CHECK(map.prepare(inland,25,400,false) && has(map.lookouts,L"MARGARITA LOOKOUT TOWER"));
     CHECK(has(map.airports,L"KRIV") && has(map.summits,L"SAN JACINTO PEAK"));
@@ -3826,7 +4004,7 @@ static int testLocks(){
     return 0;
 }
 static int testGrid(){
-    Config c;
+    Config c;c.setReading(Satellites,true); // Exercise all six large views.
     // Large-to-small, small-to-small and large-to-large gaps must match
     // across column boundaries, including after a flip or corner change.
     for(int columns=1;columns<=maxGrid;++columns)for(int corner=0;corner<4;++corner)for(bool flip:{false,true}){
@@ -4049,6 +4227,7 @@ static int testGrid(){
 int main(int argc,char** argv){
     Gdiplus::GdiplusStartupInput in;ULONG_PTR token;
     CHECK(Gdiplus::GdiplusStartup(&token,&in,nullptr)==Gdiplus::Ok);
+    CHECK(testRegionalFeeds()==0);
     CHECK(testMapSearch()==0);
     CHECK(testMapWindow()==0);
     CHECK(testReadingWindow()==0);
@@ -4085,12 +4264,19 @@ int main(int argc,char** argv){
     std::cout<<"Launch filtering, countdowns, alerts, drive rotation and network digits passed."<<std::endl;
     Config c;
     CHECK(c.launches && !c.spaceXOnly && c.launchRadius==500 && c.hideEmptyLaunches);
-    for(int i=0;i<Count;i++)CHECK(c.on(Metric(i)));
+    for(int i=0;i<Count;i++)CHECK(c.on(Metric(i))==(i!=Satellites));
     CHECK(!c.tones);
     c.launches=true;c.spaceXOnly=true;c.launchRadius=750;c.hideEmptyLaunches=false;
-    CHECK(320*c.scale/100==400 && c.color==orange && c.place.name==L"Tokyo" && c.on(Weather));
+    CHECK(320*c.scale/100==400 && c.color==orange && c.place.name==L"Los Angeles" && c.on(Weather));
+    CHECK(c.place.region==L", California, US" && c.fahrenheit);
+    CHECK(distanceMiles(c.place.lat,c.place.lon,34.0522,-118.2437)<.1);
     CHECK(c.switchSeconds==20);
     auto path=settingsPath(false)+format(L".test-%lu",GetCurrentProcessId());
+    for(auto value:{24*60,48*60,72*60}){
+        Config age,restored;age.windowMinutes=value;
+        CHECK(saveConfig(path,age) && loadConfig(path,restored));
+        CHECK(restored.windowMinutes==value && restored.reportAge()==60ull*value);
+    }
     {
         constexpr Mode legacy[]{AllMode,SystemMode,SpaceMode,AllMode,EnvironmentMode,TrafficMode,
             TrafficMode,RadioMode,TrafficMode,EnvironmentMode,SpaceMode,NetworkMode,HardwareMode,AllMode,TimeMode};
@@ -4239,7 +4425,7 @@ int main(int argc,char** argv){
         CHECK(f);
         fputs(R"({"readings":8127})",f);
         fclose(f);
-        CHECK(loadConfig(path,restored) && restored.mask==(defaults & ~bit(Battery)));
+        CHECK(loadConfig(path,restored) && restored.mask==((defaults | bit(Satellites)) & ~bit(Battery)));
         f=_wfopen(path.c_str(),L"wb");
         CHECK(f);
         fputs(R"({"readings":1})",f);
@@ -4365,6 +4551,7 @@ int main(int argc,char** argv){
     CHECK(good.error.empty()&&good.weather.sky==L"CLOUDY");
     auto w=good.weather;
     Sample input{};
+    c.fahrenheit=false;
     applyWeather(input,w,c,w.fetched);
     CHECK(input.weatherCode==3);
     CHECK(input[Weather].digits==L"-4" && input[Weather].note.find(L"63%")!=wstring::npos);
@@ -4593,14 +4780,14 @@ int main(int argc,char** argv){
                  <<" moving. Moving reports with speed/type/length: "<<speeds<<"/"<<types<<"/"<<lengths<<std::endl;
     }
     if(argc>1 && std::string(argv[1])=="--aircraft"){
-        auto live=fetchAircraft(Config{}.place);
+        auto live=fetchAircraft(Place{L"Tokyo",35.6895,139.6917});
         CHECK(live.ok && live.planes.size()<=FlightGrid::limit);
         std::cout<<"Tokyo aircraft endpoint returned "<<live.planes.size()<<" qualifying flights."<<std::endl;
     }
     if(argc>1 && std::string(argv[1])=="--weather"){
         auto cities=searchPlaces(L"Tokyo");
         CHECK(!cities.matches.empty()&&cities.matches.front().valid());
-        auto live=forecast(c.place);
+        auto live=forecast(cities.matches.front());
         CHECK(live.error.empty()&&live.weather.fetched>0&&live.weather.days.size()==7);
         std::cout<<"Tokyo lookup, current conditions and seven-day forecast passed."<<std::endl;
     }

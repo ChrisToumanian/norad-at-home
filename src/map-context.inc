@@ -66,6 +66,10 @@ struct Context {
     const MapInk ink=inks(map);
     const uint32_t landColor=map.scope?0xff030308:0xff050c12;
     std::map<int,ReliefTile> relief;
+    // Keep a local high point in each part of the patch. Otherwise a
+    // single high range can evict every lower ridge before labeling.
+    static constexpr size_t wallLimit=96;
+    std::array<MapLayer::Landmark,24> ridges{};
     GraphicsPath trunk,roads,localRail,mainRail,lanes,corridors;
     Context(const Projection& p,int x,int y,int range,bool full,MapLayer& layer):
         project(p),halfWidth(x),halfHeight(y),miles(range),wall(full),map(layer){}
@@ -75,16 +79,40 @@ struct Context {
             if(!(map.transport&layer))return;
         }
         auto& list=type=='a'?map.airports:type=='l'?map.lookouts:map.summits;
-        size_t limit=wall?96:24;
-        if(list.size()>=limit && priority<=list.back().priority)return;
+        const size_t limit=wall?wallLimit:24;
+        bool keepRidges=wall && type=='p';
+        if(!keepRidges && list.size()>=limit && priority<=list.back().priority)return;
         auto pt=project(lat,lon);
         if(std::abs(pt.X)>halfWidth-3 || std::abs(pt.Y)>halfHeight-3)return;
-        auto label=fromBytes(name);
-        CharUpperBuffW(label.data(),DWORD(label.size()));
-        auto where=std::upper_bound(list.begin(),list.end(),priority,
+        MapLayer::Landmark site{pt.X,pt.Y,priority,{}};
+        auto readName=[&](){
+            site.name=fromBytes(name);
+            CharUpperBuffW(site.name.data(),DWORD(site.name.size()));
+        };
+        if(keepRidges){
+            int col=int(3*(1+pt.X/halfWidth)),row=int(2*(1+pt.Y/halfHeight));
+            auto& top=ridges[row*6+col];
+            if(top.name.empty() || priority>top.priority){
+                readName();
+                std::swap(site,top);
+                if(site.name.empty())return;
+            }
+        }
+        if(list.size()>=limit && site.priority<=list.back().priority)return;
+        if(site.name.empty())readName();
+        auto where=std::upper_bound(list.begin(),list.end(),site.priority,
             [](int rank,const auto& s){return rank>s.priority;});
-        list.insert(where,{pt.X,pt.Y,priority,std::move(label)});
+        list.insert(where,std::move(site));
         if(list.size()>limit)list.pop_back();
+    }
+    void finishSummits(){
+        if(!wall)return;
+        auto& sites=map.summits;
+        size_t n=std::count_if(ridges.begin(),ridges.end(),[](auto& p){return !p.name.empty();});
+        if(!n)return;
+        if(sites.size()>wallLimit-n)sites.resize(wallLimit-n);
+        for(auto& p:ridges)if(!p.name.empty())sites.push_back(std::move(p));
+        std::stable_sort(sites.begin(),sites.end(),[](auto& a,auto& b){return a.priority>b.priority;});
     }
     void local(const Place& p){
         if(miles>450)return;

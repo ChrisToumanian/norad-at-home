@@ -31,6 +31,7 @@ struct MapWindow {
     bool open(HWND host,const Config& prefs,const RECT& work);
     bool rememberSize(Config& config) const;
     void close();
+    void rememberReports(const Model& model,const Config& config,Tick utc);
     void submit(const Model& model,const Config& active);
     void refresh();
     using Deadlines=std::array<Tick,ReadingEnd>;
@@ -52,7 +53,18 @@ private:
         bool movingOnly=false;
         std::shared_ptr<search::Atlas> atlas;
         std::future<std::shared_ptr<search::Atlas>> building;
-        std::future<search::Reply> online;
+        std::future<search::Reply> online,cityWork;
+        // Independent workers let a ship lookup and a city lookup finish
+        // in either order. Only the current text can populate the list.
+        wstring cityText,sentCity,cachedCity;
+        Language sentLanguage=Language::English,cachedLanguage=Language::English;
+        search::Results cities;
+        Tick nextCity=0;
+        bool wantCity=false,pendingEnter=false;
+        bool busy()const{
+            return wantCity || wantOnline || building.valid() || needReports ||
+                   (online.valid() && request==serial);
+        }
         Metric provider=Count;
         bool parks=false;
         Place origin;
@@ -100,9 +112,9 @@ private:
         void present(HDC dc,const RECT& plot);
     } pan;
     POINT pointer{-1,-1},dragStart{},dragDelta{};
-    Place home,location;
+    Place home,location,newsTown;
     RECT slider{},ageSlider{},homeButton{};
-    int minutes=60;
+    int minutes=defaultReportMinutes;
     bool mapPressed=false,panning=false,sliding=false;
     int density=defaultDensity;
     void moveSlider(int x);
@@ -117,6 +129,7 @@ private:
     const Config* prefs=nullptr;
     HFONT normal=nullptr,bold=nullptr,icons=nullptr;
     int dpi=96,width=0,height=0,side=0,top=0,first=0,last=0;
+    wstring pressedLink;
     int offset=0,limit=0,hover=-1,pressed=-1,cursor=-1,wheel=0;
     int rightPressed=-1;
     struct Entry { int command; wstring title,shortcut; bool checked; };

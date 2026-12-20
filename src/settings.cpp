@@ -419,7 +419,10 @@ void Settings::buildReadings(int top,int bottom){
         y+=px(36);
     };
     auto instruments=[&](Group group){
-        for(auto& spec:channels)if(spec.group==group)instrument(spec);
+        for(auto& spec:channels)if(spec.group==group && !mapOnly(spec.id)){
+            instrument(spec);
+            if(spec.id==Road){instrument(channel(Roads));instrument(channel(RoadCameras));}
+        }
     };
     // Categories are bookmarks into a single list. Nothing is filtered out.
     section();
@@ -497,6 +500,8 @@ void Settings::buildReadings(int top,int bottom){
     instrument(channel(PcPower));
     instrument(channel(EnergyUse));
     for(auto& spec:channels)if(spec.group==InfrastructureGroup && spec.id!=PcPower && spec.id!=EnergyUse)instrument(spec);
+    section();
+    instruments(NewsGroup);
     SCROLLINFO range{};range.cbSize=sizeof(range);
     range.fMask=SIF_RANGE|SIF_PAGE|SIF_POS;range.nPage=height;
     range.nMax=std::max(y,categoryOffsets.back()+height)-1;
@@ -794,11 +799,11 @@ void Settings::action(int id,int code){
     auto reading=row?Metric(id-InspectStart):switchReading(id);
     if(code==BN_CLICKED && reading!=Count){
         bool enabled=cfg->readingOn(reading);
-        if(row && enabled){
+        if(row && enabled && !mapOnly(reading)){
             Grid grid{0,cfg->columns,cfg->rows};
             for(auto& screen:displays)if(screen.id==cfg->monitor){grid=fitGrid(screen,*cfg);break;}
             lockLimit=!cfg->toggleLock(reading,grid.capacity(),grid.columns*grid.lanes());
-        }else cfg->setReading(reading,!enabled);
+        }else if(!row || !enabled)cfg->setReading(reading,!enabled);
         sync();
         SendMessageW(owner,changedMsg,0,0);
         if(owner && cfg->readingOn(reading))PostMessageW(owner,previewMsg,reading,0);

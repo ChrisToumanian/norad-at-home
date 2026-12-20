@@ -35,6 +35,7 @@
             if(key==L"VERT SPEED")return wstring(L"Vertical speed");
             if(key==L"PEAK AQI")return wstring(L"Peak AQI");
             if(key==L"US AQI" || key==L"MMSI" || key==L"NORAD" || key.size()<4)return label;
+            if(id>=RoadCameras && key.find_first_of(L"abcdefghijklmnopqrstuvwxyz")!=wstring::npos)return label;
             if(!label.empty())CharLowerBuffW(label.data()+1,DWORD(label.size()-1));
             return label;
         };
@@ -44,6 +45,8 @@
         text(c.tr(id==Count?(c.alertsOnly?L"Alerts only":L"Regional map"):readingName(id)),heading,body,x,14,w-x);
         auto name=active?active->item.name:view.manual.namedPin.valid()?view.manual.namedPin.name:c.place.name;
         auto description=active?active->item.description(c):wstring{};
+        if(active && newsReading(id))description=(active->item.utc+c.reportAge()<view.utc?
+            L"Earlier · ≈ ":L"≈ ")+description;
         if(!active){
             description=view.visible?std::to_wstring(view.visible)+L"  "+c.tr(L"In view"):wstring(c.tr(c.alertsOnly?L"No matching alerts":L"No reports"));
             if((id==Cables && !view.cables.empty()) || (id==Radar && (!view.radar.empty() || view.clouds)))
@@ -68,7 +71,7 @@
             g.DrawString(value.c_str(),-1,&font,area,&fmt,&brush);
             y+=std::min(maxHeight,bounds.Height)+5;
         };
-        paragraph(name,nameFont,ink,52);
+        paragraph(name,nameFont,ink,newsReading(id)?std::clamp(h*.21f,52.f,120.f):52.f);
         if(!description.empty() && description!=name && description.size()<=44)
             paragraph(description,normal,muted,42);
         y+=9;
@@ -91,12 +94,26 @@
             if(note && !note->text.empty())
                 fields.insert(fields.begin(),{note->title,note->text,L""});
             const auto& item=active->item;
-            if(datedReport(id) && item.utc)
+            if((datedReport(id) || active->projecting()) && item.utc)
                 fields.insert(fields.begin(),{L"Last reported",L"",L"",item.utc,true});
+            if(active->projecting()){
+                const auto limit=Tick(FullMapView::Target::AirMotion::horizon);
+                fields.insert(fields.begin(),{L"Position",view.utc>=item.utc+limit?
+                    L"Estimate paused":L"Estimated",L""});
+            }
             if(id==Marine && item.shipSource!=ShipSource::Aishub)
                 append({L"Source",shipCredit(item.shipSource),L""});
             for(const auto& field:item.fields)append(field);
             for(const auto& field:item.extraFields)append(field);
+            if(newsReading(id)){
+                auto priority=[](const FieldValue& f){
+                    if(f.title==L"Alert reason")return 0;
+                    if(f.title==L"FairGazette · automated summary" || f.title==L"Feed excerpt")return 1;
+                    if(f.title==L"UPDATED" || f.title==L"OUTLETS")return 2;
+                    return 3;
+                };
+                std::stable_sort(fields.begin(),fields.end(),[&](auto& a,auto& b){return priority(a)<priority(b);});
+            }
             if(description.size()>44 && description!=name)
                 append({L"Description",description,L""});
             for(const auto& field:manual.registry)append(field);
@@ -107,9 +124,17 @@
             wstring key,value;
             float top,height,keyHeight;
             Metric icon=Count;
+            wstring url{};
         };
         vector<Row> rows;
         float total=0;
+        // Keep the primary action close to the title. Long source lists
+        // go after the actual report, inside the same scrollable area.
+        auto action=[&](const ReportLink& link){
+            rows.push_back({{},L"↗  "+link.title,total,28,0,Count,link.url});total+=28;
+        };
+        size_t actions=active?std::min<size_t>(newsReading(id)?2:1,active->item.sources.size()):0;
+        for(size_t i=0;i<actions;++i)action(active->item.sources[i]);
         if(!active && manual.namedPin.valid())fields=manual.registry;
         if(!active && !air && fields.empty()){
             std::array<unsigned,ReadingEnd> counts{};
@@ -142,6 +167,7 @@
             rows.push_back({std::move(key),std::move(value),total,height,keyHeight});
             total+=height;
         }
+        if(active)for(size_t i=actions;i<active->item.sources.size();++i)action(active->item.sources[i]);
         if((active || catalogOnly || manual.namedPin.valid()) && !manual.attribution.empty()){
             rows.push_back({{},manual.attribution,total,27,0});total+=27;
         }
@@ -164,6 +190,10 @@
                 symbol(row.icon,11,mid,-1,muted,.92f);
                 text(row.key,normal,body,26,mid,usable-53);
                 text(row.value,normal,ink,pad+usable-33,mid,33,true);
+            }else if(!row.url.empty()){
+                text(row.value,normal,Color(153,211,231),pad,mid,usable);
+                if(picks)picks->links.push_back({RECT{left,view.top+int(std::max(top,begin)*pixel),
+                    left+int((pad+usable)*pixel),view.top+int(std::min(bottom,top+row.height)*pixel)},row.url});
             }else if(row.key.empty()){
                 text(row.value,small,muted,pad,mid,usable);
             }else if(row.keyHeight){

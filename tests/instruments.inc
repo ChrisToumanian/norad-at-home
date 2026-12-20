@@ -462,15 +462,16 @@ static int testInstruments(){
     Config c;c.place={L"Los Angeles",34.052,-118.243};
     Tick time=unixBase+1797433951;
     Config initial;
-    CHECK(initial.place.name==L"Tokyo" && !initial.fahrenheit && !initial.tones && initial.priority);
+    CHECK(initial.place.name==L"Los Angeles" && initial.fahrenheit && !initial.tones && initial.priority);
     CHECK(initial.mode==AllMode && !initial.fullMap && initial.skin==Skin::Default);
-    CHECK(initial.mask==(1u<<Count)-1 && initial.launches && initial.graph && initial.meter && initial.nowPlaying);
+    CHECK(initial.mask==(((1u<<Count)-1) & ~bit(Satellites)) && initial.launches && initial.graph && initial.meter && initial.nowPlaying);
     CHECK(wstring(modes[AllMode])==L"Default");
-    CHECK(initial.enabled.count()==std::size(channels)-26);
+    CHECK(initial.enabled.count()==std::size(channels)-29);
     for(auto id:{Broadcast,Aprs,PollutionMap,Metar,HamPass,Antipode,Towers,Position,
                  Fires,Lightning,Radar,GpsWeek,Locator,Repeater,HF,Ocean,Plants,Radiation,Water,
-                 Sidereal,TrainsSky,Cables,RadioWx,Stations,Rail,Parks})CHECK(!initial.on(id));
-    for(auto id:{Spectrum,Latency,LocalAI,TopApps,Ups,BatteryLife})CHECK(initial.on(id));
+                 Sidereal,TrainsSky,Cables,RadioWx,Stations,Rail,Parks,Road,RoadCameras,Economies})CHECK(!initial.on(id));
+    for(auto id:{Spectrum,Latency,LocalAI,TopApps,Ups,BatteryLife,Roads,Chokepoints,AirEmergency,
+                 Disasters,NaturalEvents,WorldNews,LocalNews,ConflictNews,CyberNews,GoogleNews})CHECK(initial.on(id));
     CHECK(!c.on(Radar)&&c.on(Moon)&&c.on(Health));
     c.setReading(Radar,true);c.setReading(Lightning,true);
     CHECK(c.on(Radar) && c.on(Lightning));
@@ -487,13 +488,14 @@ static int testInstruments(){
         {Cpu,Ram,Gpu,Disk,SystemInfo,Processes,Audio,Idle,Battery},
         {Temperatures,Fans,Vram,DiskIO,Health,Latency,Connectivity,TopApps,Spectrum,LocalAI},
         {Rx,Tx,Adapter,Outages,Cables},
-        {Aircraft,Marine,FlightRestrictions,Rail,Road,TotalPlanes},
+        {Aircraft,Marine,FlightRestrictions,Rail,Road,Roads,TotalPlanes,RoadCameras,Chokepoints,AirEmergency},
         {Repeater,Broadcast,RadioWx,HF,Aprs,Towers,HamPass},
         {Satellites,SpaceWx,Iss,Moon,Sun,Planets,Asteroids,Meteors,TrainsSky,Daylight,Reentry,Voyager,Dsn,Juno,CrewStations,StarChart,Orbitals,TotalSats},
-        {Weather,Weekly,Quakes,Fires,Wildfires,Lightning,AirQuality,Radar,Volcano,Ocean,Tides,Alerts,Radiation,Parks,PollutionMap,TotalQuakes,Snow,Pressure,Stations,Metar},
+        {Weather,Weekly,Quakes,Fires,Wildfires,Lightning,AirQuality,Radar,Volcano,Ocean,Tides,Alerts,Radiation,Parks,PollutionMap,TotalQuakes,Snow,Pressure,Stations,Metar,Disasters,NaturalEvents},
         {Clock,LocalDate,Uptime,Zulu,Julian,GpsWeek,Sidereal,Locator,Declination,Position,Antipode,WorldTime,EventLog},
         {CpuWatts,GpuWatts,BatteryLife,Ups,PowerGrid,Renewables,PcPower,EnergyUse,
-            GenerationMix,GridCapacity,GridForecast,Plants,SolarPotential,Water}
+            GenerationMix,GridCapacity,GridForecast,Plants,SolarPotential,Water,Economies},
+        {WorldNews,LocalNews,ConflictNews,CyberNews,GoogleNews}
     };
     CHECK(categories.size()==ModeCount);
     Config all;all.setAllReadings(true);CHECK(all.on(Towers));
@@ -511,7 +513,7 @@ static int testInstruments(){
         for(int j=0;j<EndMetric;j++)if(j!=Count)
             CHECK(selected.on(Metric(j))==(i==AllMode?initial.on(Metric(j)):std::count(group.begin(),group.end(),Metric(j))==1));
         CHECK(selected.timeEnabled()==(i==AllMode||i==TimeMode));
-        CHECK(selected.launches==(i==AllMode||i==SpaceMode) && selected.launches==selected.satelliteMap);
+        CHECK(selected.launches==(i==AllMode||i==SpaceMode) && selected.satelliteMap==(i==SpaceMode));
         CHECK(selected.nowPlaying==(i==AllMode||i==SystemMode));
         CHECK(selected.graph==selected.nowPlaying && selected.meter==selected.nowPlaying);
         CHECK(selected.publicIp==(i==AllMode||i==NetworkMode));
@@ -834,11 +836,14 @@ $$EOE)";
         CHECK(!restart.wh[3].month && !restart.wh[2].day);
         restart.path.clear();CHECK(DeleteFileW(path.c_str()));
     }
+    auto aprsUnits=c;aprsUnits.fahrenheit=false;
     auto aprs=aprsPositions("# comment\nTEST1>APRS:!3403.10N/11814.84W>270/023\n"
         "TEST2>APRS:@161514z3403.00N/11713.00W_090/008g010t068\n"
-        "TEST3>APRS:=9960.00N/11814.84W>\nTEST4>APRS:!bad\n",c,time);
+        "TEST3>APRS:=9960.00N/11814.84W>\nTEST4>APRS:!bad\n",aprsUnits,time);
     CHECK(aprs.points.size()==2 && aprs.points.front().subtitle==L"MOBILE" && aprs.points.back().fields.size()==3);
     CHECK(aprs.points.back().fields.back().value==L"20");
+    auto aprsDefault=aprsPositions("TEST2>APRS:@161514z3403.00N/11713.00W_090/008g010t068\n",c,time);
+    CHECK(aprsDefault.points.size()==1 && aprsDefault.points.front().fields.size()==3 && aprsDefault.points.front().fields.back().value==L"68");
     CHECK(columns("a,\"b,c\",7\r").at(1)=="b,c");
     for(auto id:{Repeater,RadioWx}){
         auto group=stationViews(id,c,time);

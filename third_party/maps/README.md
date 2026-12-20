@@ -5,10 +5,10 @@ The Windows resource compiler embeds `world.bin`, `context.bin`, `borders.bin` a
 ## Data and credits
 
 - [GeoNames](https://www.geonames.org/) provides the [cities15000 data](https://download.geonames.org/export/dump/cities15000.zip) under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). The HUD uses 34,294 place names from this snapshot. We uppercased the primary names, ranked places by population and administrative role, rounded coordinates and grouped the results into tiles. The adapted place data retains this attribution and license. GeoNames provides the data as is, without guarantees of accuracy or completeness.
-- [Natural Earth 1:10m land](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/) supplies [public domain](https://www.naturalearthdata.com/about/terms-of-use/) coastline geometry. The generator dissolves internal polygon seams, simplifies shorelines at two resolutions and clips land to each tile. It retains fine vertices down to a tolerance of 0.00025 degrees and uses 0.027 degrees for wide views. These tolerances describe simplification, not survey accuracy. In Windowed Map, **Waterways** can replace the bundled shoreline with [OpenFreeMap](https://openfreemap.org/) ocean polygons at radii up to 25 miles (© [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)).
+- [Natural Earth 1:10m land](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/) supplies [public domain](https://www.naturalearthdata.com/about/terms-of-use/) coastline geometry. The generator dissolves internal polygon seams, simplifies shorelines at two resolutions and clips land to each tile. It retains fine vertices down to a tolerance of 0.00025 degrees and uses 0.027 degrees for wide views. These tolerances describe simplification, not survey accuracy. In Windowed Map, **Waterways** can replace the bundled shoreline with [OpenFreeMap](https://openfreemap.org/) ocean polygons at radii up to 30 miles (© [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)).
 - The [Natural Earth roads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/), [shaded relief](https://www.naturalearthdata.com/downloads/10m-raster-data/10m-shaded-relief/) and [elevation points](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-physical-labels/) are public domain. The context layer keeps a selection of main roads, four levels of hillshade and named mountains. Roads are generalized and coverage varies by region.
 - [Natural Earth 1:10m cultural vectors](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/) supply generalized country and first-level administrative boundaries, names and label positions. We simplify and tile these public domain layers for display. The boundaries reflect the source snapshot and are approximate.
-- The [station catalog](../stations/README.md) supplies [OurAirports](https://ourairports.com/data/) airport codes, plus US peaks and fire lookouts from GeoNames under CC BY 4.0. Airport labels favor longer runways and summit labels favor higher elevations. Some lookout sites are historical.
+- The [station catalog](../stations/README.md) supplies [OurAirports](https://ourairports.com/data/) airport codes, plus US peaks and fire lookouts from GeoNames under CC BY 4.0. Airport labels favor longer runways. Summit labels favor high peaks across separate ridges. The window adjusts their number and brightness for the available space and active reports. Some lookout sites are historical.
 
 ## Physical names
 
@@ -28,7 +28,7 @@ These overlays are simplified snapshots for orientation. Coverage varies by regi
 | Map switch | Drawing | Data |
 | --- | --- | --- |
 | Trains | Dashed lavender rail lines | [Natural Earth railroads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/railroads/) with additional North American lines |
-| Highway traffic | Amber roads | [Natural Earth roads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/), including secondary highways beyond the original main roads in `context.bin` |
+| Roads | Amber roads | [Natural Earth roads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/), including secondary highways beyond the original main roads in `context.bin` |
 | Marine traffic | Dashed international connections | [Eurostat SeaRoute](#international-shipping-routes) |
 | Marine traffic | Solid teal lane and fairway outlines | [US Coast Guard shipping lanes and regulations via NOAA](https://gis.charttools.noaa.gov/arcgis/rest/services/NavigationChartData/MarineTransportation/MapServer/0). Only traffic lanes and shipping fairways, lanes and zones are included. |
 
@@ -91,6 +91,7 @@ Download [ne_10m_land.zip](https://naturalearth.s3.amazonaws.com/10m_physical/ne
 python -m venv build/map-tools
 .\build\map-tools\Scripts\python.exe -m pip install shapely==2.1.2
 .\build\map-tools\Scripts\python.exe tools/build_atlas.py build/map-inputs
+.\build\map-tools\Scripts\python.exe tools/build_news_places.py build/map-inputs/cities15000.zip
 .\build.ps1 -Test
 ```
 
@@ -107,6 +108,10 @@ To rebuild the borders, save these four ZIPs in `build/map-inputs` without extra
 .\build\map-tools\Scripts\python.exe -m pip install pyshp==2.3.1
 .\build\map-tools\Scripts\python.exe tools/build_borders.py build/map-inputs
 ```
+
+At 30 miles or closer, `towns.bin` adds 194,982 settlements from [GeoNames](https://www.geonames.org/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The compact index groups names by tile, country and US state. Positions are rounded to the atlas grid and names are uppercased. It omits places already in the larger-city file, neighborhoods, abandoned places and historic sites. The same labels support local news matching. To rebuild, run `python tools/build_towns.py cities500.zip cities15000.zip` with the [GeoNames downloads](https://download.geonames.org/export/dump/).
+
+The supplemental `news-places.bin` uses the same [GeoNames](https://www.geonames.org/) city archive under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It adds country codes, US state abbreviations, a shared-name flag and selected native spellings to support offline city matching.
 
 GeoNames updates its archive periodically. The SHA-256 values of the input archives for this snapshot are listed below.
 

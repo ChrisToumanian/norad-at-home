@@ -522,6 +522,8 @@ int render(){
     config.selectMode(TrafficMode);s.build();s.scrollReadings(s.categoryOffsets.at(3));
     ok&=capture(s,L"docs/traffic-mode.png");
     config=original;
+    // The weather examples in the README use Tokyo regardless of install defaults.
+    config.place={L"Tokyo",35.6895,139.6917};config.fahrenheit=false;
     auto report=forecast(config.place);
     if(!report.error.empty())return 2;
     GetLocalTime(&s.forecastTime);
