@@ -96,7 +96,7 @@
         }else if(id==GpsWeek && !v.fields.empty()){
             label(config.tr(text)+L"   "+v.legend,131,242,l.right()-134,12,mint,true,L"Bahnschrift",true);
             label(config.tr(v.fields.front().title)+L"   "+v.fields.front().text(config),131,261,l.right()-134,13,hot,true,L"Consolas",true);
-        }else if(id==PcPower || id==PlugPower){
+        }else if(id==PcPower){
             label(config.tr(v.caption),131,242,85,12,mint,false,L"Bahnschrift",true);
             label(config.tr(v.legend),131,261,85,12,hot,false,L"Bahnschrift",true);
             graph(v,219,237,l.right()-222,32);
@@ -720,7 +720,7 @@
         // The weather layer fills the entire plot, including the usual sidebar.
         // Cache the sampled field and coastline together at display resolution.
         bool mapped=map.prepare(config.place,AirField::span/2,std::max(480,surface.size),false,
-                                int(moreX),v.airField,0,0,false,terminal());
+                                int(moreX),v.airField,0,0,false,terminal(),isScope(),0,config.skin);
         if(mapped){
             Bitmap patch(map.width,map.height,map.width*4,PixelFormat32bppPARGB,
                          reinterpret_cast<BYTE*>(map.pixels.data()));

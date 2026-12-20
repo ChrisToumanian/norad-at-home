@@ -9,6 +9,13 @@ Open norad-at-home.exe. New installations open on Map. Drag to pan,
 scroll to zoom and click a marker for details. Click the city to go home.
 Choose Readings to browse all categories. Resize the window or increase
 Density to fit more panels. The switches are shared across views.
+Press Ctrl+F on Map to search places and enabled readings. Updated within
+filters dated reports on the map and starts at one hour. Search can find
+reports up to 48 hours old. APRS always has a 15-minute limit.
+
+Use Mode for Event priority, Sound effects and Clear all. When no readings
+are on, Clear all becomes Turn all on. Mode > Default restores the original
+reading selection and clears reading locks. It keeps your location and skin.
 Open File > Settings to change language, location and startup behavior.
 
 DESKTOP WIDGET
@@ -30,8 +37,8 @@ Screen saver. Choose (None) or another screen saver before moving or
 deleting this folder. Windows manages sign-in and the idle timer.
 
 FULL SIZE MAP
-Turn on Full size map in Settings > Widget. It stays on in the widget
-and the screen saver. The bars above it can still rotate.
+Full size map starts off. Turn it on in Settings > Widget for both the
+widget and the screen saver. The bars above it can still rotate.
 The tour starts near your city and widens as it changes categories.
 Set Per reading to 1-64 to choose how many contacts to highlight, nearest
 first. The default is eight. Extra markers stay visible.
@@ -41,7 +48,7 @@ a globe with ground tracks that stop at the horizon.
 After the regional readings, the tour shows Orbitals, Juno dashboard
 and Planets, then starts again locally. Switch them on or off under
 Settings > Readings > Space. Unavailable views are skipped.
-Settings > Aircraft > Government aircraft only filters both maps by
+Settings > Readings > Traffic > Government aircraft only filters both maps by
 recognized agency callsigns, operators and military flags. It starts off.
 One or two objects get ten seconds in total before the next zoom.
 Aircraft and boats move when featured. An estimated start uses a recent

@@ -23,20 +23,30 @@ struct MapKey {
                longitude==other.longitude && latitude==other.latitude;
     }
 };
+struct LastFix {
+    Metric type;
+    std::shared_ptr<const Contact> item;
+};
+using RecentFixes=std::shared_ptr<const vector<LastFix>>;
 struct ManualMap {
+    RecentFixes recent{};
     static constexpr double homeRadius=50;
     double miles=homeRadius;
     float dpi=1;
     Metric layer=Count;
     Place startingCity; // Stays at its geographic position while the camera moves.
     MapKey selected;
+    Place namedPin;
+    wstring catalogShip{}; // A known vessel can have no reported position.
+    // A remote hit can arrive before the regular area feed has caught up.
+    std::shared_ptr<const Contact> searchReport;
     int scroll=0;
     vector<FieldValue> registry{};
     wstring attribution{};
     // A new selection starts at the top. Refreshes of the same report
     // leave the reader's place alone, including when registry data arrives.
     void setSelection(MapKey next={}){
-        selected=std::move(next);
+        selected=std::move(next);namedPin={};searchReport.reset();catalogShip.clear();
         scroll=0;registry.clear();attribution.clear();
     }
     // Keep the farthest corner short of the antipode on ultrawide screens.
@@ -57,6 +67,8 @@ struct MapPicks {
         void highlight(HDC dc,float x,float y,float size,bool scope) const;
     };
     vector<Mark> marks;
+    MapKey selected;
+    MapSubject subject;
     // Clean rows beneath the stationary map legend, plus a bounded atlas
     // beyond the visible crop. Only the manual map needs a drag preview.
     struct Neighbor {float x,y,heading; Metric type; bool responder=false,unmeasuredFire=false; Glyph glyph=Glyph::Generic;};
@@ -191,7 +203,7 @@ struct FullMapView {
     bool selectContact(Tick now);
     bool beginLayer(Metric id,Tick now);
     void zoomTo(double goal,Tick now);
-    void collect(const Model& model,const Config& c,Tick utc,Tick now);
+    void collect(const Model& model,const Config& c,Tick utc,Tick now,bool forSearch=false);
     void resize(int w,int h,int stripCount,int cell=0,bool multipleRows=false);
     void advance(Tick now);
     double extent(const Target& t) const;

@@ -284,13 +284,13 @@ void spectrum(Instrument& v){
         v.headline=hud::format(L"%.0f",hz);v.unit=L"Hz";v.add(L"PEAK",hud::format(L"%.1f",20*log10(peak)),L"dBFS");
     }else v.headline=L"IDLE";
 }
-string localRequest(int port,const wchar_t* path,const wchar_t* host=L"127.0.0.1"){
-    // Only loopback or the user's validated private IPv4. No proxy, redirects or authentication.
+string localRequest(int port,const wchar_t* path){
+    // Local inference APIs are loopback-only. No proxy, redirects or authentication.
     struct Http {HINTERNET h;~Http(){if(h)WinHttpCloseHandle(h);}};
     Http session{WinHttpOpen(L"norad-at-home",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0)};
     if(!session.h)return {};
     WinHttpSetTimeouts(session.h,250,350,350,500);
-    Http conn{WinHttpConnect(session.h,host,INTERNET_PORT(port),0)};
+    Http conn{WinHttpConnect(session.h,L"127.0.0.1",INTERNET_PORT(port),0)};
     if(!conn.h)return {};
     Http req{WinHttpOpenRequest(conn.h,L"GET",path,nullptr,nullptr,nullptr,0)};
     DWORD off=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION;
@@ -385,9 +385,7 @@ struct LocalReader::Impl {
     std::array<Tick,EndMetric> due{};
     std::map<Metric,vector<double>> history;
     EnergyMeter meter;
-    Tick nextPlug=0;
-    wstring plugIp;
-    double wall=NAN,board=NAN;
+    double board=NAN;
     Tick nextPower=0;
     double cpu=NAN,gpu=NAN;
     vector<double> append(Metric id,double n){
@@ -443,10 +441,9 @@ Series LocalReader::read(const Config& c,Tick utc,Metric selected,const ReadingS
         if(utc<a.due[id])return false;
         a.due[id]=utc+channel(id).seconds;return true;
     };
-    bool power=c.on(PcPower)||c.on(EnergyUse)||c.on(PowerCost)||c.on(PlugPower);
-    bool plug=c.on(PlugPower) && validPlug(c.plugIp);
+    bool power=c.on(PcPower)||c.on(EnergyUse);
     Config sensors=c;
-    if(power && !plug && (c.on(PcPower)||c.on(EnergyUse)||(c.on(PowerCost)&&c.energyRate))){
+    if(power){
         sensors.enabled.set(CpuWatts);sensors.enabled.set(GpuWatts);
     }
     auto file=[&](Metric id,const wchar_t* name){
@@ -456,13 +453,6 @@ Series LocalReader::read(const Config& c,Tick utc,Metric selected,const ReadingS
     if((power||c.on(Connectivity)||c.on(CpuWatts)||c.on(GpuWatts)||c.on(DiskIO)||c.on(Vram)) && utc>=a.due[Vram]){
         a.due[Vram]=utc+2;a.sample(out,sensors,utc);
         if(sensors.on(CpuWatts)||sensors.on(GpuWatts)||c.on(Vram))file(Vram,L"power.csv");
-        if(!plug || a.plugIp!=c.plugIp){
-            a.plugIp=c.plugIp;a.wall=NAN;a.nextPlug=0;
-        }
-        if(plug && (!demand || (*demand)[PlugPower]) && (utc>=a.nextPlug || a.nextPlug>utc+60)){
-            a.wall=shellyWatts(localRequest(80,L"/rpc/Switch.GetStatus?id=0",c.plugIp.c_str()));
-            a.nextPlug=utc+(std::isfinite(a.wall)?channel(PlugPower).seconds:60);
-        }
         if(power){
             if(a.meter.path.empty()){
                 auto path=settingsPath(true);
@@ -477,7 +467,7 @@ Series LocalReader::read(const Config& c,Tick utc,Metric selected,const ReadingS
                 }
                 return native;
             };
-            a.meter.update(out,c,utc,watts(CpuWatts,a.cpu),watts(GpuWatts,a.board),a.wall);
+            a.meter.update(out,c,utc,watts(CpuWatts,a.cpu),watts(GpuWatts,a.board));
         }
         if(!c.on(CpuWatts))out.erase(CpuWatts);
         if(!c.on(GpuWatts))out.erase(GpuWatts);

@@ -1,15 +1,17 @@
 #pragma once
 #include "screensaver.hpp"
+#include "map-search.hpp"
 
 namespace hud {
 constexpr UINT mapEvent=WM_APP+31;
-enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, SaveWindow, ToggleGroup };
+enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, ChangeAge, SaveWindow, ToggleGroup, TogglePriority, ToggleSounds, ToggleAll };
 
 // The tray owns the configuration and feeds. This window owns only its
 // navigation, transient focus and the renderer for the current view.
 struct MapWindow {
     HWND window=nullptr;
     WidgetMap map;
+    wstring flightLedger;
     bool readings=false;
     static Grid fitReadings(int w,int h,int dpi,int density,const Config& source);
     Grid readingGrid() const;
@@ -28,6 +30,37 @@ struct MapWindow {
     static wstring sources(Metric id);
     static wstring estimate(const Config& c,Tick deadline,Tick utc);
 private:
+    struct Finder {
+        HWND edit=nullptr,list=nullptr;
+        RECT box{};
+        bool active=false,needReports=false,wantOnline=false,failed=false;
+        int index=0,first=0,visible=0,hover=-1,down=-1;
+        unsigned serial=0,request=0,pendingShip=0;
+        Tick typed=0,nextAir=0,nextSea=0;
+        wstring query;
+        search::Results live,rows,shipCache;
+        Tick shipCacheUntil=0;
+        Place shipOrigin;
+        bool movingOnly=false;
+        std::shared_ptr<search::Atlas> atlas;
+        std::future<std::shared_ptr<search::Atlas>> building;
+        std::future<search::Reply> online;
+        Metric provider=Count;
+        bool parks=false;
+        Place origin;
+        Language language=Language::English;
+    } finder;
+    search::History history;
+    static LRESULT CALLBACK searchControl(HWND,UINT,WPARAM,LPARAM,UINT_PTR,DWORD_PTR);
+    void startSearch();
+    void stopSearch();
+    void typeSearch();
+    void checkSearch();
+    void searchLayout();
+    void showMatches();
+    void chooseMatch(int index);
+    void paintMatches(HDC dc,RECT r);
+    void searchKey(UINT code);
     std::unique_ptr<Surface> cards;
     struct Row { Mode group; Metric id; int y; };
     vector<Row> rows;
@@ -35,11 +68,11 @@ private:
     ReadingSet fetching,waiting;
     Deadlines deadlines{};
     bool clockHover=false;
-    using FactKey=std::pair<Metric,unsigned>;
+    using FactKey=std::pair<Metric,wstring>;
     struct CachedFacts { RegistryFacts facts; Tick until; };
     std::map<FactKey,CachedFacts> facts;
     std::future<RegistryFacts> lookup;
-    FactKey looking{Count,0};
+    FactKey looking{};
     Tick lookupAt=0;
     ReadingSet factBusy,baseBusy;
     void updateFacts(ReadingSet& pending,ReadingSet& queued,Deadlines& times);
@@ -58,7 +91,8 @@ private:
     } pan;
     POINT pointer{-1,-1},dragStart{},dragDelta{};
     Place home,location;
-    RECT slider{},homeButton{};
+    RECT slider{},ageSlider{},homeButton{};
+    int minutes=60;
     bool mapPressed=false,panning=false,sliding=false;
     int density=defaultDensity;
     void moveSlider(int x);

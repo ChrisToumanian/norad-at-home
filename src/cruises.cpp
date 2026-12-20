@@ -66,7 +66,7 @@ MarineFeed cruiseShips(const Place& place,Tick utc,Load get){
     std::set<unsigned> ids;
     bool received=false;
     for(int x=0;x<2;++x)for(int y=0;y<2;++y){
-        auto path=format(L"/v1/vessels/tiles/1/%d/%d?type=60-69&kind=vessel&max_age=15m",x,y);
+        auto path=format(L"/v1/vessels/tiles/1/%d/%d?type=60-69&kind=vessel&max_age=60m&max_age_moving=60m",x,y);
         auto tile=get(host,path);
         if(tile.empty())continue;
         if(cruiseIds(tile,ids))received=true;
@@ -84,7 +84,7 @@ MarineFeed cruiseShips(const Place& place,Tick utc,Load get){
             path+=std::to_wstring(*next);
             group.push_back(*next++);
         }
-        auto body=get(host,path+L"&type=60-69&kind=vessel&max_age=15m");
+        auto body=get(host,path+L"&type=60-69&kind=vessel&max_age=60m&max_age_moving=60m");
         auto part=parseCruiseReports(body,place,utc,group);
         if(!part.ok)break;
         report.ok=true;
@@ -103,10 +103,10 @@ MarineFeed CruiseService::combined(const Place& center,Tick utc,size_t limit) co
     // density. A vessel entering the local box keeps its selection and trail.
     std::map<unsigned,const Vessel*> ships;
     if(global.ok)for(auto& ship:global.mapShips)
-        if(ship.seen+900>=utc)ships[ship.mmsi]=&ship;
+        if(ship.seen+marineLifetime>=utc)ships[ship.mmsi]=&ship;
     auto collect=[&](const vector<Vessel>& list){
         for(auto& ship:list){
-            if(ship.seen && ship.seen+900<utc)continue;
+            if(ship.seen && ship.seen+marineLifetime<utc)continue;
             auto& candidate=ships[ship.mmsi];
             if(!candidate || candidate->seen<=ship.seen)candidate=&ship;
         }

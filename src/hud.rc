@@ -23,8 +23,8 @@ END
 18 RCDATA "third_party/maps/SeaRoute-LICENSE.txt"
 19 RCDATA "third_party/maps/parks.bin"
 1 VERSIONINFO
-FILEVERSION 1,25,0,0
-PRODUCTVERSION 1,25,0,0
+FILEVERSION 1,26,0,0
+PRODUCTVERSION 1,26,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -33,9 +33,9 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "FileDescription", "NORAD@home\0"
-   VALUE "FileVersion", "1.25.0\0"
+   VALUE "FileVersion", "1.26.0\0"
    VALUE "ProductName", "NORAD@home\0"
-   VALUE "ProductVersion", "1.25.0\0"
+   VALUE "ProductVersion", "1.26.0\0"
    VALUE "OriginalFilename", "norad-at-home.exe\0"
   END
  END

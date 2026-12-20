@@ -125,7 +125,7 @@ void decode(string_view data,int x,int y,int n,const Config& c,Index& parks,size
 }
 // PRK1 stores small, independent park layers. Check geographic bounds
 // before decoding any polygon vertices. No web task or API key is involved.
-Instrument nearby(const Config& c){
+Instrument nearby(const Config& c,search::Atlas* catalog=nullptr){
     Instrument result;result.kind=Instrument::Map;
     if(!c.place.valid())return result;
     auto module=GetModuleHandleW(nullptr);
@@ -150,6 +150,17 @@ Instrument nearby(const Config& c){
         auto tile=data.substr(7,length);
         data.remove_prefix(7+length);
         int n=1<<z;
+        if(catalog){
+            // Decode at most one tile at a time. Keep the same ID as the
+            // local renderer so clipped park pieces select the right pin.
+            Index batch;size_t budget=100000;
+            decode(tile,x,y,n,c,batch,budget);
+            for(auto& [id,park]:batch)if(park.score>0){
+                catalog->push_back({{park.name,park.lat,park.lon,park.kind},search::Park,
+                                    search::fold(park.name),0,std::to_wstring(id)});
+            }
+            continue;
+        }
         double lon=360.*(x+.5)/n-180.;
         if(!pole && std::abs(std::remainder(lon-c.place.lon,360.))>lonSpan+182./n)continue;
         auto latitude=[&](double a){return std::atan(std::sinh((1.-2.*a/n)*3.141592653589793))/deg;};
@@ -161,7 +172,7 @@ Instrument nearby(const Config& c){
     for(auto& tile:tiles)decode(tile.layer,tile.x,tile.y,tile.n,c,parks,budget);
     for(auto& [id,park]:parks)if(park.score>0 && !park.boundary->outlines.empty()){
         Contact pt;pt.name=park.name;pt.subtitle=park.kind;pt.lat=park.lat;pt.lon=park.lon;
-        pt.park=std::move(park.boundary);
+        pt.park=std::move(park.boundary);pt.incidentId=std::to_wstring(id);
         pt.fields.push_back({L"TYPE",park.kind,L""});
         pt.more(L"Map ID",std::to_wstring(id));
         result.nearby(c.place,std::move(pt),10,reach,c.extraCapacity());

@@ -30,15 +30,15 @@ template<typename... Args> wstring format(const wchar_t* pattern, Args... args) 
 }
 
 enum Metric { Cpu, Ram, Disk, Rx, Tx, Gpu, Battery, Processes, Audio, Idle, Clock, Uptime, Weather, SystemInfo, Weekly, Aircraft, Satellites, LocalDate, Temperatures, Fans, Adapter, Marine, Count,
-    Repeater, Broadcast, RadioWx, HF, Aprs, Towers, HamPass, SpaceWx, Quakes, Fires, Wildfires, Lightning, AirQuality, Radar, Volcano, Ocean, Tides, Alerts, Radiation, Iss, Moon, Sun, Planets, Asteroids, Meteors, TrainsSky, Daylight, Reentry, Voyager, Dsn, Juno, CrewStations, StarChart, Vram, GpuWatts, CpuWatts, DiskIO, Health, Latency, Connectivity, TopApps, Spectrum, BatteryLife, LocalAI, Ups, TotalQuakes, TotalPlanes, TotalSats, Outages, Cables, PowerGrid, Renewables, Water, Rail, Road, Snow, Pressure, Stations, Metar, Zulu, Julian, GpsWeek, Sidereal, Locator, Declination, Position, Antipode, WorldTime, EventLog, PcPower, EnergyUse, PowerCost, PlugPower, GenerationMix, GridCapacity, GridForecast, Plants, SolarPotential, FlightRestrictions, Parks, PollutionMap, Orbitals, EndMetric,
+    Repeater, Broadcast, RadioWx, HF, Aprs, Towers, HamPass, SpaceWx, Quakes, Fires, Wildfires, Lightning, AirQuality, Radar, Volcano, Ocean, Tides, Alerts, Radiation, Iss, Moon, Sun, Planets, Asteroids, Meteors, TrainsSky, Daylight, Reentry, Voyager, Dsn, Juno, CrewStations, StarChart, Vram, GpuWatts, CpuWatts, DiskIO, Health, Latency, Connectivity, TopApps, Spectrum, BatteryLife, LocalAI, Ups, TotalQuakes, TotalPlanes, TotalSats, Outages, Cables, PowerGrid, Renewables, Water, Rail, Road, Snow, Pressure, Stations, Metar, Zulu, Julian, GpsWeek, Sidereal, Locator, Declination, Position, Antipode, WorldTime, EventLog, PcPower, EnergyUse, GenerationMix, GridCapacity, GridForecast, Plants, SolarPotential, FlightRestrictions, Parks, PollutionMap, Orbitals, EndMetric,
     // Non-sensor rows in Readings. Keep outside the sampled metric arrays.
     LaunchBar, MusicBar, MeterBar, GraphBar, ReadingEnd };
 constexpr unsigned bit(Metric m) { return m<Count?1u << m:0; }
 constexpr bool extra(Metric id){return id>Count && id<EndMetric;}
-// Auto followed by the Readings categories in their display order.
+// Default followed by the Readings categories in their display order.
 enum Mode {AllMode,SystemMode,HardwareMode,NetworkMode,TrafficMode,RadioMode,SpaceMode,
     EnvironmentMode,TimeMode,InfrastructureMode,ModeCount};
-inline constexpr const wchar_t* modes[]{L"Auto",L"System",L"Hardware",L"Network",L"Traffic",
+inline constexpr const wchar_t* modes[]{L"Default",L"System",L"Hardware",L"Network",L"Traffic",
     L"Radio",L"Space",L"Environment",L"Time and place",L"Infrastructure"};
 static_assert(std::size(modes)==ModeCount);
 enum Group {RadioGroup,SpaceGroup,EarthGroup,HardwareGroup,TimeGroup,InfrastructureGroup,NetworkGroup,TrafficGroup,GroupCount};
@@ -115,10 +115,8 @@ inline constexpr Channel channels[]{
     {Antipode,L"Antipode",Zulu,TimeGroup,L"Great circle",1},
     {WorldTime,L"World clocks",Zulu,TimeGroup,L"Windows zones",1},
     {EventLog,L"Event history",EventLog,TimeGroup,L"HUD",1},
-    {PcPower,L"PC power",Vram,InfrastructureGroup,L"PC sensors / Shelly",2},
+    {PcPower,L"PC power",Vram,InfrastructureGroup,L"PC sensors",2},
     {EnergyUse,L"Energy consumption",Vram,InfrastructureGroup,L"Sampled power",2},
-    {PowerCost,L"Electricity cost",Vram,InfrastructureGroup,L"Local rate",2},
-    {PlugPower,L"Smart plug",Vram,InfrastructureGroup,L"Shelly Gen2+",15},
     {GenerationMix,L"Generation mix",PowerGrid,InfrastructureGroup,L"California ISO",900},
     {GridCapacity,L"Grid capacity",PowerGrid,InfrastructureGroup,L"California ISO",900},
     {GridForecast,L"Grid forecast",PowerGrid,InfrastructureGroup,L"California ISO",900},
@@ -180,7 +178,6 @@ struct Place {
         return !name.empty() && std::abs(lat)<=90 && std::abs(lon)<=180;
     }
 };
-bool validPlug(const wstring& ip);
 // Screen saver colors use the frame buffer's 0xRRGGBB order.
 struct SaverStyle {
     struct Text {wstring font;float size;uint32_t color;};
@@ -241,6 +238,15 @@ bool parseSkin(const std::string& json,Skin& skin);
 // Compact panels keep their original limit. Only the full map is adjustable.
 constexpr size_t mapHighlightLimit=8, mapFeedLimit=64;
 constexpr int defaultDensity=40, maxDensity=512;
+inline constexpr int reportMinutes[]{5,15,30,60,180,360,720,1440};
+constexpr Tick searchLifetime=48*3600,marineLifetime=3600;
+constexpr bool trackedVehicle(Metric id){return id==Marine || id==Aircraft || id==Rail;}
+constexpr bool datedReport(Metric id){
+    // Only observation times. A launch, restriction or timetable can
+    // contain a future date. Catalog and orbital layers are independent.
+    return trackedVehicle(id) || id==Quakes || id==Lightning || id==Fires || id==Wildfires ||
+           id==Stations || id==Metar || id==Ocean || id==Radiation || id==Outages || id==Road;
+}
 struct Config {
     size_t skin=Skin::Default;
     const Skin* theme() const {return skin && skin<skins().size()?&skins()[skin]:nullptr;}
@@ -250,8 +256,6 @@ struct Config {
     }
     const SaverStyle& saverStyle() const {return selectedSkin().screensaver;}
     COLORREF skinPrimary() const {return selectedSkin().colors[Skin::Primary];}
-    double energyRate=0;
-    wstring plugIp;
     unsigned mask=defaults;
     Channels enabled=defaultChannels();
     ReadingSet locks;
@@ -261,7 +265,6 @@ struct Config {
     bool toggleLock(Metric id,int cells,int bars);
     bool graph=true,meter=true,launches=true,nowPlaying=true,publicIp=true;
     Language language=Language::English;
-    bool decorativeJapanese=true;
     const Locale& locale() const {return locales[size_t(language)];}
     const wchar_t* tr(const wchar_t* key) const;
     wstring tr(const wstring& key) const {return tr(key.c_str());}
@@ -284,6 +287,8 @@ struct Config {
     bool windowed=true,windowMaximized=false;
     int windowWidth=1400,windowHeight=866; // Device-independent pixels, excluding maximization.
     int windowDensity=defaultDensity;
+    int windowMinutes=60;
+    Tick reportAge()const{return 60ull*std::clamp(windowMinutes,5,1440);}
     // Offsets are relative to the saved monitor's usable area, in DIPs.
     wstring windowDisplay;
     int windowLeft=0,windowTop=0;
@@ -298,7 +303,7 @@ struct Config {
     int launchRadius=500;
     wstring monitor;
     Place place{L"Tokyo",35.6895,139.6917};
-    bool hideStarlink=false,hideNorad=false;
+    bool hideStarlink=true,hideNorad=false;
     bool aircraftMap=true,satelliteMap=true,governmentAircraftOnly=false;
     bool marineMap=true,hideStationary=false;
     bool timeEnabled() const {return on(LocalDate)||on(Clock)||on(Uptime);}
@@ -407,6 +412,8 @@ struct FlightGrid {
     const wchar_t* status(Tick now) const;
 };
 
+enum class ShipSource : uint8_t { Aishub, Volunteer, Kystverket, BarentsWatch, Digitraffic };
+const wchar_t* shipCredit(ShipSource source);
 struct Vessel {
     unsigned mmsi=0;
     wstring call;
@@ -419,6 +426,7 @@ struct Vessel {
     unsigned imo=0;
     wstring destination{},eta{},flag{},callsign{};
     bool globalReport=false;
+    ShipSource source=ShipSource::Aishub;
     Glyph glyph() const;
     const wchar_t* category() const;
     bool emergencyService() const;
@@ -549,7 +557,7 @@ public:
 wstring playbackTime(double seconds);
 
 struct Reading {
-    wstring title, decoration, shortName;
+    wstring title, shortName;
     double value=0; // History keeps native units even when display units change.
     wstring digits, unit, detail, note;
     wstring sideTitle, sideValue, sideUnit, volumeName;
@@ -647,6 +655,8 @@ struct Contact {
     Glyph glyph=Glyph::Generic;
     double course=-1;
     vector<FieldValue> extraFields{};
+    ShipSource shipSource=ShipSource::Aishub;
+    bool localOnly=false; // Never use imported telemetry as an online lookup key.
     void more(wstring key,wstring value,wstring unit={}){
         if(!value.empty() && extraFields.size()<20)
             extraFields.push_back({std::move(key),std::move(value),std::move(unit)});
@@ -931,16 +941,19 @@ struct MapLayer {
     int width=0,height=0,range=0;
     double lat=0,lon=0;
     bool outlines=false,scope=false;
-    // Key the base map and the drag preview by the same transport switches.
-    enum {RailLines=1, Highways=2, Shipping=4, HideRoads=8};
+    // The tile cache key includes the reading's context as well as transport.
+    enum {RailLines=1, Highways=2, Shipping=4, HideRoads=8,
+                     PanelMap=16, AirportSites=32, FireSites=64, Terrain=128, CitiesOnly=256};
+    static unsigned panelLayers(Metric reading);
     unsigned transport=0;
+    size_t palette=Skin::Default;
     static unsigned layers(const Config& c){
         return (c.on(Rail)?RailLines:0) | (c.on(Road)?Highways:c.browsingMap?HideRoads:0) |
                (c.on(Marine)?Shipping:0);
     }
     std::shared_ptr<const AirField> airField;
     bool prepare(const Place& place,int miles,int cell,bool satellite,int extraWidth=0,
-                 std::shared_ptr<const AirField> air={},int viewW=0,int viewH=0,bool globe=false,bool wire=false,bool pixelMap=false,unsigned networks=0);
+                 std::shared_ptr<const AirField> air={},int viewW=0,int viewH=0,bool globe=false,bool wire=false,bool pixelMap=false,unsigned networks=0,size_t skin=Skin::Default);
 };
 // Small animated accents live above the sampled image. Coordinates are
 // physical pixels in the desktop DIB or in the unprojected screensaver wall.
@@ -1041,8 +1054,7 @@ struct Settings {
     wstring status,launchStatus,aircraftStatus,satelliteStatus,marineStatus;
     SYSTEMTIME forecastTime{};
     PlaceSearch lookup;
-    enum Page {GeneralPage, ReadingsPage, LocationPage, WidgetPage, LaunchPage,
-               AircraftPage, SatellitePage, MarinePage, PageCount};
+    enum Page {GeneralPage, ReadingsPage, WidgetPage, PageCount};
     int tab=GeneralPage,dpi=96;
     HWND readingList=nullptr;
     vector<int> categoryOffsets;

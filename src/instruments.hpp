@@ -28,6 +28,18 @@ struct RegistryFacts {
     unsigned retry=0;
 };
 RegistryFacts lookupFacts(Metric type,unsigned track,Load get=downloadFeed);
+// A lookup receives only the public identity of a selected object. Never
+// pass it packet text, a receiver's private notes or the user's location.
+struct MapSubject {
+    Metric type=Count;
+    unsigned track=0;
+    Place object;
+    wstring code;
+    Language language=Language::English;
+    wstring cacheKey()const;
+};
+RegistryFacts objectFacts(const MapSubject& subject,Load get=downloadFeed);
+string wikiData(const wstring& path,unsigned& retry);
 bool cruiseMmsi(unsigned id);
 wstring fromBytes(string_view s);
 wstring remaining(Tick t,Tick utc);
@@ -136,19 +148,18 @@ void readUps(Instrument& v);
 void sound(int kind);
 struct EnergyMeter {
     struct Totals {double session=0,day=0,month=0;};
-    std::array<Totals,5> wh{};
+    std::array<Totals,4> wh{};
     unsigned date=0,source=0;
     Tick previous=0,lastWrite=0;
     double watts=0;
     vector<double> history;
-    wstring path,plug;
+    wstring path;
     bool dirty=false;
     void load(const wstring& file);
     void save();
     ~EnergyMeter(){save();}
-    void update(Series& out,const Config& c,Tick utc,double cpu,double gpu,double wall);
+    void update(Series& out,const Config& c,Tick utc,double cpu,double gpu);
 };
-double shellyWatts(const string& json);
 Instrument powerPlants(const Place& place,size_t capacity=0);
 struct FlightArea : MapShape {
     struct Window { Tick start,end; };

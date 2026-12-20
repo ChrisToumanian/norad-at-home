@@ -10,10 +10,13 @@ namespace hud {
 namespace {
 constexpr COLORREF bg=RGB(22,23,27),panel=RGB(39,41,47),fg=RGB(237,238,241),muted=RGB(176,182,191);
 enum Control {
-    GeneralTab=100, Readings, LocationTab, WidgetTab, LaunchTab, AircraftTab, SatelliteTab, MarineTab, Done, ColorPick, Bright, Level, Corner, Monitor, Scale, Margin,
+    GeneralTab=100, Readings, WidgetTab, Done, ColorPick, Bright, Level, Corner, Monitor, Scale, Margin,
     Shuffle, Animate, Meter, Graph, UnitC, UnitF, City, Search, Matches, Selected, Status, DefaultColor,
-    Warning, SwitchInterval, TrackLaunches, SpaceXOnly, HideEmpty, Radius, LaunchStatus, LanguagePick, Decorative, Startup, NowPlaying,
-    GridWidth, GridHeight, WidthValue, HeightValue, ChangeLocation, HideStarlink, HideNorad, PublicIp, AirMap, GovernmentOnly, SatelliteMap, MarineMap, HideStationary, MarineCredit, ReadingList, ModePick, Priority, Sounds, ToReadings, ToggleReadings, UseUtc, RateInput, PlugInput, ApplyEnergy, ShuffleNow, SkinPick, FullMap, MapHighlights, WidgetMode, CategoryFirst=170, HeadingFirst=190, ModesFirst=230, BandsFirst=234, MetricStart=400, InspectStart=600
+    Warning, SwitchInterval, TrackLaunches, SpaceXOnly, HideEmpty, Radius, LanguagePick, Startup, NowPlaying,
+    GridWidth, GridHeight, WidthValue, HeightValue, HideStarlink, HideNorad, PublicIp, AirMap,
+    GovernmentOnly, SatelliteMap, MarineMap, HideStationary, MarineCredit, ReadingList, ModePick,
+    Priority, Sounds, ToggleReadings, UseUtc, ShuffleNow, SkinPick, FullMap, MapHighlights, WidgetMode,
+    CategoryFirst=170, HeadingFirst=190, ModesFirst=230, BandsFirst=234, MetricStart=400, InspectStart=600
 };
 static_assert(WidgetMode<CategoryFirst);
 constexpr UINT refreshLanguage=WM_APP+22,refreshStartup=WM_APP+23;
@@ -110,6 +113,47 @@ wstring caption(HWND w){
     wchar_t s[256]{};
     GetWindowTextW(w,s,256);return s;
 }
+// Keep native list behavior and keyboard navigation. Paint the closed field
+// in the same neutral gray as the command buttons, including print previews.
+constexpr COLORREF buttonFace=RGB(60,62,67);
+LRESULT CALLBACK comboFace(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
+    if(msg==WM_ERASEBKGND)return 1;
+    if(msg!=WM_PAINT && msg!=WM_PRINTCLIENT){
+        auto result=DefSubclassProc(w,msg,wp,lp);
+        if(msg==CB_SETCURSEL || msg==WM_SETFOCUS || msg==WM_KILLFOCUS || msg==WM_ENABLE)
+            InvalidateRect(w,nullptr,FALSE);
+        return result;
+    }
+    PAINTSTRUCT paint{};
+    HDC dc=msg==WM_PAINT?BeginPaint(w,&paint):HDC(wp);
+    RECT r{};GetClientRect(w,&r);
+    int state=SaveDC(dc);
+    auto px=[&](int n){return MulDiv(n,GetDpiForWindow(w),96);};
+    bool enabled=IsWindowEnabled(w);
+    fill(dc,r,bg);
+    {
+        ControlPaint art(dc);
+        art.rounded(0,0,r.right,r.bottom,px(4),enabled?buttonFace:panel,true);
+        Gdiplus::Pen pen(ControlPaint::tint(enabled?fg:muted),1.3f*px(4)/4);
+        int x=r.right-px(14),y=r.bottom/2-px(2);
+        art.g.DrawLine(&pen,x-px(4),y,x,y+px(4));
+        art.g.DrawLine(&pen,x,y+px(4),x+px(4),y);
+    }
+    if(GetFocus()==w){
+        RECT focus=r;InflateRect(&focus,-px(2),-px(2));DrawFocusRect(dc,&focus);
+    }
+    SelectObject(dc,HFONT(SendMessageW(w,WM_GETFONT,0,0)));
+    SetTextColor(dc,enabled?fg:muted);SetBkMode(dc,TRANSPARENT);
+    r.left+=px(9);r.right-=px(26);
+    DrawTextW(dc,caption(w).c_str(),-1,&r,DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS|DT_VCENTER);
+    RestoreDC(dc,state);
+    if(msg==WM_PAINT)EndPaint(w,&paint);
+    return 0;
+}
+void setupCombo(HWND box,int textHeight){
+    SendMessageW(box,CB_SETITEMHEIGHT,WPARAM(-1),textHeight);
+    SetWindowSubclass(box,comboFace,1,0);
+}
 void populate(HWND combo,const wstring& text){
     SendMessageW(combo,CB_ADDSTRING,0,LPARAM(text.c_str()));
 }
@@ -153,7 +197,7 @@ LRESULT CALLBACK readingProcedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_MOUSEWHEEL:scrollWheel(*s,wp);return 0;
     case WM_COMMAND:
-        if(HIWORD(wp)==BN_SETFOCUS && lp){
+        if((HIWORD(wp)==BN_SETFOCUS || (LOWORD(wp)==Radius && HIWORD(wp)==CBN_SETFOCUS)) && lp){
             RECT r{},bounds{};GetWindowRect(HWND(lp),&r);GetClientRect(hwnd,&bounds);
             MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&r),2);
             if(r.top<0)s->scrollReadings(s->readingScroll+r.top-s->px(3));
@@ -161,7 +205,7 @@ LRESULT CALLBACK readingProcedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             return 0;
         }
         [[fallthrough]];
-    case WM_DRAWITEM:case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:
+    case WM_DRAWITEM:case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:case WM_CTLCOLORLISTBOX:
         return SendMessageW(parent,msg,wp,lp);
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -243,7 +287,7 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 SendDlgItemMessageW(hwnd,MapHighlights,EM_SETSEL,0,-1);
                 return 0;
             }
-            if(s->tab==Settings::LocationPage&&GetFocus()==GetDlgItem(hwnd,City))s->action(Search,BN_CLICKED);
+            if(s->tab==Settings::GeneralPage&&GetFocus()==GetDlgItem(hwnd,City))s->action(Search,BN_CLICKED);
             else if(GetFocus()&&IsChild(hwnd,GetFocus()))SendMessageW(GetFocus(),BM_CLICK,0,0);
             return 0;
         }
@@ -393,10 +437,22 @@ void Settings::buildReadings(int top,int bottom){
     pair(MetricStart+Adapter,names[Adapter],PublicIp,L"Public IP");
     instruments(NetworkGroup);
     section();
-    metrics(Aircraft,Marine);
-    pair(AirMap,L"Flight map",MarineMap,L"Marine map");
-    make(readingList,GovernmentOnly,cfg->tr(L"Government aircraft only"),0,y,width,px(30));y+=px(36);
-    make(readingList,HideStationary,cfg->tr(L"Hide stationary vessels"),0,y,width,px(30));y+=px(36);
+    // Each filter follows its own reading, including in keyboard tab order.
+    auto tracker=[&](int id,const wchar_t* name){
+        item(id,name,0,width);y+=px(34);
+    };
+    auto filter=[&](int id,const wchar_t* label){
+        item(id,label,px(14),width-px(14));y+=px(34);
+    };
+    tracker(MetricStart+Aircraft,names[Aircraft]);
+    filter(AirMap,L"Flight map");
+    filter(GovernmentOnly,L"Government aircraft only");
+    y+=px(6);
+    tracker(MetricStart+Marine,names[Marine]);
+    filter(MarineMap,L"Marine map");
+    filter(HideStationary,L"Hide stationary vessels");
+    make(readingList,MarineCredit,L"Data: AISHub contributors   ·   www.aishub.net ↗",px(14),y,width-px(14),px(27));
+    y+=px(35);
     instruments(TrafficGroup);
     section();
     instruments(RadioGroup);
@@ -409,36 +465,38 @@ void Settings::buildReadings(int top,int bottom){
     }
     y+=px(72);
     section();
-    pair(TrackLaunches,L"Rocket launches",MetricStart+Satellites,names[Satellites]);
-    pair(HideStarlink,L"Hide Starlink",HideNorad,L"Hide NORAD-only satellites");
-    make(readingList,SatelliteMap,cfg->tr(L"Ground map with cities"),0,y,width,px(30));y+=px(36);
+    tracker(TrackLaunches,L"Rocket launches");
+    filter(SpaceXOnly,L"SpaceX only");
+    filter(HideEmpty,L"Hide strip when no launches match");
+    auto radiusText=CreateWindowExW(0,L"STATIC",cfg->tr(L"Search radius"),
+        WS_CHILD|WS_VISIBLE|SS_NOPREFIX|SS_CENTERIMAGE,px(26),y,col-px(26),px(29),
+        readingList,nullptr,GetModuleHandleW(nullptr),nullptr);
+    auto radius=CreateWindowExW(0,L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST|CBS_HASSTRINGS,
+        col+gutter,y,col,px(210),readingList,HMENU(INT_PTR(Radius)),GetModuleHandleW(nullptr),nullptr);
+    for(auto control:{radiusText,radius})SendMessageW(control,WM_SETFONT,WPARAM(ui),0);
+    setupCombo(radius,px(22));
+    for(int i=0;i<int(std::size(launchRadii));++i){
+        populate(radius,format(cfg->tr(L"%d miles"),launchRadii[i]));
+        if(cfg->launchRadius==launchRadii[i])choose(radius,i);
+    }
+    y+=px(40);
+    tracker(MetricStart+Satellites,names[Satellites]);
+    filter(HideStarlink,L"Hide Starlink");
+    filter(HideNorad,L"Hide NORAD-only satellites");
+    filter(SatelliteMap,L"Ground map with cities");
+    y+=px(6);
     instruments(SpaceGroup);
-    make(readingList,SpaceXOnly,cfg->tr(L"SpaceX only"),0,y,width,px(30));y+=px(36);
-    make(readingList,HideEmpty,cfg->tr(L"Hide strip when no launches match"),0,y,width,px(30));y+=px(36);
     section();
     metrics(Weather,Weekly);
     instruments(EarthGroup);
     section();
     pair(MetricStart+Clock,cfg->useUtc?L"UTC clock":names[Clock],MetricStart+LocalDate,names[LocalDate]);
-    pair(MetricStart+Uptime,names[Uptime],Decorative,L"Decorative Japanese text");
+    item(MetricStart+Uptime,names[Uptime],0,col);y+=px(36);
     instruments(TimeGroup);
     section();
-    auto energyEdit=[&](int id,int left,int span,const wchar_t* label,const wstring& value){
-        auto text=CreateWindowExW(0,L"STATIC",cfg->tr(label),WS_CHILD|WS_VISIBLE|SS_NOPREFIX|SS_CENTERIMAGE,
-            left,y,span,px(21),readingList,nullptr,GetModuleHandleW(nullptr),nullptr);
-        auto edit=CreateWindowExW(0,L"EDIT",value.c_str(),WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL,
-            left,y+px(23),span,px(28),readingList,HMENU(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
-        for(auto control:{text,edit})SendMessageW(control,WM_SETFONT,WPARAM(ui),0);
-        SendMessageW(edit,EM_SETLIMITTEXT,24,0);
-    };
-    int apply=px(86);
-    energyEdit(RateInput,0,col,L"Rate (USD/kWh)",cfg->energyRate?format(L"%.8g",cfg->energyRate):L"");
-    energyEdit(PlugInput,col+gutter,col-apply-gutter,L"Shelly IPv4",cfg->plugIp);
-    make(readingList,ApplyEnergy,cfg->tr(L"Apply"),width-apply,y+px(22),apply,px(30));
-    y+=px(62);
-    // Keep the summaries together with their rate and plug address controls.
-    for(auto id:{PcPower,EnergyUse,PowerCost,PlugPower})instrument(channel(id));
-    for(auto& spec:channels)if(spec.group==InfrastructureGroup && (spec.id<PcPower || spec.id>PlugPower))instrument(spec);
+    instrument(channel(PcPower));
+    instrument(channel(EnergyUse));
+    for(auto& spec:channels)if(spec.group==InfrastructureGroup && spec.id!=PcPower && spec.id!=EnergyUse)instrument(spec);
     SCROLLINFO range{};range.cbSize=sizeof(range);
     range.fMask=SIF_RANGE|SIF_PAGE|SIF_POS;range.nPage=height;
     range.nMax=std::max(y,categoryOffsets.back()+height)-1;
@@ -475,7 +533,8 @@ void Settings::build(){
         child(L"STATIC",id,str,x,y,w,h,SS_NOPREFIX);
     };
     auto combo=[&](int id,int x,int y,int width){
-        return child(L"COMBOBOX",id,L"",x,y,width,210,WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST|CBS_HASSTRINGS);
+        auto box=child(L"COMBOBOX",id,L"",x,y,width,210,WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST|CBS_HASSTRINGS);
+        setupCombo(box,px(22));return box;
     };
     auto tr=[&](const wchar_t* key){return cfg->tr(key);};
     auto locationSearch=[&](int y){
@@ -487,38 +546,31 @@ void Settings::build(){
         for(const auto& p:lookup.results)populate(cities,p.name+p.region);
         choose(cities,0);
     };
-    // Use the translated widths to keep all eight tabs on one row.
-    const wchar_t* sections[]={L"General",L"Readings",L"Location",L"Widget",L"Launches",L"Aircraft",L"Satellites",L"Marine"};
-    static_assert(std::size(sections)==PageCount && MarineTab-GeneralTab+1==PageCount);
-    int widths[PageCount]{},total=0;
-    HDC dc=GetDC(window);
-    auto oldFont=SelectObject(dc,heading);
+    const wchar_t* sections[]={L"General",L"Readings",L"Widget"};
+    static_assert(std::size(sections)==PageCount && WidgetTab-GeneralTab+1==PageCount);
     for(int i=0;i<PageCount;++i){
-        auto caption=tr(sections[i]);
-        SIZE size{};GetTextExtentPoint32W(dc,caption,lstrlenW(caption),&size);
-        widths[i]=size.cx+px(20);
-        total+=widths[i];
-    }
-    SelectObject(dc,oldFont);ReleaseDC(window,dc);
-    for(int i=0,used=0,x=6;i<PageCount;++i){
-        used+=widths[i];
-        int right=6+MulDiv(used,layoutWidth-12,total);
-        button(GeneralTab+i,tr(sections[i]),x,10,right-x);
-        x=right;
+        int span=(layoutWidth-16)/PageCount;
+        button(GeneralTab+i,tr(sections[i]),8+i*span,10,span);
     }
     if(tab==GeneralPage){
         runAtStartup=startup.enabled();
-        auto startupButton=button(Startup,tr(L"Run at startup"),20,72,420);
+        auto startupButton=button(Startup,tr(L"Run at startup"),20,63,205,34);
         if(startup.path.empty())EnableWindow(startupButton,FALSE);
-        text(tr(L"Language"),20,144,204);
-        auto language=combo(LanguagePick,245,139,195);
+        button(UseUtc,tr(L"Use UTC (Zulu)"),235,63,205,34);
+        text(tr(L"Language"),20,118,204);
+        auto language=combo(LanguagePick,245,111,195);
         for(auto& item:locales)populate(language,item.name);
         choose(language,int(cfg->language));
-        text(tr(L"Temperature unit"),20,199,204);
-        button(UnitC,L"°C",245,191,95,34);
-        button(UnitF,L"°F",345,191,95,34);
-        button(UseUtc,tr(L"Use UTC (Zulu)"),20,250,420);
-        text(tr(L"Open the Widget tab to switch between the map window and the desktop widget."),20,325,420,76);
+        text(tr(L"Temperature unit"),20,163,204);
+        button(UnitC,L"°C",245,154,95,34);
+        button(UnitF,L"°F",345,154,95,34);
+        text(tr(L"Current location"),20,218,155);
+        text(L"",178,218,262,22,Selected);
+        text(tr(L"Weather, launches, aircraft, satellites and vessels share this location."),20,246,420,42);
+        text(tr(L"Find a city or postal code"),20,295,420);
+        locationSearch(321);
+        text(L"",20,404,420,43,Status);
+        text(tr(L"Open-Meteo receives searches and weather coordinates, adsb.lol receives flight coordinates and Open Waters receives the marine search area. Launch and satellite distances stay local."),20,456,420,73);
     }else if(tab==WidgetPage){
         button(WidgetMode,tr(L"Widget mode"),20,56,420,32);
         offset=42;
@@ -577,8 +629,7 @@ void Settings::build(){
         int switchWidth=MulDiv(px(60),layoutWidth,client.right);
         button(ShuffleNow,tr(L"Shuffle sections"),20,300,420-switchWidth-3,32);
         button(Shuffle,tr(L"Automatic shuffle"),440-switchWidth,300,switchWidth,32);
-        button(Animate,tr(L"Fade between readings"),20,338,204,32);
-        button(Decorative,tr(L"Decorative Japanese text"),235,338,205,32);
+        button(Animate,tr(L"Fade between readings"),20,338,420,32);
         button(FullMap,tr(L"Full size map"),20,376,204,32);
         text(wstring(tr(L"Per reading"))+format(L" (1–%d)",int(mapFeedLimit)),245,383,144);
         auto count=child(L"EDIT",MapHighlights,std::to_wstring(cfg->mapStopLimit()),
@@ -597,56 +648,9 @@ void Settings::build(){
         choose(mode,int(cfg->mode));
         button(Priority,tr(L"Event priority"),235,62,102,32);
         button(Sounds,tr(L"Sound effects"),344,62,102,32);
-        buildReadings(MulDiv(105,client.bottom,layoutHeight),MulDiv(493,client.bottom,layoutHeight));
-        text(L"",14,497,432,32,Warning);
-    }else if(tab==LocationPage){
-        text(tr(L"Current location"),20,65,155);
-        text(L"",178,65,262,22,Selected);
-        text(tr(L"Weather, launches, aircraft, satellites and vessels share this location."),20,90,420,40);
-        text(tr(L"Find a city or postal code"),20,132,420);
-        locationSearch(156);
-        text(L"",20,233,420,46,Status);
-        button(ToReadings,wstring(tr(L"Readings"))+L"   /   "+tr(L"Environment")+L"   →",20,282,420,34);
-        text(tr(L"Open-Meteo receives searches and weather coordinates, adsb.lol receives flight coordinates and Open Waters receives the marine search area. Launch and satellite distances stay local."),20,378,420,110);
-    }else if(tab==AircraftPage || tab==SatellitePage || tab==MarinePage){
-        Metric id=tab==AircraftPage?Aircraft:tab==SatellitePage?Satellites:Marine;
-        button(ToReadings,wstring(tr(L"Readings"))+L"   /   "+tr(names[id])+L"   →",20,65,420,34);
-        text(tr(L"Current location"),20,118,155);
-        text(L"",178,118,262,22,Selected);
-        button(ChangeLocation,tr(L"Change location"),20,148,420,34);
-        text(L"",20,tab==SatellitePage?306:270,420,38,Status);
-        if(tab==MarinePage){
-            button(HideStationary,tr(L"Hide stationary vessels"),20,190,420,34);
-            button(MarineMap,tr(L"City and coastline map"),20,230,420,34);
-            text(tr(L"Open Waters AIS receives the search area. For personal, noncommercial display only."),20,368,420,63);
-            button(MarineCredit,L"Data: AISHub contributors   ·   www.aishub.net ↗",20,438,420,34);
-        }else if(tab==SatellitePage){
-            button(HideStarlink,tr(L"Hide Starlink"),20,190,420,34);
-            button(HideNorad,tr(L"Hide NORAD-only satellites"),20,230,420,34);
-            button(SatelliteMap,tr(L"Ground map with cities"),20,270,420,34);
-            text(tr(L"The 8 nearest satellites above the horizon. Positions are estimated locally every five seconds while visible."),20,343,420,62);
-            text(tr(L"CelesTrak supplies orbit data every six hours. Your coordinates stay on this PC for orbit calculations."),20,405,420,78);
-        }else{
-            button(AirMap,tr(L"City and coastline map"),20,190,420,34);
-            button(GovernmentOnly,tr(L"Government aircraft only"),20,230,420,34);
-            text(tr(L"Up to 8 aircraft within 25 miles. Positions refresh every five minutes while the grid is visible."),20,304,420,66);
-            text(tr(L"adsb.lol receives the selected coordinates. The time shown is local to your PC. For display only."),20,378,420,96);
-        }
-    }else{
-        button(ToReadings,wstring(tr(L"Readings"))+L"   /   "+tr(L"Rocket launches")+L"   →",20,65,420);
-        text(tr(L"Current location"),20,113,155);
-        text(L"",178,113,262,22,Selected);
-        button(ChangeLocation,tr(L"Change location"),20,145,420,34);
-        text(tr(L"Search radius"),20,227,155);
-        auto radius=combo(Radius,178,222,262);
-        for(int i=0;i<int(std::size(launchRadii));++i){
-            populate(radius,format(tr(L"%d miles"),launchRadii[i]));
-            if(cfg->launchRadius==launchRadii[i])choose(radius,i);
-        }
-        button(SpaceXOnly,tr(L"SpaceX only"),20,261,420);
-        button(HideEmpty,tr(L"Hide strip when no launches match"),20,306,420);
-        text(L"",20,353,420,39,LaunchStatus);
-        text(tr(L"Hourly updates from The Space Devs. Red marks the final 10 minutes of a confirmed countdown."),20,394,420,50);
+        buildReadings(MulDiv(105,client.bottom,layoutHeight),MulDiv(524,client.bottom,layoutHeight));
+        // Only show actionable warnings, in the space beside Done.
+        text(L"",14,532,310,42,Warning);
     }
     offset=0;
     button(Done,tr(L"Done"),334,534,106,34);
@@ -662,7 +666,7 @@ static bool optionAvailable(const Config& c,int id){
     case AirMap:case GovernmentOnly:return c.on(Aircraft);
     case MarineMap:case HideStationary:return c.on(Marine);
     case HideStarlink:case HideNorad:case SatelliteMap:return c.on(Satellites);
-    case SpaceXOnly:case HideEmpty:return c.launches;
+    case Radius:case SpaceXOnly:case HideEmpty:return c.launches;
     case PublicIp:return c.on(Adapter);
     default:return true;
     }
@@ -678,7 +682,6 @@ bool Settings::checked(int id)const{
     case Startup:return runAtStartup;
     case NowPlaying:return cfg->nowPlaying;
     case PublicIp:return cfg->publicIp && cfg->on(Adapter);
-    case Decorative:return cfg->decorativeJapanese;
     case Shuffle:return cfg->shuffle;
     case Animate:return cfg->animate;
     case FullMap:return cfg->fullMap;
@@ -708,14 +711,13 @@ void Settings::sync(){
         if(lockLimit)hint=cfg->tr(L"No free slots. Unlock a reading or enlarge the grid.");
         else if(!cfg->anyReading())
             hint=cfg->tr(L"All off. “Turn all on” includes network probes, audio analysis and app names.");
-        else if(cfg->mode!=AllMode)
-            hint=cfg->tr(L"Select a mode again to reset it. Auto restores the default readings.");
-        else hint=cfg->tr(L"Click a name to show it. Click an enabled name to lock or unlock it.");
         title(window,Warning,hint);
-        for(int id:{PublicIp,AirMap,GovernmentOnly,MarineMap,HideStationary,HideStarlink,HideNorad,SatelliteMap,SpaceXOnly,HideEmpty})
+        for(int id:{PublicIp,AirMap,GovernmentOnly,MarineMap,HideStationary,HideStarlink,HideNorad,SatelliteMap,SpaceXOnly,HideEmpty,Radius})
             EnableWindow(GetDlgItem(readingList,id),optionAvailable(*cfg,id));
         for(int id=ModesFirst;id<BandsFirst+3;++id)
             EnableWindow(GetDlgItem(readingList,id),optionAvailable(*cfg,id));
+        for(auto id:{LaunchBar,Aircraft,Marine,Satellites})
+            InvalidateRect(GetDlgItem(readingList,InspectStart+id),nullptr,FALSE);
         for(auto& spec:channels)InvalidateRect(GetDlgItem(readingList,InspectStart+spec.id),nullptr,FALSE);
         return;
     }
@@ -733,18 +735,14 @@ void Settings::sync(){
     }
     const auto& place=cfg->place;
     title(window,Selected,place.name+place.region);
-    if(tab==GeneralPage || tab==WidgetPage)return;
+    if(tab!=GeneralPage)return;
     wstring message;
-    if(tab==LocationPage && lookup.searching)message=cfg->tr(L"Looking up cities…");
-    else if(tab==LocationPage && !lookup.notice.empty())message=cfg->tr(lookup.notice);
-    else if(tab==MarinePage)message=cfg->on(Marine)?marineStatus:cfg->tr(L"Tracker off.");
-    else if(tab==SatellitePage)message=cfg->on(Satellites)?satelliteStatus:cfg->tr(L"Tracker off.");
-    else if(tab==AircraftPage)message=cfg->on(Aircraft)?aircraftStatus:cfg->tr(L"Tracker off.");
-    else if(tab==LaunchPage)message=cfg->launches?launchStatus:cfg->tr(L"Tracker off.");
+    if(lookup.searching)message=cfg->tr(L"Looking up cities…");
+    else if(!lookup.notice.empty())message=cfg->tr(lookup.notice);
     else if(!cfg->wantsWeather())message=cfg->tr(L"Weather is off.");
     else if(!status.empty())message=cfg->tr(status);
     else if(forecastTime.wYear)message=format(cfg->tr(L"Forecast updated at %02d:%02d. Hourly updates. Rain shows each day's highest hourly chance."),forecastTime.wHour,forecastTime.wMinute);
-    title(window,tab==LaunchPage?LaunchStatus:Status,message);
+    title(window,Status,message);
     if(auto button=GetDlgItem(window,Search))EnableWindow(button,!lookup.searching);
 }
 void Settings::updateStatus(wstring text){status=std::move(text);sync();}
@@ -752,7 +750,7 @@ void Settings::found(Report reply){
     auto& results=lookup.results;
     lookup.searching=false;results=std::move(reply.matches);
     lookup.notice=results.empty()?reply.error:L"Choose a matching city from the list.";
-    if(window&&tab==LocationPage){
+    if(window&&tab==GeneralPage){
         auto list=GetDlgItem(window,Matches);
         SendMessageW(list,CB_RESETCONTENT,0,0);
         populate(list,cfg->tr(results.empty()?L"No results":L"Choose a location"));
@@ -805,40 +803,10 @@ void Settings::action(int id,int code){
         RedrawWindow(readingList,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
         return;
     }
-    if(id==RateInput || id==PlugInput)return;
-    if(id==ApplyEnergy && code==BN_CLICKED){
-        auto rate=caption(GetDlgItem(readingList,RateInput)),ip=caption(GetDlgItem(readingList,PlugInput));
-        std::replace(rate.begin(),rate.end(),L',',L'.');
-        wchar_t* end=nullptr;double n=wcstod(rate.c_str(),&end);
-        bool invalid=!rate.empty() && (end==rate.c_str() || *end || !(n>0 && n<=1000));
-        if(invalid || (!ip.empty() && !validPlug(ip))){
-            MessageBoxW(window,cfg->tr(invalid?L"Enter a positive rate or leave blank.":L"Enter a private IPv4 address or leave blank."),
-                        cfg->tr(L"Infrastructure"),MB_ICONWARNING);
-            SetFocus(GetDlgItem(readingList,invalid?RateInput:PlugInput));return;
-        }
-        if(n!=cfg->energyRate)cfg->setReading(PowerCost,n>0);
-        if(ip!=cfg->plugIp)cfg->setReading(PlugPower,!ip.empty());
-        cfg->energyRate=n;cfg->plugIp=ip;
-        sync();SendMessageW(owner,changedMsg,0,0);return;
-    }
     if(id==City&&code==EN_CHANGE){
         lookup.query=caption(GetDlgItem(window,City));return;
     }
-    if(id==ToReadings && code==BN_CLICKED){
-        const Mode category=tab==LocationPage?EnvironmentMode:
-                            (tab==LaunchPage || tab==SatellitePage)?SpaceMode:TrafficMode;
-        const int target=tab==LaunchPage?int(TrackLaunches):MetricStart+(tab==LocationPage?Weather:tab==AircraftPage?Aircraft:tab==SatellitePage?Satellites:Marine);
-        tab=ReadingsPage;build();
-        if(readingList){
-            scrollReadings(categoryOffsets.at(category-1));
-            SetFocus(GetDlgItem(readingList,target));
-        }
-        return;
-    }
-    if(id==ChangeLocation && code==BN_CLICKED){
-        tab=LocationPage;build();SetFocus(GetDlgItem(window,City));return;
-    }
-    if(id>=GeneralTab&&id<=MarineTab&&code==BN_CLICKED){
+    if(id>=GeneralTab&&id<=WidgetTab&&code==BN_CLICKED){
         tab=id-GeneralTab;build();SetFocus(GetDlgItem(window,id));return;
     }
     // Windows also sends SELENDOK when the user clicks the current item.
@@ -846,7 +814,7 @@ void Settings::action(int id,int code){
     const bool preset=id==ModePick || id==SkinPick;
     if(preset && code==CBN_SELCHANGE && SendDlgItemMessageW(window,id,CB_GETDROPPEDSTATE,0,0))return;
     if(code==CBN_SELCHANGE || (preset && code==CBN_SELENDOK)){
-        int selected=int(SendDlgItemMessageW(window,id,CB_GETCURSEL,0,0));
+        int selected=int(SendDlgItemMessageW(id==Radius?readingList:window,id,CB_GETCURSEL,0,0));
         if(selected<0)return;
         switch(id){
         case ModePick:lockLimit=false;if(selected<ModeCount)cfg->selectMode(Mode(selected));break;
@@ -897,7 +865,6 @@ void Settings::action(int id,int code){
                             L"NORAD@home",MB_OK|MB_ICONWARNING);
             return;
         }
-        case Decorative:cfg->decorativeJapanese=!cfg->decorativeJapanese;break;
         case Shuffle:cfg->shuffle=!cfg->shuffle;break;
         case Animate:cfg->animate=!cfg->animate;break;
         case WidgetMode:cfg->windowed=!cfg->windowed;break;
@@ -941,18 +908,19 @@ void Settings::paintItem(const DRAWITEMSTRUCT& item){
     int id=item.CtlID;
     bool category=id>=CategoryFirst && id<CategoryFirst+categoryCount;
     bool headingRow=item.CtlType==ODT_STATIC && id>=HeadingFirst && id<=HeadingFirst+categoryCount;
-    bool tabButton=id>=GeneralTab&&id<=MarineTab,active=tabButton&&id==GeneralTab+tab;
+    bool tabButton=id>=GeneralTab&&id<=WidgetTab,active=tabButton&&id==GeneralTab+tab;
     if(category)active=id==CategoryFirst+activeCategory;
     if(id==UnitC||id==UnitF)active=checked(id);
-    bool toggle=(id>=HideStarlink&&id<=HideStationary)||id==NowPlaying||id==Startup||id==UseUtc||id==FullMap||id==WidgetMode||id==Decorative||(id>=Shuffle&&id<=Graph)||(id>=TrackLaunches&&id<=HideEmpty)||(id>=MetricStart&&id<InspectStart)||id==Priority||id==Sounds||(id>=ModesFirst&&id<BandsFirst+3);
+    bool toggle=(id>=HideStarlink&&id<=HideStationary)||id==NowPlaying||id==Startup||id==UseUtc||id==FullMap||id==WidgetMode||(id>=Shuffle&&id<=Graph)||(id>=TrackLaunches&&id<=HideEmpty)||(id>=MetricStart&&id<InspectStart)||id==Priority||id==Sounds||(id>=ModesFirst&&id<BandsFirst+3);
     bool readingRow=id>=InspectStart && id<InspectStart+ReadingEnd;
     auto metric=readingRow?Metric(id-InspectStart):Count;
     bool locked=readingRow && cfg->locks[metric];
-    bool solid=id==Done||id==Search;
+    bool solid=id==Done||id==Search||id==ToggleReadings||id==ColorPick||
+               id==DefaultColor||id==ShuffleNow||id==UnitC||id==UnitF;
     constexpr COLORREF accent=fg;
     fill(dc,r,bg);
-    auto color=solid?accent:headingRow || ((tabButton||category)&&!active)?bg:panel;
-    if(item.itemState&ODS_SELECTED)color=solid?RGB(192,193,196):RGB(63,64,69);
+    auto color=solid?buttonFace:headingRow || ((tabButton||category)&&!active)?bg:panel;
+    if(item.itemState&ODS_SELECTED)color=solid?RGB(46,48,52):RGB(63,64,69);
     const int switchX=r.right-px(switchReading(id)!=Count?46:48);
     if(color!=bg){
         ControlPaint paint(dc);
@@ -974,7 +942,7 @@ void Settings::paintItem(const DRAWITEMSTRUCT& item){
     }
     auto old=SelectObject(dc,solid||active||headingRow?heading:ui);
     SetBkMode(dc,TRANSPARENT);
-    SetTextColor(dc,(item.itemState&ODS_DISABLED)?muted:solid?bg:active||headingRow||id==ToggleReadings?accent:tabButton||category?muted:fg);
+    SetTextColor(dc,(item.itemState&ODS_DISABLED)?muted:active||headingRow||id==ToggleReadings?accent:tabButton||category?muted:fg);
     auto label=caption(item.hwndItem);
     UINT flags=DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_CENTER;
     if(headingRow || category){
@@ -986,13 +954,16 @@ void Settings::paintItem(const DRAWITEMSTRUCT& item){
         }
     }else if(readingRow){
         flags&=~DT_CENTER;r.left+=px(10);r.right-=px(locked?33:6);
-        if(extra(metric)){
+        if(extra(metric) || metric==LaunchBar || metric==Marine || metric==Aircraft || metric==Satellites){
             RECT status=r;
             r.right=item.rcItem.right/2+px(4);status.left=r.right+px(6);
-            wstring message=reports[metric].empty()?channel(metric).source:reports[metric];
-            if(!cfg->on(metric))message=cfg->tr(L"Off");
-            else if(metric==PowerCost && !cfg->energyRate)message=cfg->tr(L"Set rate");
-            else if(metric==PlugPower && cfg->plugIp.empty())message=cfg->tr(L"Set plug IP");
+            wstring message;
+            if(!cfg->readingOn(metric))message=cfg->tr(L"Off");
+            else if(metric==LaunchBar)message=launchStatus;
+            else if(metric==Marine)message=marineStatus;
+            else if(metric==Aircraft)message=aircraftStatus;
+            else if(metric==Satellites)message=satelliteStatus;
+            else message=reports[metric].empty()?channel(metric).source:reports[metric];
             auto ink=SetTextColor(dc,muted);
             DrawTextW(dc,message.c_str(),-1,&status,flags|DT_END_ELLIPSIS);
             SetTextColor(dc,ink);

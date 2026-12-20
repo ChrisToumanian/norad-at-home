@@ -869,7 +869,7 @@ struct App {
         else if(cmd==Notice){
             auto module=GetModuleHandleW(nullptr);
             auto res=FindResourceW(module,MAKEINTRESOURCEW(2),RT_RCDATA);
-            wstring credits=L"NORAD@home   /   1.25.0   /   ZIPFX\n";
+            wstring credits=L"NORAD@home   /   1.26.0   /   ZIPFX\n";
             credits+=L"Independent project. No affiliation with or endorsement by NORAD.\n";
             credits+=L"github.com/ChrisToumanian/norad-at-home\n\n";
             credits+=config.tr(L"Weather by Open-Meteo.com");
@@ -1021,14 +1021,27 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(a.readingWindow())a.update();
             else if(a.mapping())a.draw();
             break;
+        case ChangeAge:
+            a.config.windowMinutes=std::clamp(int(lp),5,1440);
+            a.dirty=true;SetTimer(hwnd,SaveSoon,400,nullptr);
+            if(a.mapping())a.draw();
+            break;
         case ChangeDensity:
             a.config.windowDensity=std::clamp(int(lp),10,maxDensity);
             a.dirty=true;SetTimer(hwnd,SaveSoon,400,nullptr);
             if(a.readingWindow())a.update();
             else if(a.mapping())a.draw();
             break;
+        case TogglePriority:case ToggleSounds:case ToggleAll:
         case ChangeReading:case ChangeMode:case ToggleGroup:
-            if(wp==ToggleGroup && lp>AllMode && lp<ModeCount){
+            if(wp==TogglePriority)a.config.priority=!a.config.priority;
+            else if(wp==ToggleSounds){
+                a.config.tones=!a.config.tones;
+                if(a.config.tones)sound(0);
+            }else if(wp==ToggleAll){
+                a.config.setAllReadings(!a.config.anyReading());
+                a.monitor.focus=Count;a.monitor.manual.setSelection();
+            }else if(wp==ToggleGroup && lp>AllMode && lp<ModeCount){
                 a.monitor.toggleGroup(a.config,Mode(lp));
             }else if(wp==ChangeMode && lp>=0 && lp<ModeCount){
                 a.config.selectMode(Mode(lp));a.monitor.focus=Count;a.monitor.manual.setSelection();
@@ -1112,6 +1125,7 @@ static int run(HINSTANCE module,const SaverCommand& command,const wchar_t* args,
     }
     auto local=settingsPath(true);
     if(!local.empty())a.flightLedger=local.substr(0,local.find_last_of(L"\\/")+1)+L"norad-at-home.flight-budget";
+    a.monitor.flightLedger=a.flightLedger;
     a.path=restorePreferences(settingsPath(false),local,a.config);
     if(!local.empty()){
         auto prefix=local.substr(0,local.find_last_of(L'.'));

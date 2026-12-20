@@ -6,9 +6,10 @@ namespace hud {
 Channels defaultChannels(){
     Channels result;
     for(auto& ch:channels)result.set(ch.id);
-    // First run and Auto share the same selection. Named modes keep their full category.
-    for(auto id:{Broadcast,Aprs,Metar,Towers,Quakes,Fires,Repeater,Road,Lightning,
-                 Ocean,Rail,Plants,Water,TrainsSky,RadioWx,Stations,Outages,FlightRestrictions,Parks})result.reset(id);
+    // First run and Default share one preset. Category modes still include every member.
+    for(auto id:{Broadcast,Aprs,PollutionMap,Metar,HamPass,Antipode,Towers,Position,
+                 Fires,GpsWeek,Locator,Repeater,HF,Ocean,Plants,Radiation,Water,
+                 Sidereal,TrainsSky,Cables,RadioWx,Stations})result.reset(id);
     return result;
 }
 bool inMode(Mode mode,Metric id){
@@ -322,9 +323,6 @@ void Instruments::plan(Model& m,const Config& c,Tick tick,bool hidden,const Read
         if(visible || (full && mapSource(id)) || requested==id || layout.preview==id ||
            (!full && c.locks[i]))demand.set(i);
     }
-    // Keep a smart plug feeding an enabled cumulative energy meter. Losing
-    // those samples would undercount consumption and cost while offscreen.
-    if(c.on(PlugPower) && (c.on(EnergyUse) || (c.on(PowerCost) && c.energyRate)))demand.set(PlugPower);
     if(hidden)return;
     if(!full && !layout.held && layout.nextBar!=Count && tick+5000>=layout.stripAt && c.readingOn(layout.nextBar))
         demand.set(layout.nextBar);
@@ -346,7 +344,7 @@ void Instruments::plan(Model& m,const Config& c,Tick tick,bool hidden,const Read
             // A pending fetch already owns this slot. Do not discard the
             // candidate just because its next allowed request is in the future.
             for(auto& task:tasks)if(task.work.valid() && task.feed==channel(id).feed)return true;
-            return !hardware(channel(id).feed)?due[channel(id).feed]<=now:id==Ups || id==PlugPower;
+            return !hardware(channel(id).feed)?due[channel(id).feed]<=now:id==Ups;
         }
         return id==Aircraft || id==Marine || id==Satellites || id==Weather || id==Weekly ||
                (id==SystemInfo?!m.sample.info.rows.empty():!m.sample[id].digits.empty());
@@ -534,8 +532,7 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             auto it=results.find(spec.id);
             if(it==results.end())continue;
             if(it->second.empty()){
-                notices[spec.id]=c.tr(spec.id==PlugPower && c.plugIp.empty()?L"Set plug IP":
-                    spec.id==PowerCost && !c.energyRate?L"Set rate":L"No sensor");
+                notices[spec.id]=c.tr(L"No sensor");
                 views.erase(spec.id);
                 continue;
             }

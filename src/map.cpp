@@ -1,4 +1,4 @@
-#include "instruments.hpp"
+#include "map-search.hpp"
 #include <sstream>
 #include <mutex>
 #include <cstdlib>
@@ -130,6 +130,24 @@ void collect(Reader r,const Projection& project,int south,int west,int halfWidth
     }
 }
 
+// Apply colors before drawing. Quantizing the finished image by its blue
+// channel erased warm roads and merged shipping lanes with the Jet coast.
+struct MapInk {
+    uint32_t road,rail,sea,coast,border;
+    static Color tint(uint32_t rgb,BYTE alpha){return Color((uint32_t(alpha)<<24)|rgb);}
+};
+MapInk inks(const MapLayer& layer){
+    if(layer.scope)return {0x9190ff,0xd0c8ff,0x55dbc9,0x786df5,0xa5a0ff};
+    if(layer.outlines)return {0x61c58f,0xb1f1bd,0x75deb4,0x5dca96,0x77d899};
+    switch(layer.palette){
+        case Skin::Evangelion:return {0xffa343,0xf6d89e,0x69f3bf,0x79c6e7,0x83b8c9};
+        case Skin::Polar:return {0x73d5c9,0xd2e5f4,0x74b9ff,0x55c0d2,0x98c3d7};
+        case Skin::FrutigerAero:return {0xb6ed71,0xd7f6ff,0x5cf4e1,0x5acaff,0x92d3ea};
+        case Skin::Amp:return {0xffd56a,0x94f786,0x70c8f6,0x77b9eb,0xa7adcc};
+        default:return {0xdca05d,0xcac0f1,0x4fdbce,0x68c7e9,0x7ab7cf};
+    }
+}
+
 // Each tile carries separate streams for country, major state and local
 // boundaries. Decode only the levels useful at this atlas scale.
 struct Borders {
@@ -173,21 +191,69 @@ struct Borders {
         collect(r,project,south,west,w,h,map.regions,w>=250?128:32);
         return true;
     }
-    void draw(Graphics& canvas,bool wall,bool wire,bool pixelMap){
-        canvas.SetSmoothingMode(pixelMap?SmoothingModeNone:SmoothingModeAntiAlias);
-        Color ink=pixelMap?Color(128,125,215):wire?Color(92,189,143):Color(122,183,207);
+    void draw(Graphics& canvas,bool wall,const MapInk& ink){
+        canvas.SetSmoothingMode(SmoothingModeAntiAlias);
         auto stroke=[&](GraphicsPath& path,BYTE opacity,float width){
             if(!path.GetPointCount())return;
-            Pen pen(Color(opacity,ink.GetR(),ink.GetG(),ink.GetB()),width);
+            Pen pen(MapInk::tint(ink.border,opacity),width);
             pen.SetLineJoin(LineJoinRound);
             canvas.DrawPath(&pen,&path);
         };
-        stroke(states,54,wall?.86f:.72f);
-        stroke(countries,83,wall?1.05f:.88f);
+        stroke(states,76,wall?1.f:.82f);
+        stroke(countries,114,wall?1.18f:1.f);
     }
 };
 
 #include "map-context.inc"
+}
+
+// Search the same labels the renderer uses, including tiles well outside
+// the current viewport. Skip the polygon and road streams entirely.
+void search::addPlaces(search::Atlas& out,const Place& origin){
+    const hud::Atlas world,admin(15,"ADM1"),context(9,"GEO1");
+    auto add=[&](Place p,Kind kind,unsigned rank=0){
+        if(!p.valid())return;
+        auto key=fold(p.name+p.region);
+        if(!key.empty())out.push_back({std::move(p),kind,std::move(key),rank});
+    };
+    add(origin,City,256);
+    for(int id=0;id<rows*cols;++id){
+        int south=id/cols*step-90,west=id%cols*step-180;
+        auto labels=[&](const hud::Atlas& atlas,Kind kind,unsigned streams){
+            if(!atlas.data)return;
+            Reader r=atlas.tile(id);
+            if(r.left()<2*streams)return;
+            unsigned skip=0;
+            for(unsigned i=0;i<streams;++i)skip+=r.word();
+            if(skip>r.left())return;
+            r.p+=skip;
+            bool summit=kind==Peak;
+            if(summit && r.left()<2)return;
+            unsigned left=summit?r.word():65536;
+            double scale=summit?3./2048:1./unit;
+            while(left-- && r.left()>=(summit?7u:6u)){
+                int x=r.word(),y=r.word();
+                unsigned rank=summit?r.word():*r.p++,len=*r.p++;
+                if(len>r.left())return;
+                add({fromBytes({reinterpret_cast<const char*>(r.p),len}),south+y*scale,west+x*scale},kind,rank);
+                r.p+=len;
+            }
+        };
+        labels(world,City,2);labels(admin,Region,3);labels(context,Peak,1);
+    }
+    // Airports are useful by both code and full name. The detailed US
+    // lookout and summit catalogs are regional, like their map symbols.
+    for(char type:{'a','p','l'}){
+        std::istringstream lines(tile(type,type=='a'?Place{}:origin));
+        std::string line;
+        while(std::getline(lines,line)){
+            auto f=columns(line,'\t');
+            if(f.size()<4)continue;
+            Place p{fromBytes(f[2]),std::strtod(f[0].c_str(),nullptr),std::strtod(f[1].c_str(),nullptr)};
+            if(type=='a' && !f[3].empty())p.region=L" · "+fromBytes(f[3]);
+            add(std::move(p),type=='a'?Airport:type=='p'?Peak:Lookout);
+        }
+    }
 }
 
 // The orbit feed gives slant range, not distance along the surface.
@@ -276,8 +342,23 @@ void pollutionRaster(MapLayer& map,const AirField& field,int w,int h,int halfWid
 }
 }
 
+// Individual cards have a single subject. Enabling another reading should
+// never add its overlays to this card or invalidate the card's cached tile.
+unsigned MapLayer::panelLayers(Metric reading){
+    constexpr unsigned base=PanelMap|HideRoads;
+    switch(reading){
+        case Satellites:return base|CitiesOnly;
+        case Marine:return base|Shipping;
+        case Rail:return base|RailLines;
+        case Road:return PanelMap|Highways;
+        case Aircraft:case FlightRestrictions:case Metar:return base|AirportSites;
+        case Fires:case Wildfires:return base|FireSites;
+        case Parks:case Volcano:return base|Terrain;
+        default:return base;
+    }
+}
 bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int extraWidth,
-                       std::shared_ptr<const AirField> air,int viewW,int viewH,bool globe,bool wire,bool pixelMap,unsigned networks){
+                       std::shared_ptr<const AirField> air,int viewW,int viewH,bool globe,bool wire,bool pixelMap,unsigned networks,size_t skin){
     using namespace Gdiplus;
     static const Atlas atlas,context(9,"GEO1"),admin(15,"ADM1"),routes(16,"NET1"),shipping(17,"SEA1");
     if(!atlas.data || !place.valid() || miles<1 || cell<1)return false;
@@ -290,15 +371,18 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
     const int halfHeight=wall?viewH/2:(air?82:satellite?47:54)+extraHalf;
     const int resolution=wall?320:std::min(cell,960);
     const int w=std::max(1,MulDiv(2*halfWidth,resolution,320)),h=std::max(1,MulDiv(halfHeight*2,resolution,320));
-    if(!globe && width==w && height==h && lat==place.lat && lon==place.lon && range==miles && air==airField && outlines==wire && scope==pixelMap && transport==networks)return true;
-    transport=networks;
+    if(!globe && width==w && height==h && lat==place.lat && lon==place.lon && range==miles && air==airField && outlines==wire && scope==pixelMap && transport==networks && palette==skin)return true;
+    transport=networks;palette=skin;
     scope=pixelMap;
     outlines=wire;
     range=0;cities.clear();regions.clear();summits.clear();lookouts.clear();airports.clear();
     double phi=place.lat*rad;
     Projection project{std::sin(phi),std::cos(phi),place.lon,globe?double(extent):earth*extent/miles,globe};
     Context detail(project,halfWidth,halfHeight,miles,wall,*this);
-    if(!air || wall)detail.local(place);
+    const bool panel=networks&PanelMap;
+    const bool citiesOnly=networks&CitiesOnly;
+    const bool contextVisible=!air || wall;
+    if(contextVisible && (!panel || (networks&(AirportSites|FireSites|Terrain))))detail.local(place);
     // Reject tiles outside the enclosing circle, allowing for half a tile
     // diagonal. The spherical test wraps naturally at the international date line.
     double angle=(globe?90*rad:std::hypot(double(halfWidth),double(halfHeight))/project.scale) + step*.71*rad;
@@ -314,62 +398,58 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
         double a=project.sl*std::sin(latCenter),b=project.cl*std::cos(latCenter);
         for(int col=0;col<cols;++col){
             if(a+b*dx[col]<bound)continue;
-            if(miles<=1500 && (!air || wall) && context.data)detail.add(context.tile(row*cols+col),row,col);
+            if(miles<=1500 && contextVisible && (!panel || (networks&(Terrain|Highways))) && context.data)
+                detail.add(context.tile(row*cols+col),row,col);
             if((networks&Shipping) && shipping.data && miles<(wall?3600:1150) && (!air || wall))
                 detail.addTransport(shipping.tile(row*cols+col),row,col,true);
-            if(networks && routes.data && miles<(wall?950:350) && (!air || wall))
+            if((networks&(RailLines|Highways|Shipping)) && routes.data && miles<(wall?950:350) && contextVisible)
                 detail.addTransport(routes.tile(row*cols+col),row,col);
             int west=col*step-180;
-            if(admin.data && (!air || wall) &&
+            if(!panel && admin.data && contextVisible &&
                !borders.add(admin.tile(row*cols+col),project,south,west,*this,halfWidth,halfHeight))return false;
             auto r=atlas.tile(row*cols+col);
             if(r.left()<4)continue;
             unsigned fine=r.word(),coarse=r.word();
             if(fine+coarse>r.left())return false;
             auto mid=r.p+fine,end=mid+coarse;
-            if(!coast.add(miles<240?Reader{r.p,mid}:Reader{mid,end},project,south,west))return false;
+            if(!citiesOnly && !coast.add(miles<240?Reader{r.p,mid}:Reader{mid,end},project,south,west))return false;
             collect({end,r.end},project,south,west,halfWidth,halfHeight,cities,wall?192:48);
         }
     }
 
+    // Satellite cards use just projected city labels over the skin's own grid.
+    if(citiesOnly){
+        pixels.assign(w*h,0);
+        airField.reset();
+        width=w;height=h;lat=place.lat;lon=place.lon;range=miles;
+        return true;
+    }
     // Build only the patch under the plot. Cover water first, then clear
     // land using a single even-odd path so adjacent tiles share clean edges.
     pixels.resize(w*h);
     Bitmap image(w,h,w*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
     Graphics canvas(&image);
     canvas.SetPageUnit(UnitPixel);
-    canvas.Clear(wire?Color(0,0,0,0):wall?Color(5,30,46):Color(54,25,108,156));
+    Color ocean=scope?(wall?Color(13,12,36):Color(63,53,45,141)):
+                      (wall?Color(5,30,46):Color(54,25,108,156));
+    canvas.Clear(wire?Color(0,0,0,0):ocean);
     canvas.TranslateTransform(w*.5f,h*.5f);
     canvas.ScaleTransform(w/(2.f*halfWidth),h/(2.f*halfHeight));
     detail.drawSea(canvas);
     if(!wire && coast.land.GetPointCount()){
         canvas.SetCompositingMode(CompositingModeSourceCopy);
-        SolidBrush clear(wall?Color(Context::landColor):Color(0,0,0,0));
+        SolidBrush clear(wall?Color(detail.landColor):Color(0,0,0,0));
         canvas.FillPath(&clear,&coast.land);
         canvas.SetCompositingMode(CompositingModeSourceOver);
     }
     if(!air || wall)detail.draw(canvas,coast.land,pixels);
     if(coast.lines.GetPointCount()){
-        canvas.SetSmoothingMode(scope?SmoothingModeNone:SmoothingModeAntiAlias);
-        Pen coastline(Color(165,104,199,233),wall?1.1f:.85f);
+        canvas.SetSmoothingMode(SmoothingModeAntiAlias);
+        Pen coastline(MapInk::tint(detail.ink.coast,scope?226:185),wall?1.25f:1.f);
         coastline.SetLineJoin(LineJoinRound);
         canvas.DrawPath(&coastline,&coast.lines);
     }
-    // Soften coastlines under the compass, scale and snapshot time without
-    // adding opaque boxes. This runs only when the cached map is rebuilt.
-    canvas.Flush(FlushIntentionSync);
-    // Reuse the geometry cache. Restrict the geography layer to indigo before
-    // drawing the AQI or incident overlays, which retain their warning colors.
-    if(scope)for(auto& p:pixels){
-        unsigned b=p&255;
-        if(b>70)p=0xff6960db;
-        else if(wall){
-            unsigned shade=b>22?(b-22):0;
-            p=0xff030308+(shade/4)*0x010103;
-        }else if(b>35)p=0x88373182;
-        else p=p?0x23040410:0;
-    }
-    borders.draw(canvas,wall,wire,pixelMap);
+    borders.draw(canvas,wall,detail.ink);
     canvas.Flush(FlushIntentionSync);
     airField=std::move(air);
     if(airField)pollutionRaster(*this,*airField,w,h,halfWidth,halfHeight,wall?miles:0);

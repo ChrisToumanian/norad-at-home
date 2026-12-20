@@ -7,7 +7,8 @@
         g.ScaleTransform(pixel/u,pixel/u);w*=u/pixel;h*=u/pixel;
         const Color ink(238,238,240),body(210,209,212),muted(167,166,170),divider(54,54,56);
         const auto* active=view.current();
-        Metric id=active?active->type:view.manual.layer;
+        const bool catalogOnly=!active && !view.manual.catalogShip.empty();
+        Metric id=active?active->type:catalogOnly?Marine:view.manual.layer;
         const bool air=id==PollutionMap && view.pollution;
         auto note=active && id==Aprs?active->item.aprs.get():nullptr;
         auto face=c.language==Language::English?L"Segoe UI Variable Text":c.locale().font;
@@ -41,12 +42,16 @@
         float x=pad;
         if(active){symbol(id,11,14,-1,body,.95f,active->item.glyph);x=26;}
         text(c.tr(id==Count?L"Regional map":readingName(id)),heading,body,x,14,w-x);
-        auto name=active?active->item.name:c.place.name;
+        auto name=active?active->item.name:view.manual.namedPin.valid()?view.manual.namedPin.name:c.place.name;
         auto description=active?active->item.description(c):wstring{};
         if(!active){
             description=view.visible?std::to_wstring(view.visible)+L"  "+c.tr(L"In view"):wstring(c.tr(L"No reports"));
             if((id==Cables && !view.cables.empty()) || (id==Radar && (!view.radar.empty() || view.clouds)))
                 description=channel(id).source;
+        }
+        if(catalogOnly){
+            name=view.manual.catalogShip;
+            description=c.tr(L"No position");
         }
         if(air){
             Instrument local;local.aqi=view.pollution->values[AirField::count/2];
@@ -68,10 +73,14 @@
             paragraph(description,normal,muted,42);
         y+=9;
         line(pad,y,w-pad,y,divider);
-        const float begin=y+10,bottom=h-(active?70.f:39.f);
+        const float begin=y+10,bottom=h-(active?37.f:3.f);
         const float page=std::max(1.f,bottom-begin),usable=span-9;
         const auto& manual=view.manual;
         auto fields=details(active,id,air);
+        if(catalogOnly){
+            fields.push_back({L"MMSI",std::to_wstring(manual.selected.track),L""});
+            fields.insert(fields.end(),manual.registry.begin(),manual.registry.end());
+        }
         if(active){
             // Keep the live telemetry first. Details from a later lookup
             // append at the bottom without moving already visible rows.
@@ -82,6 +91,10 @@
             if(note && !note->text.empty())
                 fields.insert(fields.begin(),{note->title,note->text,L""});
             const auto& item=active->item;
+            if(datedReport(id) && item.utc)
+                fields.insert(fields.begin(),{L"Last reported",L"",L"",item.utc,true});
+            if(id==Marine && item.shipSource!=ShipSource::Aishub)
+                append({L"Source",shipCredit(item.shipSource),L""});
             for(const auto& field:item.fields)append(field);
             for(const auto& field:item.extraFields)append(field);
             if(description.size()>44 && description!=name)
@@ -97,7 +110,8 @@
         };
         vector<Row> rows;
         float total=0;
-        if(!active && !air){
+        if(!active && manual.namedPin.valid())fields=manual.registry;
+        if(!active && !air && fields.empty()){
             std::array<unsigned,ReadingEnd> counts{};
             for(auto& t:view.targets)if(view.inFrame(t))++counts[t.type];
             vector<Metric> layers;
@@ -128,7 +142,7 @@
             rows.push_back({std::move(key),std::move(value),total,height,keyHeight});
             total+=height;
         }
-        if(active && !manual.attribution.empty()){
+        if((active || catalogOnly || manual.namedPin.valid()) && !manual.attribution.empty()){
             rows.push_back({{},manual.attribution,total,27,0});total+=27;
         }
         const int limit=std::max(0,int(std::ceil(total-page)));
@@ -175,11 +189,8 @@
             }
         }
         if(active){
-            line(pad,h-69,w-pad,h-69,divider);
-            text(reportSource(*active,id,note,now),small,muted,pad,h-54,span-49);
-            if(active->item.utc)text(c.timeLabel(active->item.utc),small,muted,w-59,h-54,56,true);
+            line(pad,h-36,w-pad,h-36,divider);
+            text(reportSource(*active,id,note,now),small,muted,pad,h-18,span-49);
+            if(active->item.utc)text(c.timeLabel(active->item.utc),small,muted,w-59,h-18,56,true);
         }
-        line(pad,h-35,w-pad,h-35,divider);
-        text(c.tr(L"Map objects"),normal,muted,pad,h-14,span-55);
-        text(std::to_wstring(view.targets.size()),normal,ink,w-57,h-14,54,true);
     }

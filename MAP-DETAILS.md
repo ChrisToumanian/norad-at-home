@@ -76,11 +76,25 @@ Keep the same ID for successive observations of a run and assign a fresh ID for 
 | Reservoirs | Station ID, observation date, storage, percentage of capacity and seasonal comparison. |
 | Power plants | Facility name, primary fuel and rated capacity from the plant catalog. |
 
+## Map search
+
+Press **Ctrl+F** in Map. Local matching includes built-in cities, regions, airports and terrain names. Parks and other reading results follow their switches. Search checks loaded contacts even when density or zoom hides their markers. It lists up to 60 matches, with objects first and cities, airports and other places last.
+
+**Updated within** filters the window’s live map by report age, from 5 minutes to 24 hours. It starts at one hour. Search uses a separate 48-hour window for dated reports. APRS keeps its 15-minute limit in both. Static data, predicted orbits and scheduled events keep their own timing. Sources may supply shorter histories. Extending the slider cannot recover reports the app never received.
+
+The map holds recent aircraft, vessel and train positions in memory, keeping the latest available fix for each ID. Turning off a layer clears its list. **Last reported** gives the time of an older observation. A selection centers the map once. **Ctrl+Home** returns to your saved location.
+
+After a short typing pause, a search without an exact local match can check enabled providers in the background. With Flight grid on, a likely flight number, US registration or aircraft address can go to [adsb.lol](https://www.adsb.lol/). These checks share the regular flight request budget. With Marine traffic on, a possible vessel name or MMSI can go to [Open Waters](https://openwaters.io/api/ais/). Its name search uses a prefix. A match in the [cruise name index](src/cruise-names.inc) can also find a word at the end of a ship name, such as *Princess*. The app checks up to 20 matching ship IDs in at most two batches. It skips the second batch if the first is slow or fails. The same age limit applies to every ship. Coverage depends on available AISHub and Open Waters volunteer reports. The name index contains no coordinates. A catalog match can appear even when no recent position is available.
+
+Vessel search contains information from the [Open Waters AIS volunteer database](https://openwaters.io/ais/), available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). See [provider credits](https://openwaters.io/ais/faq/license/) and [AISHub terms](https://www.aishub.net/terms).
+
 ## Selection lookups and privacy
 
-Clicking an eligible aircraft or vessel automatically checks for a public record if one is missing from the cache. Hovering and panning alone send no registry requests. The other layers use the data already collected for that reading.
+Selecting a result or marker can retrieve additional facts for that one object. Hovering and panning alone send no registry requests. Local CSV records stay out of these lookups.
 
 - [ADSBdb](https://www.adsbdb.com/) receives the aircraft’s Mode S address.
 - [Open Waters](https://openwaters.io/api/ais/) receives the vessel’s MMSI. The app uses vessel particulars attributed to [Wikidata](https://www.wikidata.org/) under CC0. A passenger vessel’s linked Wikidata item ID can be sent to Wikidata for capacity.
 
-These requests send an object identifier. Providers also see the requesting IP address. The app matches replies to the selected ID, limits lookups to one job at a time and waits at least five seconds between jobs. It holds up to 128 results in memory. Successful results normally last six hours and empty results ten minutes. A provider’s retry delay can extend the wait. Missing details leave the original report available.
+- [Wikidata](https://www.wikidata.org/) can receive a public identifier such as a satellite catalog number, registration or airport code. For named objects such as cities or parks, the app can send a name and compare coordinates locally. It skips ambiguous matches. Anonymous events and weather pixels retain their original reports.
+
+Providers also see the requesting IP address. The app matches replies to the selected ID, limits lookups to one job at a time and waits at least five seconds between jobs. It holds up to 128 results in memory. Successful results normally last six hours and empty results ten minutes. A provider’s retry delay can extend the wait. Missing details leave the original report available.

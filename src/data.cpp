@@ -1,4 +1,4 @@
-#include "instruments.hpp"
+#include "map-search.hpp"
 #include <shlobj.h>
 #include <winhttp.h>
 #include <picojson.h>
@@ -131,7 +131,7 @@ void EnergyMeter::load(const wstring& file){
     if(!loadObject(path,data))return;
     auto stamp=num(data,"date",0);
     if(!(stamp>=20000101 && stamp<=99991231))return;
-    date=unsigned(stamp);plug=str(data,"plug");
+    date=unsigned(stamp);
     for(unsigned i=1;i<wh.size();++i){
         auto& row=data.get(std::to_string(i));
         if(!row.is<picojson::object>())continue;
@@ -142,7 +142,7 @@ void EnergyMeter::load(const wstring& file){
 void EnergyMeter::save(){
     if(path.empty() || !dirty)return;
     picojson::object data;
-    data["date"]=Json(double(date));data["plug"]=Json(utf8(plug));
+    data["date"]=Json(double(date));
     for(unsigned i=1;i<wh.size();++i){
         picojson::object totals;
         totals["day"]=Json(wh[i].day);totals["month"]=Json(wh[i].month);
@@ -167,8 +167,6 @@ bool loadConfig(const wstring& path, Config& c){
         for(size_t i=0;i<list.size();++i)if(list[i].key==key){c.skin=i;break;}
     }
     c.language=languageFromCode(str(obj,"language"));
-    c.decorativeJapanese=true;
-    flag("decorativeJapanese",c.decorativeJapanese);
     c.mask=integer("readings",c.mask,0,(1<<Count)-1);
     // Upgrade the former default selection without expanding a custom selection.
     auto savedCount=num(obj,"readingCount",0);
@@ -203,6 +201,9 @@ bool loadConfig(const wstring& path, Config& c){
     c.windowed=true;c.windowMaximized=false;
     flag("windowed",c.windowed);flag("windowMaximized",c.windowMaximized);
     c.windowDensity=integer("windowDensity",defaultDensity,10,maxDensity);
+    int minutes=integer("windowMinutes",60,5,1440);
+    if(std::find(std::begin(reportMinutes),std::end(reportMinutes),minutes)!=std::end(reportMinutes))
+        c.windowMinutes=minutes;
     c.windowDisplay=str(obj,"windowDisplay");
     c.windowLeft=integer("windowLeft",0,-32768,32768);
     c.windowTop=integer("windowTop",0,-32768,32768);
@@ -231,10 +232,6 @@ bool loadConfig(const wstring& path, Config& c){
     flag("useUtc",c.useUtc);
     const int modeId=integer("operationMode",0,0,16);
     c.mode=savedMode(modeId);
-    double rate=num(obj,"energyRate",0);
-    if(rate>0 && rate<=1000)c.energyRate=rate;
-    auto plug=str(obj,"plugIp");
-    if(validPlug(plug))c.plugIp=plug;
     c.radioModes=integer("radioModes",15,1,15);
     c.radioBands=integer("radioBands",7,1,7);
     if(obj.get("instruments").is<picojson::object>()){
@@ -243,7 +240,10 @@ bool loadConfig(const wstring& path, Config& c){
             for(int i=PcPower;i<=SolarPotential;++i)c.enabled.reset(i);
         // Fold cruise-only configurations into the existing Marine traffic switch.
         if(flags.get("Cruise ships").is<bool>() && flags.get("Cruise ships").get<bool>())c.setReading(Marine,true);
-        // Older Traffic and Auto presets gain the maps. Saved per-reading
+        // Older profiles may predate these feeds. The new Default preset should
+        // only opt users in on first run or when they explicitly select it.
+        for(auto id:{Quakes,Road,Lightning,Rail,Outages,Parks})c.enabled.reset(id);
+        // Older Traffic and Default presets gain the maps. Saved per-reading
         // flags below still take precedence over these initial values.
         bool traffic=c.mode==TrafficMode && (c.mask&(bit(Aircraft)|bit(Marine)));
         if(!traffic && !(c.mode==AllMode && c.mask)){
@@ -321,7 +321,6 @@ bool saveConfig(const wstring& path,const Config& c){
     picojson::object obj;
     obj["skin"]=Json(utf8(c.theme()?c.theme()->key:L"default"));
     obj["language"]=Json(utf8(c.locale().code));
-    obj["decorativeJapanese"]=Json(c.decorativeJapanese);
     obj["readings"]=Json(double(c.mask));obj["readingCount"]=Json(double(Count));
     obj["primaryBGR"]=Json(double(c.color));
     obj["useSkinPrimary"]=Json(c.color==c.skinPrimary());
@@ -333,6 +332,7 @@ bool saveConfig(const wstring& path,const Config& c){
     obj["animate"]=Json(c.animate);obj["fullMap"]=Json(c.fullMap);
     obj["windowed"]=Json(c.windowed);obj["windowMaximized"]=Json(c.windowMaximized);
     obj["windowDensity"]=Json(double(c.windowDensity));
+    obj["windowMinutes"]=Json(double(c.windowMinutes));
     obj["windowDisplay"]=Json(utf8(c.windowDisplay));
     obj["windowLeft"]=Json(double(c.windowLeft));obj["windowTop"]=Json(double(c.windowTop));
     unsigned groups=0;
@@ -356,8 +356,6 @@ bool saveConfig(const wstring& path,const Config& c){
     obj["hideStationary"]=Json(c.hideStationary);
     obj["eventPriority"]=Json(c.priority);obj["instrumentTones"]=Json(c.tones);
     obj["useUtc"]=Json(c.useUtc);
-    obj["energyRate"]=Json(c.energyRate);
-    obj["plugIp"]=Json(utf8(c.plugIp));
     obj["operationMode"]=Json(double(modeIds[c.mode]));
     obj["radioModes"]=Json(double(c.radioModes));obj["radioBands"]=Json(double(c.radioBands));
     picojson::object readings;
@@ -485,7 +483,7 @@ bool WeatherCache::load(const wstring& path,const Place& place,Tick utc){
 
 // Fixed HTTPS endpoints only. Never block the tray thread or allow a redirect
 // to send a location to a different service.
-static string download(const wchar_t* host,const wstring& path,bool schedule=false,unsigned* retrySeconds=nullptr,size_t cap=0){
+static string download(const wchar_t* host,const wstring& path,bool schedule=false,unsigned* retrySeconds=nullptr,size_t cap=0,bool quick=false){
     const bool orbit=!wcscmp(host,L"celestrak.org");
     const bool marine=!wcscmp(host,L"ais.openwaters.io");
     const size_t limit=cap?cap:orbit?8*1024*1024:marine?4*1024*1024:schedule?3*1024*1024:retrySeconds?1024*1024:262144;
@@ -496,7 +494,8 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
     // This call runs on the dedicated launch worker, independent of weather.
     const bool slow=cap && (!wcscmp(host,L"www.adsb.lol") || !wcscmp(host,L"ssd-api.jpl.nasa.gov") ||
                               !wcscmp(host,L"api.ioda.inetintel.cc.gatech.edu"));
-    WinHttpSetTimeouts(session.get(),4000,4000,5000,schedule?45000:slow?35000:cap?10000:6000);
+    if(quick)WinHttpSetTimeouts(session.get(),1200,1300,1200,2200);
+    else WinHttpSetTimeouts(session.get(),4000,4000,5000,schedule?45000:slow?35000:cap?10000:6000);
     Handle conn(WinHttpConnect(session.get(),host,INTERNET_DEFAULT_HTTPS_PORT,0),WinHttpCloseHandle);
     if(!conn)return {};
     const bool trains=!wcscmp(host,L"rata.digitraffic.fi") && path==L"/api/v2/graphql/graphql";
@@ -524,7 +523,8 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
     string data;
     char block[4096];
     DWORD n=0;
-    while(data.size()<limit){
+    const auto deadline=quick?GetTickCount64()+4000:0;
+    while(data.size()<limit && (!deadline || GetTickCount64()<deadline)){
         if(!WinHttpReadData(req.get(),block,sizeof(block),&n))return {};
         if(!n){
             recordReceipt(host,path,data.size());
@@ -533,6 +533,9 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
         data.append(block,n);
     }
     return {};
+}
+string wikiData(const wstring& path,unsigned& retry){
+    return download(L"www.wikidata.org",path,false,&retry,3*1024*1024,true);
 }
 string downloadLookup(const wchar_t* host,const wstring& path,unsigned& retry){
     return download(host,path,false,&retry,1024*1024);
@@ -554,7 +557,10 @@ static int flightRadius(bool regional,int density){
     if(!regional)return FlightGrid::radius;
     return std::clamp(FlightGrid::regionalRadius+(density-defaultDensity)/2,FlightGrid::regionalRadius,250);
 }
-AircraftFeed parseAircraft(const string& body,bool regional,int density){
+string search::requestData(Metric type,const wstring& path,unsigned& retry){
+    return download(type==Aircraft?L"api.adsb.lol":L"ais.openwaters.io",path,false,&retry,524288,true);
+}
+static AircraftFeed readAircraft(const string& body,bool regional,int density,const Place* origin){
     const size_t capacity=density?maxDensity:mapFeedLimit;
     Json root;
     if(!picojson::parse(root,body).empty()||!root.is<picojson::object>())return {};
@@ -566,16 +572,20 @@ AircraftFeed parseAircraft(const string& body,bool regional,int density){
         if(!row.is<picojson::object>()||str(row,"alt_baro")==L"ground")continue;
         // The point endpoint gives distance in nautical miles and bearing
         // clockwise from true north. Track describes travel, not position.
-        const double miles=num(row,"dst",-1)*1.150779448;
-        const double bearing=num(row,"dir",-1),age=num(row,"seen_pos",-1);
-        if(miles<0 || miles>flightRadius(regional,density) || bearing<0 || bearing>360 ||
-           age<0 || age>60 || std::abs(num(row,"lat",999))>90 || std::abs(num(row,"lon",999))>180)continue;
+        const double lat=num(row,"lat",999),lon=num(row,"lon",999),age=num(row,"seen_pos",-1);
+        if(age<0 || age>(origin?searchLifetime:density?3600:60) || std::abs(lat)>90 || std::abs(lon)>180)continue;
+        // Identifier queries give absolute coordinates without dst/dir.
+        const double miles=origin?distanceMiles(origin->lat,origin->lon,lat,lon):num(row,"dst",-1)*1.150779448;
+        const double bearing=origin?bearingTo(*origin,lat,lon):num(row,"dir",-1);
+        if(miles<0 || (!origin && miles>flightRadius(regional,density)) || bearing<0 || bearing>360)continue;
         auto track=num(row,"track",-1);
         if(track<0||track>360)track=-1;
         auto call=str(row,"flight");
         call.erase(std::remove_if(call.begin(),call.end(),[](wchar_t ch){
             return ch<=L' '||ch>126;
         }),call.end());
+        if(call.empty() && origin)call=str(row,"r");
+        if(call.empty() && origin)call=str(row,"hex");
         if(call.empty())call=L"—";
         auto reading=[&](const char* key,int low,int high)->std::optional<int>{
             const auto n=num(row,key,low-1);
@@ -629,6 +639,12 @@ AircraftFeed parseAircraft(const string& body,bool regional,int density){
     }
     return result;
 }
+AircraftFeed parseAircraft(const string& body,bool regional,int density){
+    return readAircraft(body,regional,density,nullptr);
+}
+AircraftFeed search::flightPositions(const string& body,const Place& center){
+    return readAircraft(body,true,maxDensity,&center);
+}
 AircraftFeed fetchAircraft(Place center,bool regional){
     return fetchMapAircraft(center,regional,0);
 }
@@ -642,7 +658,7 @@ AircraftFeed fetchMapAircraft(Place center,bool regional,int density){
     feed.retrySeconds=delay;
     return feed;
 }
-static MarineFeed readMarine(const string& body,const Place& center,Tick utc,const vector<unsigned>* cruise,size_t capacity=mapFeedLimit,int radius=MarineGrid::radius){
+static MarineFeed readMarine(const string& body,const Place& center,Tick utc,const vector<unsigned>* cruise,size_t capacity=mapFeedLimit,int radius=MarineGrid::radius,bool searchOnly=false){
     Json root;
     if(!center.valid() || !picojson::parse(root,body).empty() || !root.is<picojson::object>() ||
        str(root,"type")!=L"FeatureCollection" || !root.get("features").is<picojson::array>())return {};
@@ -652,8 +668,7 @@ static MarineFeed readMarine(const string& body,const Place& center,Tick utc,con
         if(!feature.is<picojson::object>())continue;
         const auto& props=feature.get("properties");
         const auto& geom=feature.get("geometry");
-        // Accept only the source whose credited app display terms we use.
-        if(!props.is<picojson::object>() || str(props,"source")!=L"aishub" || str(props,"kind")!=L"vessel" ||
+        if(!props.is<picojson::object>() || str(props,"kind")!=L"vessel" ||
            !geom.is<picojson::object>() || str(geom,"type")!=L"Point" ||
            !geom.get("coordinates").is<picojson::array>())continue;
         const auto& xy=geom.get("coordinates").get<picojson::array>();
@@ -663,8 +678,19 @@ static MarineFeed readMarine(const string& body,const Place& center,Tick utc,con
         auto id=num(props,"mmsi",0);
         if(id<1 || id>999999999 || std::floor(id)!=id)continue;
         auto seen=parseLaunchTime(str(props,"seen"));
-        if(!seen || seen>utc+60 || seen+15*60<utc)continue;
+        // Only an explicit search may return a dated last position. Keep
+        // the regular moving layers and cruise survey on their live policy.
+        if(!seen || seen>utc+60 || seen+(searchOnly?searchLifetime:marineLifetime)<utc)continue;
         Vessel ship;
+        auto source=str(props,"source");
+        if(source!=L"aishub"){
+            if(!searchOnly)continue;
+            if(source.rfind(L"station:",0)==0 && source.size()>8)ship.source=ShipSource::Volunteer;
+            else if(source==L"kystverket")ship.source=ShipSource::Kystverket;
+            else if(source==L"barentswatch")ship.source=ShipSource::BarentsWatch;
+            else if(source==L"digitraffic")ship.source=ShipSource::Digitraffic;
+            else continue;
+        }
         ship.mmsi=unsigned(id);ship.seen=seen;
         ship.miles=distanceMiles(center.lat,center.lon,lat,lon);
         if(cruise){
@@ -711,6 +737,9 @@ static MarineFeed readMarine(const string& body,const Place& center,Tick utc,con
         result.include(ship,capacity);
     }
     return result;
+}
+MarineFeed search::vesselPositions(const string& body,const Place& center,Tick utc){
+    return readMarine(body,center,utc,nullptr,50,12438,true);
 }
 MarineFeed parseMarine(const string& body,const Place& center,Tick utc,size_t capacity){
     return readMarine(body,center,utc,nullptr,capacity);

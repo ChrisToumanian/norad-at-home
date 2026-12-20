@@ -63,11 +63,17 @@ struct Context {
     int halfWidth,halfHeight,miles;
     bool wall;
     MapLayer& map;
+    const MapInk ink=inks(map);
+    const uint32_t landColor=map.scope?0xff030308:0xff050c12;
     std::map<int,ReliefTile> relief;
     GraphicsPath trunk,roads,localRail,mainRail,lanes,corridors;
     Context(const Projection& p,int x,int y,int range,bool full,MapLayer& layer):
         project(p),halfWidth(x),halfHeight(y),miles(range),wall(full),map(layer){}
     void landmark(char type,double lat,double lon,int priority,std::string_view name){
+        if(map.transport&MapLayer::PanelMap){
+            auto layer=type=='a'?MapLayer::AirportSites:type=='l'?MapLayer::FireSites:MapLayer::Terrain;
+            if(!(map.transport&layer))return;
+        }
         auto& list=type=='a'?map.airports:type=='l'?map.lookouts:map.summits;
         size_t limit=wall?96:24;
         if(list.size()>=limit && priority<=list.back().priority)return;
@@ -134,7 +140,8 @@ struct Context {
         double south=row*step-90,west=col*step-180;
         unsigned bytes=r.word();
         if(bytes+2>r.left())return;
-        if(bytes)relief[row*cols+col].load({r.p,r.p+bytes});
+        if(bytes && (!(map.transport&MapLayer::PanelMap) || (map.transport&MapLayer::Terrain)))
+            relief[row*cols+col].load({r.p,r.p+bytes});
         r.p+=bytes;
         unsigned count=r.word();
         for(unsigned i=0;i<count;i++){
@@ -181,7 +188,6 @@ struct Context {
         return tile==relief.end()?0:tile->second.shade(u-i,1-(v-j));
     }
     static constexpr unsigned wallRelief=7,desktopRelief=9;
-    static constexpr uint32_t landColor=0xff050c12;
     void shadeLand(vector<uint32_t>& pixels,const vector<uint32_t>& samples,int w,int h) const{
         // Bilinear, pixel-center aligned, using the same tint as the desktop.
         const int width=2*halfWidth,height=2*halfHeight;
@@ -193,7 +199,7 @@ struct Context {
         uint32_t tint[wallRelief+1];
         for(unsigned a=0;a<=wallRelief;++a){
             auto mix=[&](unsigned ch,unsigned light){return (ch*(255-a)+127)/255+a*light/100;};
-            tint[a]=0xff000000|(mix(5,40)<<16)|(mix(12,75)<<8)|mix(18,100);
+            tint[a]=0xff000000|(mix((landColor>>16)&255,40)<<16)|(mix((landColor>>8)&255,75)<<8)|mix(landColor&255,100);
         }
         for(int y=0;y<height;++y){
             int sy=coord(y,h,height),fy=sy&255;
@@ -214,9 +220,9 @@ struct Context {
         if(!corridors.GetPointCount())return;
         const float zoom=float(miles)/(wall?3600:1150);
         const float fade=std::min(1.f,4.f*(1-zoom));
-        const float alpha=(wall?165.f:138.f)*fade/(1+zoom*2);
+        const float alpha=(wall?197.f:186.f)*fade/(1+zoom*2);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
-        Pen pen(Color(BYTE(alpha),68,193,203),wall?1.45f:.95f);
+        Pen pen(MapInk::tint(ink.sea,BYTE(alpha)),wall?1.55f:1.05f);
         pen.SetDashStyle(DashStyleDash);
         g.DrawPath(&pen,&corridors);
     }
@@ -254,8 +260,11 @@ struct Context {
         auto route=[&](GraphicsPath& path,bool major,int cutoff){
             if(!path.GetPointCount())return;
             float fade=std::clamp(1.5f-1.5f*miles/cutoff,0.f,1.f);
-            BYTE alpha=BYTE(((map.transport&MapLayer::Highways)?(major?160:98):(major?106:76))*fade);
-            Pen pen(Color(alpha,193,142,85),wall?(major?1.35f:.92f):(major?.78f:.55f));
+            BYTE alpha=BYTE(((map.transport&MapLayer::Highways)?(major?189:128):(major?147:99))*fade);
+            // Small plots are resampled onto the widget. Keep a continuous
+            // one-pixel route after filtering, especially against Jet's dark water.
+            float width=wall?(major?1.55f:1.05f):(major?1.10f:.85f);
+            Pen pen(MapInk::tint(ink.road,alpha),width);
             pen.SetLineJoin(LineJoinRound);
             g.DrawPath(&pen,&path);
         };
@@ -264,15 +273,15 @@ struct Context {
         auto rail=[&](GraphicsPath& path,int cutoff,int opacity){
             if(!path.GetPointCount())return;
             float fade=std::clamp(1.6f-1.6f*miles/cutoff,0.f,1.f);
-            Pen p(Color(BYTE(opacity*fade),188,177,224),wall?1.35f:.85f);
+            Pen p(MapInk::tint(ink.rail,BYTE(opacity*fade)),wall?1.52f:1.04f);
             p.SetDashStyle(DashStyleDash);
             g.DrawPath(&p,&path);
         };
-        rail(localRail,wall?230:100,110);
-        rail(mainRail,wall?650:250,155);
+        rail(localRail,wall?230:100,141);
+        rail(mainRail,wall?650:250,183);
         if(lanes.GetPointCount()){
             float fade=std::clamp(1.6f-1.6f*miles/(wall?950:350),0.f,1.f);
-            Pen edge(Color(BYTE(191*fade),71,221,203),wall?1.45f:.94f);
+            Pen edge(MapInk::tint(ink.sea,BYTE(210*fade)),wall?1.6f:1.12f);
             g.DrawPath(&edge,&lanes);
         }
     }

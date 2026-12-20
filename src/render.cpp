@@ -304,8 +304,7 @@ struct Painter {
         else label(systemTag,44,15,100,14,hot,false,mono);
         label(info.architecture,137,15,41,11.5f,ice,true,mono);
         if(!skin)label(L"------------",44,30,91,11,line,false,mono);
-        else stroke(44,30,config.decorativeJapanese?119.f:178.f,30,faded(ice,109),.8f);
-        if(config.decorativeJapanese)label(L"端末情報",120,30,58,10.4f,line,true,L"Yu Gothic");
+        else stroke(44,30,178.f,30,faded(ice,109),.8f);
         stroke(9,39,179,39,faded(line,175));
         const auto count=info.rows.size();
         for(size_t i=0;i<std::min<size_t>(SystemSummary::visible,count);++i){
@@ -422,11 +421,11 @@ struct Painter {
         }
     }
     bool backdrop(MapLayer& map,int miles,bool satellite,const Place* center=nullptr){
-        if(!map.prepare(center?*center:config.place,miles,surface.size,satellite,int(moreX),{},0,0,false,terminal(),isScope(),MapLayer::layers(config)))return false;
+        if(!map.prepare(center?*center:config.place,miles,surface.size,satellite,int(moreX),{},0,0,false,terminal(),isScope(),MapLayer::panelLayers(l.focus),config.skin))return false;
         Bitmap patch(map.width,map.height,map.width*4,PixelFormat32bppPARGB,
                      reinterpret_cast<BYTE*>(map.pixels.data()));
         g.DrawImage(&patch,RectF(8,satellite?31.f:30.f,172+moreX,moreY+(satellite?94.f:108.f)));
-        if(amp())box(8,satellite?31.f:30.f,172+moreX,moreY+(satellite?94.f:108.f),faded(ink(Skin::Dark),99));
+        if(amp())box(8,satellite?31.f:30.f,172+moreX,moreY+(satellite?94.f:108.f),faded(ink(Skin::Dark),42));
         return true;
     }
     void cityLabels(const MapLayer& map,bool satellite,const PointF* points=nullptr,size_t count=0){
@@ -467,7 +466,7 @@ struct Painter {
                 RectF labelArea(pos.X,pos.Y-5.5f,w,11);
                 if(!clear(labelArea))continue;
                 if(isScope()){
-                    label(city.name,pos.X,pos.Y,w,9.5f,Color(112,108,216));
+                    label(city.name,pos.X,pos.Y,w,9.5f,Color(146,143,232));
                     box(x-1,y-1,2,2,ice);
                 }else{
                     RectF text(pos.X+1,pos.Y-5,w,12);
@@ -484,6 +483,7 @@ struct Painter {
             }
             if(placed==(featureMap?14u:4u))break;
         }
+        if(map.regions.empty() && map.airports.empty() && map.lookouts.empty() && map.summits.empty())return;
         geography::regions(g,map,cx,cy,1,.93f,(satellite?half-4:half-6)*3958.76f/map.range,
                            featureMap?4:1,busy,clear);
         Font small(L"Bahnschrift",8.f,FontStyleRegular,UnitPixel);
@@ -830,7 +830,6 @@ struct Painter {
             label(config.place.name,8,35,172,12.5f,ice,true,L"Segoe UI");
             label(config.tr(L"WX"),104,16,74,12,line,true,L"Consolas");
         }else if(!r.volumeName.empty())label(r.volumeName,100,16,79,11,r.lowSpace()?red:ice,true,L"Segoe UI");
-        else label(r.decoration,100,16,79,11,line,true,L"Yu Gothic");
         wstring data=r.digits;
         int digits=int(data.size())-int(data.find(L'.')!=wstring::npos);
         if(digits==1){data.insert(data.begin(),L' ');digits++;}
@@ -861,7 +860,6 @@ struct Painter {
         if(skin){capacity(r,secondary);g.Restore(saved);return;}
         label(secondary?r.title:config.tr(L"SYSTEM STATUS"),left,19,110,13,line,false,L"Bahnschrift",true);
         if(!r.volumeName.empty())label(r.volumeName,left+112,18,span-214,11,r.lowSpace()?red:ice,false,L"Segoe UI");
-        else if(config.decorativeJapanese)label(secondary?r.decoration:L"システム監視",left+112,18,82,11,line,false,L"Yu Gothic");
         for(float x:{right-98,right-91,right-84})polygon({{x,24},{x+6,13},{x+10,13},{x+4,24}},line);
         label(r.shortName+L" "+r.digits+L"%",right-73,19,73,13,hot,true,L"Bahnschrift",true);
         int segments=int(std::round(span/8.11f));

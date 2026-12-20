@@ -153,7 +153,7 @@ void FullMapView::prepareRoutes(){
     }
 }
 
-void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now){
+void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now,bool forSearch){
     // A new search region may omit a selected ship or aircraft. Preserve
     // just its last observation until a report with the same ID returns.
     std::optional<Target> pin;
@@ -208,10 +208,16 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     focus=SIZE_MAX;
     bool hasCables=false;pollution.reset();radar.clear();radarRange=0;
     clouds.reset();boundaries.reset();pollutionAt=0;
-    if(c.on(Radar) && model.layers.cloudsAt+7200>utc)clouds=model.layers.clouds;
-    if(c.on(Wildfires) && model.layers.firesAt+3600>utc)boundaries=model.layers.fires;
+    auto expired=[&](Tick time){
+        return windowed && time && time+(forSearch?searchLifetime:c.reportAge())<utc;
+    };
+    if(c.on(Radar) && model.layers.cloudsAt+7200>utc && !expired(model.layers.cloudsAt))
+        clouds=model.layers.clouds;
+    if(c.on(Wildfires) && model.layers.firesAt+3600>utc && !expired(model.layers.firesAt))
+        boundaries=model.layers.fires;
     if(!config.place.valid()){cables.clear();routes.clear();return;}
     auto add=[&](Metric id,Contact point,double heading=-1.,std::optional<Satellite::Offset> ahead={}){
+        if(datedReport(id) && expired(point.utc))return;
         if(!std::isfinite(point.miles) || !std::isfinite(point.bearing) ||
            point.miles<0 || point.miles>12438 || point.name.empty())return;
         double angle=point.bearing*deg;
@@ -354,6 +360,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             jupiter.push_back({Juno,std::move(p),0,0,-1});
             continue;
         }
+        if((id==Radar || id==PollutionMap) && expired(data.stamp))continue;
         if(id==PollutionMap){pollution=data.airField;pollutionAt=data.stamp;continue;}
         if(id==Radar && !data.frames.empty() && data.frames.back().size()==256*256){
             radar=data.frames.back();radarRange=data.range*2;continue;
@@ -376,6 +383,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         }
         if(data.kind!=Instrument::Map && data.kind!=Instrument::World)continue;
         for(auto* list:{&data.points,&data.mapExtras})for(auto p:*list){
+            if(windowed && id==Road && !p.utc)p.utc=data.stamp;
             if(id==Aprs && p.utc+900<=utc)continue;
             if(id==Fires && p.utc && p.utc+86400<=utc)continue;
             if(data.kind==Instrument::World)atLocation(p,c.place,p.lat,p.lon);
@@ -405,9 +413,40 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             add(LaunchBar,std::move(p));
         }
     }
+    if(windowed && manual.recent){
+        // Missing vehicles are fixed observations, never predictions.
+        for(auto& fix:*manual.recent){
+            auto& p=*fix.item;
+            if(!c.on(fix.type) || p.utc+(forSearch?searchLifetime:c.reportAge())<utc)continue;
+            if(!forSearch && distanceMiles(c.place.lat,c.place.lon,p.lat,p.lon)>manual.miles*5)continue;
+            Contact last=p;atLocation(last,c.place,p.lat,p.lon);
+            size_t index=targets.size();
+            add(fix.type,std::move(last),p.course);
+            if(targets.size()>index)targets.back().cachedPin=true;
+        }
+    }
+    // A search snapshot includes names outside the current density cutoff.
+    if(forSearch)return;
+    if(windowed && manual.searchReport && c.readingOn(manual.selected.type) &&
+       (!pin || (manual.selected.type==Marine && manual.searchReport->utc>pin->item.utc))){
+        Contact p=*manual.searchReport;
+        atLocation(p,c.place,p.lat,p.lon);
+        double heading=p.course;
+        pin=Target{manual.selected.type,std::move(p),0,0,heading};
+        pin->east=pin->item.miles*std::sin(pin->item.bearing*deg);
+        pin->north=pin->item.miles*std::cos(pin->item.bearing*deg);
+    }
+    if(pin && pin->item.utc){
+        auto time=pin->item.utc;
+        if((pin->type==Aprs && time+900<=utc) ||
+           (datedReport(pin->type) && time+(manual.searchReport?searchLifetime:c.reportAge())<utc))pin.reset();
+    }
     // Preserve the selected object across new reports, even if its rank changed.
     if(old.empty() && !targets.empty() && !isScene(featured))radius=0;
-    std::stable_sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){return a.item.miles<b.item.miles;});
+    std::stable_sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){
+        if(a.cachedPin!=b.cachedPin)return !a.cachedPin;
+        return a.item.miles<b.item.miles;
+    });
     // Keep each enabled source represented. Keep the clicked report even
     // if a slider change would otherwise remove it from the nearest set.
     if(windowed){
@@ -434,6 +473,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         if(old[i].item.trackId)tracks[{old[i].type,old[i].item.trackId}]=i;
     for(size_t i=0;i<targets.size();++i){
         auto& a=targets[i];
+        if(a.cachedPin)continue;
         size_t start=0,end=old.size();
         if(windowed){
             if(a.item.trackId){
@@ -1540,6 +1580,16 @@ struct Plot {
         size_t anchors=reserved.size();
         Color accent=view.windowed?Color(255,255,255):scope?highlight(signal):terminal?highlight(Color(255,61,49)):onMap && points[selected].type==CrewStations?
                      stationInk(points[selected].item.trackId):highlight(hot);
+        if(view.windowed && view.manual.namedPin.valid()){
+            const auto& p=view.manual.namedPin;
+            double d=distanceMiles(c.place.lat,c.place.lon,p.lat,p.lon),a=bearingTo(c.place,p.lat,p.lon)*deg;
+            float x=cx+float(d*sin(a))*scale,y=cy-float(d*cos(a))*scale;
+            if(x>=0 && y>=0 && x<width && y<height){
+                circle(x,y,8*u,accent,1.5f*u);box(x-2*u,y-2*u,4*u,4*u,accent);
+                reserved.emplace_back(x-10*u,y-10*u,20*u,20*u);
+                tag(x,y,upper(p.name),accent,2);anchors=reserved.size();
+            }
+        }
         for(int z=0;z<3;++z){
             reserved.resize(anchors);
             if(onMap && !points[selected].item.unmeasuredFire && level(points[selected].type)==z){
@@ -1600,7 +1650,7 @@ struct Plot {
                     float east=(x-cx)/scale,north=(cy-y)/scale;
                     bool hasAqi=view.base.airField && coverage.opacity(east,north)>.25f;
                     if(hasAqi)caption+=format(L"  %.0f",view.base.airField->sample(east,north));
-                    if(tag(x,y,caption,hasAqi?paper:scope?Color(112,108,216):Color(153,186,201),0)){
+                    if(tag(x,y,caption,hasAqi?paper:scope?Color(146,143,232):Color(153,186,201),0)){
                         ++cities;box(x-u,y-u,2*u,2*u,ice);
                         reserved.emplace_back(x-2*u,y-2*u,4*u,4*u);
                     }
@@ -1627,6 +1677,7 @@ struct Plot {
             for(auto& mark:marks){
                 auto& t=points[mark.i];
                 auto color=t.item.responder || t.item.cautionUntil>view.utc?Color(255,73,53):scope?hot:tint(t.type,hot);
+                if(t.cachedPin)color=dim(color,106);
                 symbol(t.type,mark.x,mark.y,float(t.plotted.heading),layer(t.type,color),symbolScale,t.item.glyph);
                 if(labels<budget/3){
                     if(t.type==Aircraft && flightTag(mark.x,mark.y,t.item,layer(t.type,color),false))++labels;
@@ -1737,8 +1788,10 @@ struct Plot {
             attribution+=name;
         };
         if(std::any_of(view.targets.begin(),view.targets.end(),[&](auto& t){
-            return t.type==Marine && view.extent(t)<=view.radius*1.1;
-        }))addCredit(L"AISHub contributors · aishub.net");
+            return t.type==Marine && t.item.shipSource==ShipSource::Aishub && view.extent(t)<=view.radius*1.1;
+        }))addCredit(shipCredit(ShipSource::Aishub));
+        if(auto* active=view.current();active && active->type==Marine && active->item.shipSource!=ShipSource::Aishub)
+            addCredit(shipCredit(active->item.shipSource));
         if(c.on(Parks) && std::any_of(view.targets.begin(),view.targets.end(),[](const auto& t){return t.type==Parks;}))
             addCredit(L"OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors");
         if(c.on(Rail) && finnishRail(c.place))addCredit(L"Fintraffic / digitraffic.fi · CC BY 4.0");
@@ -2314,7 +2367,7 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     const unsigned networks=MapLayer::layers(config);
     auto matches=[&](const MapLayer& b){
         return b.width==mapWidth && b.height==mapHeight && b.lat==config.place.lat &&
-               b.lon==config.place.lon && b.range==range && b.airField==air && b.outlines==wire && b.scope==pixelMap && b.transport==networks;
+               b.lon==config.place.lon && b.range==range && b.airField==air && b.outlines==wire && b.scope==pixelMap && b.transport==networks && b.palette==config.skin;
     };
     if(!aheadOnly){
         if(matches(base))return;
@@ -2322,7 +2375,7 @@ void FullMapView::prepareTerrain(bool aheadOnly){
             auto ready=preparing.get();
             if(matches(ready))base=std::move(ready);
         }
-        if(!matches(base))base.prepare(config.place,range,320,false,0,air,mapWidth,mapHeight,false,wire,pixelMap,networks);
+        if(!matches(base))base.prepare(config.place,range,320,false,0,air,mapWidth,mapHeight,false,wire,pixelMap,networks,config.skin);
         return;
     }
 
@@ -2355,9 +2408,9 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     }
     nextRange=ahead;nextAir=overlay;
     try{
-        preparing=std::async(std::launch::async,[p=config.place,w=mapWidth,h=mapHeight,ahead,overlay,wire,pixelMap,networks]{
+        preparing=std::async(std::launch::async,[p=config.place,w=mapWidth,h=mapHeight,ahead,overlay,wire,pixelMap,networks,skin=config.skin]{
             MapLayer next;
-            try{next.prepare(p,ahead,320,false,0,overlay,w,h,false,wire,pixelMap,networks);}catch(...){next.range=0;}
+            try{next.prepare(p,ahead,320,false,0,overlay,w,h,false,wire,pixelMap,networks,skin);}catch(...){next.range=0;}
             return next;
         });
     }catch(const std::system_error&){ /* The synchronous path still works. */ }
@@ -2372,6 +2425,21 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
     }
     auto before=featured;
     advance(now);
+    if(windowed && picks){
+        picks->selected=manual.selected;
+        picks->subject={};
+        if(auto* t=current();t && !t->item.localOnly){
+            auto& item=t->item;
+            auto& s=picks->subject;
+            s.type=t->type;s.track=item.trackId;s.object={item.name,item.lat,item.lon};
+            for(auto& field:item.extraFields)
+                if(field.title==L"Registration" || field.title==L"Volcano ID" || field.title==L"IMO")
+                    s.code=field.value;
+        }else if(!manual.catalogShip.empty()){
+            picks->subject.type=Marine;
+            picks->subject.track=manual.selected.track;
+        }
+    }
     if(fade<1 && (restarted || (before!=featured && (isScene(before) || isScene(featured)))) &&
        pixels.size()==size_t(width)*height)priorMap=pixels;
     prepareGlobe();

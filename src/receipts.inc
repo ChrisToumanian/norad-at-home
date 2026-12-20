@@ -4,7 +4,7 @@ namespace {
 struct FeedLabel {const wchar_t *host,*match,*provider,*topic;};
 constexpr FeedLabel feeds[]{
     {L"api.adsbdb.com",L"",L"ADSBdb",L"Aircraft details"},
-    {L"www.wikidata.org",L"",L"Wikidata",L"Ship capacity"},
+    {L"www.wikidata.org",L"",L"Wikidata",L"Map"},
     {L"ais.openwaters.io",L"/v1/vessels/",L"Open Waters",L"Ship details"},
     {L"api.adsb.lol",L"",L"adsb.lol",L"Flight grid"},
     {L"www.adsb.lol",L"",L"adsb.lol",L"World flights"},
@@ -60,7 +60,6 @@ constexpr FeedLabel feeds[]{
     {L"local",L"/api/ps",L"Ollama",L"Local inference"},
     {L"local",L"/prompt",L"ComfyUI",L"Local inference"},
     {L"local",L"/metrics",L"llama.cpp",L"Local inference"},
-    {L"local",L"/rpc/Switch",L"Shelly",L"Smart plug"},
     {L"NUT",L"",L"NUT",L"UPS telemetry"},
 };
 struct Receipt {const FeedLabel* feed; Tick utc; size_t bytes;};

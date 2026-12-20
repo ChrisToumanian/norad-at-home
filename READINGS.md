@@ -139,10 +139,8 @@
 
 | Reading | What it shows | Sources |
 | --- | --- | --- |
-| PC power | Live watts and a short trend. The source label identifies CPU, GPU, both components or a metered outlet. | [Component sensors](src/telemetry.cpp) · [Shelly](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/) |
+| PC power | Live watts and a short trend. The source label identifies the CPU, GPU, or both. | [Component sensors](src/telemetry.cpp) |
 | Energy consumption | Sampled energy for this session, local day and month, in Wh or kWh. Each source has its own totals. | [Power integration](src/energy.cpp) |
-| Electricity cost | Estimated session, day and month costs in USD at the rate you enter. | [Sampled energy and local rate](INSTRUMENTS.md#infrastructure) |
-| Smart plug | Outlet watts from a configured Shelly Gen2+ metering switch, channel 0, on your LAN. | [Shelly Switch.GetStatus](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/) |
 | CPU power | CPU package power and recent peak in watts. | [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) · [Open Hardware Monitor](https://openhardwaremonitor.org/) · [Optional `power.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |
 | GPU power | Current and recent peak graphics card power in watts. | [NVIDIA NVML](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) · [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) · [Open Hardware Monitor](https://openhardwaremonitor.org/) · [Optional `power.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |
 | UPS telemetry | Backup power status, load, input voltage and remaining runtime where available. | [Windows UPS](https://learn.microsoft.com/en-us/previous-versions/aa394503%28v%3Dvs.85%29) · [Network UPS Tools](https://networkupstools.org/) · [Optional `ups.csv`](INSTRUMENTS.md#privacy-and-optional-inputs) |

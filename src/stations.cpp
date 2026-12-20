@@ -112,7 +112,7 @@ Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
             return found==lookup.end() || found->second>=row.size()?string{}:row[found->second];
         };
         auto text=[&](string key){return fromBytes(get(key));};
-        Contact pt;pt.name=text("name");pt.subtitle=text("description");
+        Contact pt;pt.localOnly=true;pt.name=text("name");pt.subtitle=text("description");
         if(pt.name.empty())pt.name=text("callsign");
         if(pt.name.empty())continue;
         pt.utc=parseLaunchTime(text("utc"));
@@ -127,7 +127,7 @@ Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
             v.deadline=v.points[0].utc;
             continue;
         }
-        if(!pt.utc || pt.utc>utc+60 || utc>pt.utc+std::max<Tick>(300,channel(feed).seconds*2)){
+        if(!pt.utc || pt.utc>utc+60 || utc>pt.utc+(feed==Rail && c.browsingMap?3600:std::max<Tick>(300,channel(feed).seconds*2))){
             if(feed!=Repeater && feed!=Broadcast && feed!=Towers)continue;
         }
         if(feed==Ups || feed==LocalAI || feed==TotalPlanes || feed==Health || feed==Vram){

@@ -1,6 +1,6 @@
 # NORAD@home instrument guide
 
-This guide covers Auto, nine category modes and 84 additional readings in NORAD@home. Date, uptime and clock share a rotating wide bar. Provider names, station identifiers and reports retain their original spelling.
+This guide covers the Default preset, nine category modes and 84 additional readings in NORAD@home. Date, uptime and clock share a rotating wide bar. Provider names, station identifiers and reports retain their original spelling.
 
 ![Examples of the Moon, earthquakes, repeaters, daylight, space weather and airports](docs/instrument-preview.png)
 
@@ -11,7 +11,7 @@ This guide covers Auto, nine category modes and 84 additional readings in NORAD@
 3. Choose an [operating mode](#operating-modes) to start with a category. Turn on any additional readings you like. Selecting a preset or using **Clear all** clears the locks. Otherwise, locks save with your settings.
 
 Locked readings keep updating and stay visible while the other slots rotate. Each grid has separate limits for large panels and wide bars. Date, uptime and clock share one bar. An explicit preview can use a fully locked slot for about 30 seconds before the locked reading returns.
-4. Use **Location** to change the city shared by the location-based displays. The HUD uses your PC’s local time in 24-hour format. Enable **General → Use UTC (Zulu)** to switch to UTC. A **Z** suffix marks UTC. Times marked **PT** are Pacific time.
+4. Use **General** to change the city shared by the location-based displays. The HUD uses your PC’s local time in 24-hour format. Enable **General → Use UTC (Zulu)** to switch to UTC. A **Z** suffix marks UTC. Times marked **PT** are Pacific time.
 5. A highlighted marker and its side readings change together. Empty feeds stay out of automatic rotation. A manual view can display **Updating**, **No reports**, **No sensor** or a pass availability message. After starting the app, give the feeds time to load.
 
 ![The additional instrument switches in Settings](docs/instrument-settings.png)
@@ -22,7 +22,9 @@ These are informational displays. Network delays, outages, model errors and inco
 
 ## Operating modes
 
-Choose **Mode** in the Windows app, **Operating mode** in the tray menu or at the top of **Settings → Readings**. When you select a named mode, its [category](READINGS.md) switches on and the other readings switch off. Add or remove any reading. The current selection survives a restart. Choose a mode again to restore its default readings, even if that mode is already active. Choosing **Auto** restores the default reading switches. Use **Clear all** followed by **Turn all on** to enable every reading.
+Choose **Mode** in the Windows app, **Operating mode** in the tray menu or at the top of **Settings → Readings**. When you select a named mode, its [category](READINGS.md) switches on and the other readings switch off. Add or remove any reading. The current selection survives a restart. Choose a mode again to restore its default readings, even if that mode is already active. Choose **Default** to restore the original reading switches and clear reading locks. Your location, appearance and **Full size map** setting stay as you set them.
+
+The top of the window’s **Mode** menu has checkmarks for **Event priority** and **Sound effects**. They control the same settings as the Readings tab. **Clear all** changes to **Turn all on** when every reading is off.
 
 | Mode | Readings |
 | --- | --- |
@@ -34,7 +36,7 @@ Choose **Mode** in the Windows app, **Operating mode** in the tray menu or at th
 | [Space](READINGS.md#space) | Launches, satellites and counts above the horizon, crewed stations, Orbitals, star chart, solar activity, astronomy, Voyager, the Deep Space Network and Juno |
 | [Environment](READINGS.md#environment) | Local and airport weather, weather stations, parks, pressure, snowpack, earthquakes and counts, air, fire and ocean conditions |
 | [Time and place](READINGS.md#time-and-place) | Time bar, clocks, coordinates, magnetic north and event history |
-| [Infrastructure](READINGS.md#infrastructure) | PC and plug watts, energy, cost, battery health, UPS, California grid, nearby plants, local solar potential and reservoirs |
+| [Infrastructure](READINGS.md#infrastructure) | PC power, energy consumption, battery health, UPS, California grid, nearby plants, local solar potential and reservoirs |
 
 The [offline maps](third_party/maps/README.md) show terrain, major roads, airports, mountain peaks and US fire lookouts where space allows. These landmarks share the city layer and stay out of the screen saver rotation. Airport weather remains a separate live reading.
 
@@ -46,7 +48,7 @@ In any mode, enable Date, Uptime or Local clock to add the time bar. The enabled
 
 ## Where the readings come from
 
-Refresh times are nominal while the HUD is active. Ordinary online readings refresh when visible, requested, or being prepared for an upcoming slot. The scheduler looks ahead about five seconds before a scheduled switch. The full-size map also needs its dimmed layers for context and to choose the next group. Enabled alerts, shared data sources and smart plugs used for energy totals can stay active between appearances. Local sampling and history are separate from online requests. Switching between cached contacts, playing radar frames and updating countdowns do not issue new requests. Location changes invalidate local results. Multiple readings can share a request. Network polling uses two background slots for the new instruments. A failed refresh can leave the last usable sample on screen for up to two refresh periods. Expired severe alerts and lightning reports are removed.
+Refresh times are nominal while the HUD is active. Ordinary online readings refresh when visible, requested, or being prepared for an upcoming slot. The scheduler looks ahead about five seconds before a scheduled switch. The full-size map also needs its dimmed layers for context and to choose the next group. Enabled alerts and shared data sources can stay active between appearances. Local sampling and history are separate from online requests. Switching between cached contacts, playing radar frames and updating countdowns do not issue new requests. Location changes invalidate local results. Multiple readings can share a request. Network polling uses two background slots for the new instruments. A failed refresh can leave the last usable sample on screen for up to two refresh periods. Expired severe alerts and lightning reports are removed.
 
 ### Traffic
 
@@ -60,9 +62,9 @@ Open **Settings → Readings → Traffic** and click the name of either reading.
 
 The HUD includes mapped events with explicit start and end times spanning at most 90 days. It skips indefinite restrictions and notices without usable geometry or schedules. A notice with several areas counts once. Its outlines show the combined footprint and its status reflects any active window for that notice. Read the FAA notice for exact boundaries, altitude limits, exceptions and conditions. A temporary event may occur near a base.
 
-**Marine traffic** merges the freshest report for each vessel with a worldwide cruise sample. The local search follows the center of the Windows map even at a 2,000-mile zoom. Its radius is 50 to 340 miles, adjusted for latitude and provider limits. The cruise survey uses [Open Waters AIS](https://openwaters.io/api/ais/) passenger map tiles and [AISHub contributors](https://www.aishub.net/) for recent position reports. The HUD requests matching maritime mobile service identities (MMSIs) in batches of ten and ranks the returned coordinates on your PC. These requests send ship identifiers, without your city. Only passenger types 60–69 with reports at most 15 minutes old at retrieval qualify. Coverage depends on receivers, the map sample and the catalog. Ferries and other passenger ships without a cruise match can still appear in the local search. Personal, noncommercial display only. See [provider credits](https://openwaters.io/ais/faq/license/) and [AISHub terms](https://www.aishub.net/terms).
+**Marine traffic** merges the freshest report for each vessel with a worldwide cruise sample. The local search follows the center of the Windows map even at a 2,000-mile zoom. Its radius is 50 to 340 miles, adjusted for latitude and provider limits. The cruise survey uses [Open Waters AIS](https://openwaters.io/api/ais/) passenger map tiles and [AISHub contributors](https://www.aishub.net/) for recent position reports. The HUD requests matching maritime mobile service identities (MMSIs) in batches of ten and ranks the returned coordinates on your PC. These requests send ship identifiers, without your city. The regular cruise survey includes passenger types 60–69 reported within the past hour. A [ship search](MAP-DETAILS.md#map-search) can find older reports up to 48 hours old. Coverage depends on receivers, the map sample and the catalog. Ferries and other passenger ships without a cruise match can still appear in the local search. Personal, noncommercial display only. See [provider credits](https://openwaters.io/ais/faq/license/) and [AISHub terms](https://www.aishub.net/terms).
 
-The bundled [identifier list](src/cruise-mmsi.inc) uses [Wikidata](https://www.wikidata.org/wiki/Q39804) structured data under [CC0](https://creativecommons.org/publicdomain/zero/1.0/). To refresh it, run this [Wikidata query](https://query.wikidata.org/) and keep unique nine-digit vessel MMSIs starting with 2 through 7.
+The bundled [identifier list](src/cruise-mmsi.inc) and [search names](src/cruise-names.inc) use [Wikidata](https://www.wikidata.org/wiki/Q39804) structured data under [CC0](https://creativecommons.org/publicdomain/zero/1.0/). To refresh it, run this [Wikidata query](https://query.wikidata.org/) and keep unique nine-digit vessel MMSIs starting with 2 through 7.
 
 ```sparql
 SELECT DISTINCT ?mmsi WHERE {
@@ -71,6 +73,8 @@ SELECT DISTINCT ?mmsi WHERE {
 }
 ORDER BY ?mmsi
 ```
+
+For the name index, also select `?ship ?name` and add `?ship rdfs:label ?name . FILTER(LANG(?name)="en")` inside the query. Keep unambiguous names for identifiers in the bundled list.
 
 | Reading | Data and coverage | Refresh |
 | --- | --- | --- |
@@ -141,7 +145,7 @@ Once an hour, the map sends an 11 × 7 grid of coordinates around your chosen lo
 | Air pollution map | Regional US AQI estimates from [CAMS](https://atmosphere.copernicus.eu/) via [Open-Meteo](https://open-meteo.com/en/docs/air-quality-api), interpolated locally over the built-in coastline and city atlas. | Hourly |
 | Weather radar | [RainViewer](https://www.rainviewer.com/api.html) up to four recent radar frames where covered. The timestamp follows the current frame. The map projection is approximate. The full-size map also requests a 77-point [Open-Meteo cloud cover](https://open-meteo.com/en/docs) grid for the selected region while this reading is enabled. Cloud cover is a model estimate. | 15 min for radar, hourly for clouds |
 | Volcanoes | [USGS Volcano Hazards Program](https://volcanoes.usgs.gov/) monitored US volcanoes at elevated alert levels. | Hourly |
-| Parks | [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The [offline atlas](third_party/maps/README.md#parks) supplies simplified outlines and names. Small parks may be missing. No network requests are made for this reading. The pin represents a point in the mapped area and may be far from an entrance. |
+| Parks | [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The [offline atlas](third_party/maps/README.md#parks) supplies simplified outlines and names. Small parks may be missing. The outlines work offline. Selecting a park can look up its public name on Wikidata. The pin represents a point in the mapped area and may be far from an entrance. |
 | Ocean buoys | [NOAA NDBC](https://www.ndbc.noaa.gov/) latest nearby marine observations including water temperature, waves, period and wind. When available the closest wave buoy uses a separate spectral swell report. | Hourly |
 | Tides | [NOAA CO-OPS](https://tidesandcurrents.noaa.gov/) next high and low and a 48-hour predicted curve in feet relative to MLLW. Uses the nearest supported gauge within 120 miles. | 6 h |
 | Weather alerts | [US National Weather Service](https://www.weather.gov/documentation/services-web-api) active alerts at the selected point. Severe and extreme reports receive priority. | 10 min |
@@ -159,16 +163,14 @@ Once an hour, the map sends an 11 × 7 grid of coordinates around your chosen lo
 
 ### Infrastructure
 
-![Infrastructure settings including rate, Shelly IP and independent switches](docs/energy-settings.png)
+![Infrastructure readings with PC sensors and grid data](docs/energy-settings.png)
 
 Choose **Settings → Readings → Infrastructure**. The buttons on the left jump to a section. The operating mode at the top changes the active switches. Click a reading’s name to bring it into view.
 
 | Reading | Data and coverage | Refresh |
 | --- | --- | --- |
-| PC power | Watts from the available CPU package and first GPU. The source label changes to **CPU ONLY**, **GPU ONLY**, **CPU + GPU** or **WALL**. Components omit other power draws and conversion losses. | 2 s |
+| PC power | Watts from the available CPU package and first GPU. The source label changes to **CPU ONLY**, **GPU ONLY** or **CPU + GPU**. Components omit other power draws and conversion losses. | 2 s |
 | Energy consumption | Samples integrated over time and grouped by source. The main number covers today. The side panel shows session, day and month. Values switch from Wh to kWh at 1,000 Wh. | 2 s |
-| Electricity cost | Enter your flat price in **Rate (USD/kWh)** and press **Apply**. The current rate applies to each displayed energy total. This estimate excludes fixed fees, taxes and time-of-use pricing. Clear the field to disable it. | 2 s |
-| Smart plug | A [Shelly Gen2+ metering switch](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/) with local HTTP access. Enter its private IPv4 address and press **Apply**. Channel 0 must expose `apower`. | 15 s, 60 s after failure |
 | Grid load, Renewables | [California ISO](https://www.caiso.com/todays-outlook) demand and generation, with solar, wind and nuclear detail. The renewable fraction uses solar, wind, geothermal, biomass, biogas and small hydro divided by reported generation excluding imports and batteries. Always labeled CAISO. | 15 min |
 | Generation mix | CAISO solar, wind, nuclear, gas, combined hydro and other generation. Both percentage views count positive generation and exclude batteries and imports. | 15 min |
 | Grid capacity | CAISO demand divided by demand plus unloaded capacity available within four hours. | 15 min |
@@ -182,9 +184,7 @@ Choose **Settings → Readings → Infrastructure**. The buttons on the left jum
 - **Battery health** compares full charge with design capacity hourly.
 - **UPS telemetry** checks the Windows UPS provider and the first local [Network UPS Tools](https://networkupstools.org/) device on 127.0.0.1 port 3493 once per minute. Load, input voltage, battery charge and runtime depend on device support.
 
-With **Smart plug** enabled and an address set, the HUD uses the outlet alone. Connect only the PC to measure its wall power. A failed poll pauses the outlet totals. Changing the address resets them. The HUD sends only a read-only HTTP GET to `/rpc/Switch.GetStatus?id=0` on the specified private LAN address. It never scans the network, sends credentials, follows redirects or changes the switch. Leave the address empty to avoid any plug requests.
-
-The HUD integrates successive valid power samples while energy readings run. Gaps longer than eight seconds and changes of source break the interval. **Today** and **Month** follow the PC’s local calendar even with UTC display enabled. The HUD saves aggregate Wh and the plug address in `%LOCALAPPDATA%\norad-at-home.energy.json` about once a minute and on clean exit. Session totals reset at startup.
+The HUD integrates successive valid power samples while energy readings run. Gaps longer than eight seconds and changes of source break the interval. **Today** and **Month** follow the PC’s local calendar even with UTC display enabled. The HUD saves energy totals in Wh in `%LOCALAPPDATA%\norad-at-home.energy.json` about once a minute and on clean exit. Session totals reset at startup.
 
 ### Time and place
 
@@ -202,9 +202,9 @@ The 24-hour clock, Julian date, GPS week, local mean sidereal time, Maidenhead g
 
 ## Privacy and optional inputs
 
-New installs and **Auto** leave 19 readings off. These are AM / FM radio, APRS traffic, Airport weather, Cell towers, Earthquakes, Fire hotspots, Flight restrictions, HAM repeaters, Highway traffic, Internet outages, Lightning, Ocean buoys, Parks, Trains, Power plants, Reservoirs, Starlink trains, Weather radio and Weather stations. Use **Settings → Readings** to turn individual features off, including local audio analysis, process names, latency checks and local inference queries. Internet providers receive your IP address. Regional queries can include the selected city coordinates, a bounding box, or the nearest station ID. The HUD uses the configured city and does not request GPS. Turn off readings individually to stop polling. Some pairs share a provider. Turn off both to stop their shared request. Downloaded reports are held in memory except for the existing weather and orbital caches.
+New installs and **Default** enable 84 readings and leave 22 off. The readings that start off are AM / FM radio, APRS traffic, Air pollution map, Airport weather, Amateur passes, Antipode, Cell towers, Coordinates, Fire hotspots, GPS week, Grid locator, HAM repeaters, HF propagation, Ocean buoys, Power plants, Radiation, Reservoirs, Sidereal time, Starlink trains, Subsea cables, Weather radio and Weather stations. Use **Settings → Readings** to turn individual features off, including local audio analysis, process names, latency checks and local inference queries. Internet providers receive your IP address. Regional queries can include the selected city coordinates, a bounding box, or the nearest station ID. The HUD uses the configured city and does not request GPS. Turn off readings individually to stop polling. Some pairs share a provider. Turn off both to stop their shared request. Downloaded reports are held in memory except for the existing weather and orbital caches.
 
-In the Windows map, clicking a marker can send the selected aircraft’s Mode S address to [ADSBdb](https://www.adsbdb.com/) or a ship’s MMSI to [Open Waters](https://openwaters.io/api/ais/). For passenger vessels, the linked public item ID can also be sent to [Wikidata](https://www.wikidata.org/). See [map details](MAP-DETAILS.md) for cache duration, source credits and coverage.
+In the Windows map, clicking a marker can send the selected aircraft’s Mode S address to [ADSBdb](https://www.adsbdb.com/) or a ship’s MMSI to [Open Waters](https://openwaters.io/api/ais/). The map can look up a selected object's public name or identifier on [Wikidata](https://www.wikidata.org/). Search can check likely flight identifiers or vessel names and numbers with the corresponding enabled provider. See [map search and selection lookups](MAP-DETAILS.md#map-search) for coverage, privacy and cache duration.
 
 Create a folder named `HUD-sources` beside the EXE to supply your own data. Files are UTF-8 CSV with headers, comma separators and a 4 MiB limit per file. Use decimal degrees and UTC ISO timestamps such as `2026-12-16T15:14:00Z`. Use current timestamps for live inputs. The HUD rejects stale rows and rows too far in the future. Replace the file atomically if another program writes it. Only the first four optional fields are displayed.
 

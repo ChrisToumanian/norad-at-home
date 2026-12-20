@@ -12,9 +12,9 @@ void PublicAddress::accept(wstring value,Tick now){
 static wstring decimal(double x){
     return x>=99.95? format(L"%.0f",x) : format(L"%.1f",x);
 }
-static void percent(Reading& r,double value,const wchar_t* name,const wchar_t* jp,const wchar_t* key,
+static void percent(Reading& r,double value,const wchar_t* name,const wchar_t* key,
                     wstring detail,wstring note){
-    r.title=name;r.decoration=jp;r.shortName=key;r.unit=L"%";r.percent=true;
+    r.title=name;r.shortName=key;r.unit=L"%";r.percent=true;
     r.value=std::clamp(value,0.,100.);
     r.digits=format(L"%.0f",r.value);
     r.detail=detail;r.note=note;r.sideTitle=name;r.sideValue=r.digits;r.sideUnit=L"%";
@@ -26,7 +26,7 @@ void traffic(Reading& r,double bytes,bool down){
         if(rate<999.5)break;
         rate/=1000;unit=u;
     }
-    r.title=down?L"RECEIVE":L"SEND";r.decoration=down?L"受信速度":L"送信速度";r.shortName=down?L"RX":L"TX";
+    r.title=down?L"RECEIVE":L"SEND";r.shortName=down?L"RX":L"TX";
     // Three numeral slots at every scale. The decimal moves between slots
     // and a rounded 1000 promotes the value to the next unit.
     r.value=bytes;

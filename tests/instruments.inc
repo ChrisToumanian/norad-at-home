@@ -284,7 +284,7 @@ string sampleCruise(const wchar_t*,const wstring& path){
     return R"({"type":"FeatureCollection","features":[
       {"geometry":{"type":"Point","coordinates":[11,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":308457000,"name":"LINER","type":60,"seen":"2026-12-16T09:59:00Z","cog":35,"sog":15,"length":299}},
       {"geometry":{"type":"Point","coordinates":[0,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":111111111,"name":"FERRY","type":60,"seen":"2026-12-16T09:59:00Z"}},
-      {"geometry":{"type":"Point","coordinates":[1,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":311042900,"name":"STALE","type":60,"seen":"2026-12-16T09:00:00Z"}},
+      {"geometry":{"type":"Point","coordinates":[1,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":311042900,"name":"STALE","type":60,"seen":"2026-12-16T08:59:59Z"}},
       {"geometry":{"type":"Point","coordinates":[2,0]},"properties":{"kind":"vessel","source":"aishub","mmsi":311058700,"name":"CARGO","type":70,"seen":"2026-12-16T09:59:00Z"}}
     ]})";
 }
@@ -315,7 +315,8 @@ int testTrafficFeeds(){
     auto markers=mix.combined(c.place,now,maxDensity);
     CHECK(markers.mapShips.size()==2 && markers.mapShips.front().glyph()==Glyph::Tanker);
     CHECK(markers.mapShips.back().miles==3 && markers.mapShips.back().glyph()==Glyph::Cruise);
-    CHECK(mix.combined(c.place,now+901,maxDensity).mapShips.empty());
+    CHECK(mix.combined(c.place,now+3600,maxDensity).mapShips.size()==2);
+    CHECK(mix.combined(c.place,now+3601,maxDensity).mapShips.empty());
     mix.local={};
     CHECK(mix.combined({L"Test port",0,11},now,maxDensity).mapShips.front().miles<.1);
     // A distant liner shares the same density budget as a full local port.
@@ -464,9 +465,12 @@ static int testInstruments(){
     CHECK(initial.place.name==L"Tokyo" && !initial.fahrenheit && !initial.tones && initial.priority);
     CHECK(initial.mode==AllMode && !initial.fullMap && initial.skin==Skin::Default);
     CHECK(initial.mask==(1u<<Count)-1 && initial.launches && initial.graph && initial.meter && initial.nowPlaying);
-    CHECK(initial.enabled.count()==std::size(channels)-19);
-    for(auto id:{Broadcast,Aprs,Metar,Towers,Repeater,Plants,TrainsSky,RadioWx,Stations,Ocean,Fires,Quakes,Lightning,Rail,Road,Water,FlightRestrictions,Outages,Parks})CHECK(!initial.on(id));
-    for(auto id:{Spectrum,Latency,LocalAI,TopApps,Ups,PowerCost,PlugPower,BatteryLife})CHECK(initial.on(id));
+    CHECK(wstring(modes[AllMode])==L"Default");
+    CHECK(initial.enabled.count()==std::size(channels)-22);
+    for(auto id:{Broadcast,Aprs,PollutionMap,Metar,HamPass,Antipode,Towers,Position,
+                 Fires,GpsWeek,Locator,Repeater,HF,Ocean,Plants,Radiation,Water,
+                 Sidereal,TrainsSky,Cables,RadioWx,Stations})CHECK(!initial.on(id));
+    for(auto id:{Spectrum,Latency,LocalAI,TopApps,Ups,BatteryLife})CHECK(initial.on(id));
     CHECK(c.on(Radar)&&c.on(Moon)&&c.on(Health));
     for(auto& spec:channels){
         CHECK(&channel(spec.id)==&spec && extra(spec.feed) && spec.seconds>=1 && !bit(spec.id));
@@ -486,7 +490,7 @@ static int testInstruments(){
         {Satellites,SpaceWx,Iss,Moon,Sun,Planets,Asteroids,Meteors,TrainsSky,Daylight,Reentry,Voyager,Dsn,Juno,CrewStations,StarChart,Orbitals,TotalSats},
         {Weather,Weekly,Quakes,Fires,Wildfires,Lightning,AirQuality,Radar,Volcano,Ocean,Tides,Alerts,Radiation,Parks,PollutionMap,TotalQuakes,Snow,Pressure,Stations,Metar},
         {Clock,LocalDate,Uptime,Zulu,Julian,GpsWeek,Sidereal,Locator,Declination,Position,Antipode,WorldTime,EventLog},
-        {CpuWatts,GpuWatts,BatteryLife,Ups,PowerGrid,Renewables,PcPower,EnergyUse,PowerCost,PlugPower,
+        {CpuWatts,GpuWatts,BatteryLife,Ups,PowerGrid,Renewables,PcPower,EnergyUse,
             GenerationMix,GridCapacity,GridForecast,Plants,SolarPotential,Water}
     };
     CHECK(categories.size()==ModeCount);
@@ -495,7 +499,7 @@ static int testInstruments(){
     all.fullMap=true;all.mapHighlights=15;all.place=c.place;all.tones=true;
     all.setReading(Wildfires,false);all.setReading(Quakes,true);all.locks.set(Wildfires);
     all.selectMode(AllMode);
-    CHECK(all.enabled==initial.enabled && !all.locks.any() && !all.on(Quakes) && all.on(Wildfires));
+    CHECK(all.enabled==initial.enabled && !all.locks.any() && all.on(Quakes) && all.on(Wildfires));
     CHECK(all.fullMap && all.mapHighlights==15 && all.place.lat==c.place.lat && all.tones);
     all.setReading(Fires,true);all.selectMode(AllMode);CHECK(!all.on(Fires));
     for(int i=0;i<ModeCount;++i){
@@ -785,35 +789,25 @@ $$EOE)";
     auto solar=getViews(Snow,c,time,sunFeed);
     CHECK(solar.at(SolarPotential).headline==L"9.60" && solar.at(SolarPotential).trace.size()==24);
     CHECK(!getViews(Snow,c,time+3600,sunFeed).count(SolarPotential));
-    CHECK(validPlug(L"192.168.1.42") && validPlug(L"10.0.1.8") && validPlug(L"172.31.0.4"));
-    for(auto bad:{L"127.0.0.1",L"172.32.0.1",L"8.8.8.8",L"169.254.169.254",L"host",L"192.168.1.4/evil",L"10.1",L""})CHECK(!validPlug(bad));
-    CHECK(shellyWatts(R"({"id":0,"apower":123.5})")==123.5);
-    for(auto bad:{"{}",R"({"apower":-1})",R"({"apower":"10"})","broken"})CHECK(std::isnan(shellyWatts(bad)));
     {
-        Config energy;energy.selectMode(InfrastructureMode);energy.energyRate=.25;
+        Config energy;energy.selectMode(InfrastructureMode);
         EnergyMeter meter;Series readings;
         auto path=settingsPath(false)+format(L".energy-test-%lu",GetCurrentProcessId());
         meter.load(path);
-        auto sample=[&](Tick t,double cpu,double gpu,double wall=NAN){meter.update(readings,energy,t,cpu,gpu,wall);};
+        auto sample=[&](Tick t,double cpu,double gpu){meter.update(readings,energy,t,cpu,gpu);};
         sample(time,100,200);sample(time+6,200,400);
         CHECK(readings.at(PcPower).caption==L"CPU + GPU" && readings.at(PcPower).headline==L"600.0");
-        CHECK(meter.wh[3].day==.75 && readings.at(PowerCost).headline==L"0.0002");
+        CHECK(meter.wh[3].day==.75 && readings.at(EnergyUse).headline==L"0.75" && readings.at(EnergyUse).unit==L"Wh");
         sample(time+8,NAN,100);sample(time+10,NAN,100);
         CHECK(readings.at(PcPower).caption==L"GPU ONLY" && meter.wh[3].day==.75);
         CHECK(std::abs(meter.wh[2].day-200./3600)<1e-8);
         sample(time+12,NAN,NAN);CHECK(readings.at(PcPower).empty());
         sample(time+14,100,NAN);sample(time+180,100,NAN);
         CHECK(!meter.wh[1].day);
-        energy.plugIp=L"192.168.1.42";
-        sample(time+182,100,200,450);sample(time+186,100,200,450);
-        CHECK(meter.wh[4].day==.5 && readings.at(PcPower).headline==L"450.0");
-        sample(time+188,100,200);CHECK(readings.at(EnergyUse).empty());
+        sample(time+188,NAN,NAN);CHECK(readings.at(EnergyUse).empty());
         meter.save();EnergyMeter restart;restart.load(path);
-        CHECK(restart.wh[4].day==.5 && restart.wh[3].month==.75 && !restart.wh[4].session);
-        energy.plugIp=L"10.0.1.4";
-        restart.update(readings,energy,time+190,0,0,500);
-        CHECK(!restart.wh[4].day && restart.wh[3].month==.75);
-        restart.update(readings,energy,time+86400*32,0,0,500);
+        CHECK(restart.wh[3].month==.75 && !restart.wh[3].session);
+        restart.update(readings,energy,time+86400*32,0,0);
         CHECK(!restart.wh[3].month && !restart.wh[2].day);
         restart.path.clear();CHECK(DeleteFileW(path.c_str()));
     }
@@ -870,7 +864,7 @@ $$EOE)";
     views.insert(quakes.begin(),quakes.end());views.insert(grid.begin(),grid.end());
     views.insert(light.begin(),light.end());
     // Exercise these panels explicitly, regardless of the startup preset.
-    for(auto id:{Repeater,Quakes,Lightning})c.setReading(id,true);
+    c.setReading(Repeater,true);
     views[Repeater]=stationViews(Repeater,c,time).at(Repeater);
     views[Vram]=views[Renewables];views[DiskIO]=views[PowerGrid];
     views[Radar].frames.emplace_back(65536,0);views[Radar].times.push_back(time);views[Radar].range=40;
@@ -878,6 +872,7 @@ $$EOE)";
     model.layout.grid=Grid{320,2,2,0};Surface surface;
     CHECK(surface.resize(model.layout.grid));
     for(auto& pair:views){
+        c.setReading(pair.first,true);
         model.layout.reveal(pair.first,3333);model.layout.focus=pair.first;model.layout.focusAt=999999;
         model.update(c,{},3333,false,false);
         CHECK(model.layout.shows(pair.first));

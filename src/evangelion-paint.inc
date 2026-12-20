@@ -232,7 +232,7 @@
         label(tag,end-tail,y,tail,size,tagColor,true,family,true);
     }
     void readout(const Reading& r,bool weather){
-        auto tag=weather?wstring(config.tr(L"WX")):!r.volumeName.empty()?r.volumeName:r.decoration;
+        auto tag=weather?wstring(config.tr(L"WX")):r.volumeName;
         masthead(r.title,tag,ice,skin->fonts[Skin::Digits].c_str(),11.4f);
         if(skin->terminal){terminalReadout(r,weather);return;}
         if(aero()){aeroReadout(r,weather);return;}
@@ -517,7 +517,6 @@
         bandArt(8);
         type(secondary?r.title:config.tr(L"SYSTEM STATUS"),x+1,24,92,15,hot,Skin::Title);
         if(!r.volumeName.empty())type(r.volumeName,x+1,40,92,11,ice,Skin::Body);
-        else if(config.decorativeJapanese)type(secondary?r.decoration:L"システム監視",x+1,40,92,11,ice,Skin::Body);
         else type(r.shortName,x+1,40,92,11,ice,Skin::Digits);
         float left=x+97,span=right-left-68;
         for(int i=0;i<20;++i){

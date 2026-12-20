@@ -12,7 +12,17 @@ Glyph Vessel::glyph() const{
     if(type==50 || emergencyService())return Glyph::Patrol;
     return Glyph::Generic;
 }
+const wchar_t* shipCredit(ShipSource source){
+    switch(source){
+    case ShipSource::Volunteer:return L"Open Waters AIS volunteer database · ODbL 1.0";
+    case ShipSource::Kystverket:return L"Norwegian Coastal Administration · NLOD 2.0";
+    case ShipSource::BarentsWatch:return L"BarentsWatch · Norwegian Coastal Administration · NLOD 2.0";
+    case ShipSource::Digitraffic:return L"Fintraffic / digitraffic.fi · CC BY 4.0";
+    default:return L"AISHub contributors · aishub.net";
+    }
+}
 void shipDetails(Contact& point,const Vessel& vessel){
+    point.shipSource=vessel.source;
     point.glyph=vessel.glyph();
     point.more(L"Reported destination",vessel.destination);
     if(!vessel.destination.empty() && vessel.eta.size()==11 && vessel.eta[2]=='-' && vessel.eta[5]==' ' && vessel.eta[8]==':'){
@@ -98,7 +108,7 @@ vector<wstring> marineQueries(const Place& p,int radius){
         int parts=int(std::ceil((north-south)*(east-west)/99));
         for(int i=0;i<parts;++i){
             double a=west+(east-west)*i/parts,b=west+(east-west)*(i+1)/parts;
-            requests.push_back(format(L"/v1/vessels?bbox=%.4f,%.4f,%.4f,%.4f&kind=vessel&max_age=15m&max_age_moving=15m",south,a,north,b));
+            requests.push_back(format(L"/v1/vessels?bbox=%.4f,%.4f,%.4f,%.4f&kind=vessel&max_age=60m&max_age_moving=60m",south,a,north,b));
         }
     };
     double west=p.lon-span,east=p.lon+span;

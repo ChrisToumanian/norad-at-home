@@ -1,4 +1,4 @@
-#include "instruments.hpp"
+#include "map-search.hpp"
 #include "vector-tile.hpp"
 #include <cstring>
 #include <picojson.h>
@@ -787,7 +787,7 @@ void trains(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
             auto& xy=at(fix,"location");
             Contact pt;pt.utc=iso(str(fix,"timestamp"));
             pt.lon=val(nth(xy,0));pt.lat=val(nth(xy,1));
-            if(!recent(pt.utc,utc,900) || !(pt.lat>55 && pt.lat<73 && pt.lon>14 && pt.lon<38))continue;
+            if(!recent(pt.utc,utc,capacity?3600:900) || !(pt.lat>55 && pt.lat<73 && pt.lon>14 && pt.lon<38))continue;
             auto& kind=at(train,"trainType");
             auto op=str(at(train,"operator"),"shortCode");
             auto number=digits(num(train,"trainNumber"));
@@ -823,7 +823,7 @@ void trains(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
     for(auto& line:root.get<picojson::object>())for(auto& a:arr(line.second)){
         if(str(a,"trainState")!=L"Active")continue;
         Contact pt;pt.lat=num(a,"lat");pt.lon=num(a,"lon");pt.utc=iso(str(a,"updatedAt"));
-        if(!recent(pt.utc,utc,1800))continue;
+        if(!recent(pt.utc,utc,capacity?3600:1800))continue;
         pt.name=str(a,"trainNum")+L" "+str(a,"routeName");pt.subtitle=str(a,"destName");
         auto service=str(a,"trainID");
         if(service.empty())service=pt.name+L"/"+str(a,"origCode");
@@ -956,6 +956,10 @@ Instrument publicAprs(const Place& place,Tick utc,Load get,size_t capacity){
     return result;
 }
 } // namespace
+void search::addParks(search::Atlas& out,Language language){
+    Config c;c.language=language;
+    parkmap::nearby(c,&out);
+}
 // Only use known incident identifiers. The projection uses the same city and
 // azimuthal distances as the other layers. Never infer a perimeter from acres.
 RegionalLayers fetchLayers(RegionalLayers current,const Place& place,Tick utc,bool clouds,
@@ -1087,6 +1091,7 @@ RegistryFacts lookupFacts(Metric type,unsigned track,Load get){
     if(passengers || capacity)result.source=L"Open Waters / Wikidata";
     return result;
 }
+#include "wikidata.inc"
 wstring recentAprsPackets(const wstring& call,Load get){
     // Only a selected public station can trigger this request. Treat received
     // packets as plain text, never as URLs or commands.

@@ -1,6 +1,7 @@
 #include "map-window.hpp"
 #include "instruments.hpp"
 #include <windowsx.h>
+#include <commctrl.h>
 #include <atomic>
 #include <dwmapi.h>
 #include <objidl.h>
@@ -12,7 +13,7 @@ constexpr wchar_t windowClass[]=L"NORAD@home.Map";
 constexpr COLORREF canvas=RGB(24,24,24),rail=RGB(31,27,29),ink=RGB(239,238,240),
     text=RGB(209,205,208),muted=RGB(149,144,147),over=RGB(43,40,42),selected=RGB(48,45,48);
 enum { MenuItem=1000,PanelButton=1,FileButton,ModeButton,Minimize,Maximize,Close,SettingsButton,
-       MapPage,ReadingsPage,ScrollThumb,Density,ReturnHome,ReportThumb,GroupButton=40,RowButton=100,SwitchButton=RowButton+ReadingEnd };
+       MapPage,ReadingsPage,ScrollThumb,Density,Age,ReturnHome,ReportThumb,GroupButton=40,RowButton=100,SwitchButton=RowButton+ReadingEnd };
 constexpr Mode groups[]={TrafficMode,EnvironmentMode,SpaceMode,RadioMode,
                          NetworkMode,InfrastructureMode};
 bool belongs(Mode group,Metric id,bool readings){
@@ -41,6 +42,8 @@ void pill(HDC dc,RECT r,int radius,COLORREF color){
     path.CloseFigure();g.FillPath(&brush,&path);
 }
 }
+
+#include "map-search-ui.inc"
 
 bool MapWindow::supports(Metric id){return id==LaunchBar || (mapSource(id) && !FullMapView::isScene(id));}
 void MapWindow::toggleGroup(Config& config,Mode group){
@@ -114,8 +117,7 @@ Config MapWindow::selection(const Config& source) const {
     c.skin=Skin::Default;c.color=orange;c.brightness=100;
     c.fullMap=true;c.browsingMap=true;c.windowRadius=manual.miles;
     if(location.valid()){c.place=location;c.mapPanned=true;}
-    if(window)c.windowDensity=density;
-    c.priority=c.tones=false;
+    if(window){c.windowDensity=density;c.windowMinutes=minutes;}
     bool solo=supports(focus) && source.readingOn(focus);
     for(int i=0;i<ReadingEnd;++i){
         auto id=Metric(i);
@@ -127,7 +129,7 @@ bool MapWindow::open(HWND owner,const Config& config,const RECT& work){
     host=owner;prefs=&config;
     const bool opening=!window;
     if(!window){
-        home=config.place;location={};density=config.windowDensity;
+        home=config.place;location={};density=config.windowDensity;minutes=config.windowMinutes;
         expanded=config.windowGroups;
         auto module=GetModuleHandleW(nullptr);
         WNDCLASSW wc{};
@@ -150,7 +152,7 @@ bool MapWindow::open(HWND owner,const Config& config,const RECT& work){
         int x=bounds.left+(restore?std::clamp(px(config.windowLeft),0,roomX):roomX/2);
         int y=bounds.top+(restore?std::clamp(px(config.windowTop),0,roomY):roomY/2);
         // WS_CAPTION would add a second set of title controls on first show.
-        constexpr DWORD style=WS_POPUP|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU;
+        constexpr DWORD style=WS_CLIPCHILDREN|WS_POPUP|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU;
         if(!CreateWindowExW(WS_EX_APPWINDOW,windowClass,L"NORAD@home",style,
             x,y,
             w,h,nullptr,nullptr,module,this))return false;
@@ -179,10 +181,10 @@ bool MapWindow::rememberSize(Config& config) const {
     unsigned groups=expanded.to_ulong();
     if(w==config.windowWidth && h==config.windowHeight && config.windowMaximized==maximized &&
        config.windowDisplay==display.szDevice && x==config.windowLeft && y==config.windowTop &&
-       groups==config.windowGroups && (sliding || density==config.windowDensity))return false;
+       groups==config.windowGroups && (sliding || (density==config.windowDensity && minutes==config.windowMinutes)))return false;
     config.windowDisplay=display.szDevice;config.windowLeft=x;config.windowTop=y;
     config.windowGroups=groups;
-    if(!sliding)config.windowDensity=density;
+    if(!sliding){config.windowDensity=density;config.windowMinutes=minutes;}
     config.windowWidth=w;config.windowHeight=h;config.windowMaximized=maximized;
     return true;
 }
@@ -191,7 +193,7 @@ void MapWindow::close(){
     if(window)DestroyWindow(window);
     focus=Count;pressed=hover=cursor=-1;dragging=false;
     fetching.reset();waiting.reset();expanded.reset();offset=0;wheel=0;pointer={-1,-1};
-    manual={};location={};pan={};mapPressed=panning=sliding=clockHover=false;
+    history={};manual={};location={};pan={};mapPressed=panning=sliding=clockHover=false;
 }
 void MapWindow::submit(const Model& model,const Config& active){
     if(!window || IsIconic(window) || area.right-area.left<64 || area.bottom-area.top<64)return;
@@ -214,12 +216,36 @@ void MapWindow::submit(const Model& model,const Config& active){
         }
         return;
     }
+    auto all=active;
+    for(int i=0;i<ReadingEnd;++i)if(supports(Metric(i)))all.setReading(Metric(i),prefs->readingOn(Metric(i)));
+    history.refresh(model,all,manual,model.viewUtc?model.viewUtc:utcSeconds());
+    if(finder.active && finder.needReports){
+        finder.live=search::reports(model,all,finder.query,manual.recent);
+        // Narrowing a fleet search can reuse recently returned positions
+        // even while the provider is cooling down between requests.
+        if(all.on(Marine) && finder.movingOnly==all.hideStationary && GetTickCount64()<finder.shipCacheUntil &&
+           finder.shipOrigin.lat==all.place.lat && finder.shipOrigin.lon==all.place.lon){
+            search::Results cached;
+            auto q=search::fold(finder.query);
+            for(auto r:finder.shipCache){
+                auto key=search::fold(r.place.name);
+                auto i=key.find(q);
+                if(i==wstring::npos && q!=std::to_wstring(r.key.track))continue;
+                r.rank=i==wstring::npos || key==q?0:i?6:3;
+                cached.push_back(std::move(r));
+            }
+            search::combine(finder.live,std::move(cached));
+        }
+        finder.needReports=false;
+        showMatches();
+    }
     manual.layer=focus;
     manual.startingCity=home;
     manual.dpi=dpi/96.f;
     map.submitWindow(window,model,active,area,manual);
 }
 void MapWindow::refresh(){
+    stopSearch();
     if(home.lat!=prefs->place.lat || home.lon!=prefs->place.lon || home.name!=prefs->place.name){
         home=prefs->place;location={};manual.miles=ManualMap::homeRadius;manual.setSelection();pan={};
     }
@@ -261,14 +287,23 @@ void MapWindow::updateFacts(ReadingSet& pending,ReadingSet& queued,Deadlines& ti
             [](auto& a,auto& b){return a.second.until<b.second.until;}));
         facts[looking]={std::move(reply),until};
     }
-    if(lookup.valid()){
+    if(lookup.valid() && looking.first!=Count){
         pending.set(looking.first);factBusy.set(looking.first);
     }
     auto id=manual.selected.type;
-    unsigned track=manual.selected.track;
-    if(readings || !track || !prefs || !prefs->readingOn(id))return;
-    if(id==Aircraft?track>0xffffff:(id!=Marine || track<100000000 || track>999999999))return;
-    FactKey key{id,track};
+    if(readings || !prefs)return;
+    MapSubject subject;
+    if(id==Count){
+        if(!manual.namedPin.valid())return;
+        subject.object=manual.namedPin;
+    }else{
+        auto& frame=map.image.picks;
+        if(!prefs->readingOn(id) || !(frame.selected==manual.selected) || frame.subject.type!=id)return;
+        subject=frame.subject;
+    }
+    subject.language=prefs->language;
+    FactKey key{id,subject.cacheKey()};
+    if(key.second.empty())return;
     auto cached=facts.find(key);
     if(cached!=facts.end() && cached->second.until>now){
         manual.registry=cached->second.facts.fields;
@@ -276,16 +311,17 @@ void MapWindow::updateFacts(ReadingSet& pending,ReadingSet& queued,Deadlines& ti
         return;
     }
     if(lookup.valid() && looking==key)return;
-    factBusy.set(id);
+    if(id!=Count)factBusy.set(id);
     if(lookup.valid() || now<lookupAt){
+        if(id==Count)return;
         if(!queued[id] || times[id]>lookupAt)times[id]=lookupAt;
         queued.set(id);return;
     }
     lookupAt=now+5;
     looking=key;
     try{
-        lookup=std::async(std::launch::async,[=]{return lookupFacts(id,track);});
-        pending.set(id);
+        lookup=std::async(std::launch::async,[subject]{return objectFacts(subject);});
+        if(id!=Count)pending.set(id);
     }catch(...){lookupAt=now+30;queued.set(id);times[id]=lookupAt;}
 }
 void MapWindow::indicate(ReadingSet pending,ReadingSet queued,Deadlines times){
@@ -314,6 +350,7 @@ void MapWindow::fonts(){
     auto face=prefs->language==Language::English?L"Segoe UI Variable Text":prefs->locale().font;
     normal=make(14,FW_MEDIUM,face);bold=make(14,FW_SEMIBOLD,face);
     icons=make(12,FW_NORMAL,L"Segoe MDL2 Assets");
+    if(finder.edit)SendMessageW(finder.edit,WM_SETFONT,WPARAM(normal),TRUE);
 }
 void MapWindow::layout(){
     dismiss();
@@ -330,9 +367,25 @@ void MapWindow::layout(){
     SIZE name{};
     auto caption=tr(L"Density");
     GetTextExtentPoint32W(dc,caption,lstrlenW(caption),&name);
-    int a=side+px(36)+name.cx;
-    slider={a,top+px(12),a+std::clamp((width-side)/7,px(90),px(158)),top+px(38)};
-    homeButton={width-px(213),top+px(8),width-px(14),top+px(42)};
+    SIZE ageName{};
+    auto ageCaption=tr(L"Updated within");
+    GetTextExtentPoint32W(dc,ageCaption,lstrlenW(ageCaption),&ageName);
+    // A second toolbar row keeps both controls usable at minimum width.
+    int available=width-side-name.cx-ageName.cx;
+    bool wrap=!readings && available<px(610);
+    int offset=wrap?px(38):0;
+    area.top+=offset;
+    int field=std::clamp((wrap?width-side-px(245):(available-px(310))/2),px(136),px(272));
+    finder.box={area.left,top+px(10),area.left+field,top+px(40)};
+    searchLayout();
+    int a=(readings || wrap?side+px(36):finder.box.right+px(30))+name.cx;
+    int length=readings?std::clamp((width-side)/7,px(74),px(158)):
+        std::clamp((available-(wrap?px(175):field+px(385)))/2,px(63),px(144));
+    slider={a,top+offset+px(12),a+length,top+offset+px(38)};
+    a=slider.right+px(72)+ageName.cx;
+    ageSlider={a,slider.top,a+length,slider.bottom};
+    int end=wrap?finder.box.right:readings?slider.right+px(46):ageSlider.right+px(59);
+    homeButton={std::max<LONG>(end+px(73),width-px(204)),top+px(8),width-px(14),top+px(42)};
     file=menu(px(45),tr(L"File"));
     mode=menu(file.right,tr(L"Mode"));
     SelectObject(dc,old);ReleaseDC(window,dc);
@@ -381,7 +434,12 @@ void MapWindow::dragReport(int y){
 }
 int MapWindow::hit(POINT p) const {
     if(openMenu && p.y>=top-px(5) && PtInRect(&dropdown,p)){
-        int i=(p.y-dropdown.top-px(5))/px(29);
+        int offset=p.y-dropdown.top-px(5);
+        if(openMenu==ModeButton && offset>=3*px(29)){
+            if(offset<3*px(29)+px(9))return -1;
+            offset-=px(9);
+        }
+        int i=offset/px(29);
         return MenuItem+std::clamp(i,0,int(items.size())-1);
     }
     if(p.y<top){
@@ -395,6 +453,8 @@ int MapWindow::hit(POINT p) const {
     }
     RECT track=slider;InflateRect(&track,px(8),0);
     if(PtInRect(&track,p))return Density;
+    track=ageSlider;InflateRect(&track,px(8),0);
+    if(!readings && PtInRect(&track,p))return Age;
     if(!readings && PtInRect(&homeButton,p))return ReturnHome;
     if(inInspector(p,map.image.picks.scrollTrack))return ReportThumb;
     if(p.x<0 || p.x>=side)return -1;
@@ -460,6 +520,7 @@ void MapWindow::act(int id){
 // The drop-down shares the client surface so the live map can show
 // through it without a second rectangular Windows menu border.
 void MapWindow::popup(int id){
+    stopSearch();
     bool closing=id==openMenu;
     dismiss();
     if(closing)return;
@@ -470,6 +531,9 @@ void MapWindow::popup(int id){
         items.push_back({command,name,shortcut,checked});
     };
     if(id==ModeButton){
+        add(TogglePriority,tr(L"Event priority"),L"",prefs->priority);
+        add(ToggleSounds,tr(L"Sound effects"),L"",prefs->tones);
+        add(ToggleAll,tr(prefs->anyReading()?L"Clear all":L"Turn all on"));
         for(int i=0;i<ModeCount;++i){
             if(i && std::none_of(rows.begin(),rows.end(),[i](auto r){return r.group==i;}))continue;
             add(100+i,tr(modes[i]),L"",prefs->mode==i);
@@ -482,7 +546,7 @@ void MapWindow::popup(int id){
     }
     int left=id==ModeButton?mode.left:file.left;
     int y=top-px(5);
-    dropdown={left,y,left+px(id==ModeButton?209:228),y+px(10)+int(items.size())*px(29)};
+    dropdown={left,y,left+px(id==ModeButton?209:228),y+px(id==ModeButton?19:10)+int(items.size())*px(29)};
     InvalidateRect(window,nullptr,FALSE);
 }
 void MapWindow::dismiss(){
@@ -520,6 +584,10 @@ void MapWindow::drawMenu(HDC dc){
     for(int i=0;i<int(items.size());++i){
         auto& e=items[i];
         int y=r.top+px(5)+i*px(29);
+        if(openMenu==ModeButton && i>=3){
+            if(i==3)fill(dc,{r.left+px(12),y+px(4),r.right-px(12),y+px(4)+1},RGB(63,63,65));
+            y+=px(9);
+        }
         RECT item{r.left+px(5),y,r.right-px(5),y+px(28)};
         if(choice==i)pill(dc,item,px(6),RGB(50,50,50));
         if(e.checked)label(dc,icons,L"\ue73e",{r.left+px(10),y,r.left+px(29),item.bottom},ink,DT_CENTER);
@@ -558,13 +626,41 @@ void MapWindow::chrome(HDC dc){
     // Logarithmic spacing keeps the lower, commonly used counts easy to set.
     double fraction=std::log(density/10.)/std::log(maxDensity/10.);
     int knob=slider.left+int(std::round(fraction*(slider.right-slider.left)));
-    label(dc,normal,tr(L"Density"),{side+px(22),top,slider.left-px(6),top+px(50)},text);
-    pill(dc,{slider.left,center-px(2),slider.right,center+px(2)},px(2),RGB(72,72,75));
-    if(knob>slider.left)pill(dc,{slider.left,center-px(2),knob,center+px(2)},px(2),RGB(194,194,198));
-    int rad=px(sliding||hover==Density?7:6);
-    pill(dc,{knob-rad,center-rad,knob+rad,center+rad},rad,ink);
-    int countX=slider.right+px(14);
-    label(dc,normal,std::to_wstring(density).c_str(),{countX,top,countX+px(40),top+px(50)},ink);
+    auto& f=finder;
+    if(!readings){
+        RECT b=f.box;
+        pill(dc,b,px(8),f.active?RGB(79,79,82):RGB(52,52,54));
+        InflateRect(&b,-1,-1);
+        pill(dc,b,px(8),fieldColor);
+        bool busy=f.active && !f.query.empty() && (f.wantOnline || f.building.valid() || f.needReports ||
+                  (f.online.valid() && f.request==f.serial));
+        if(busy){
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            Gdiplus::Pen pen(Gdiplus::Color(169,168,173),1.45f*dpi/96);
+            g.DrawArc(&pen,int(b.left)+px(10),center-px(6),px(12),px(12),float(GetTickCount64()%950)*360/950,244.f);
+        }else icon(L"\ue721",b.left+px(15),center,muted);
+        if(!f.active)label(dc,normal,tr(L"Search"),{b.left+px(30),b.top,b.right-px(5),b.bottom},muted);
+        if(f.active && !f.query.empty())icon(L"\ue711",b.right-px(14),center,muted);
+    }
+    bool wrap=slider.top>top+px(35);
+    auto control=[&](const RECT& bar,int id,int left,int thumb,const wchar_t* title,const wstring& value){
+        int y=(bar.top+bar.bottom)/2;
+        label(dc,normal,title,{left,bar.top,bar.left-px(6),bar.bottom},text);
+        pill(dc,{bar.left,y-px(2),bar.right,y+px(2)},px(2),RGB(72,72,75));
+        if(thumb>bar.left)pill(dc,{bar.left,y-px(2),thumb,y+px(2)},px(2),RGB(194,194,198));
+        int rad=px((sliding && pressed==id)||hover==id?7:6);
+        pill(dc,{thumb-rad,y-rad,thumb+rad,y+rad},rad,ink);
+        label(dc,normal,value.c_str(),{bar.right+px(14),bar.top,bar.right+px(62),bar.bottom},ink);
+    };
+    control(slider,Density,readings||wrap?side+px(22):f.box.right+px(16),knob,tr(L"Density"),std::to_wstring(density));
+    if(!readings){
+        int i=int(std::lower_bound(std::begin(reportMinutes),std::end(reportMinutes),minutes)-std::begin(reportMinutes));
+        int ageKnob=ageSlider.left+MulDiv(i,ageSlider.right-ageSlider.left,int(std::size(reportMinutes))-1);
+        auto value=minutes<60?format(L"%d min",minutes):format(L"%d h",minutes/60);
+        control(ageSlider,Age,slider.right+px(58),ageKnob,tr(L"Updated within"),value);
+    }
+    int countX=wrap?f.box.right:readings?slider.right+px(14):ageSlider.right+px(26);
     const auto& place=!readings && location.valid()?location:prefs->place;
     SIZE sz{};SelectObject(dc,normal);
     GetTextExtentPoint32W(dc,place.name.c_str(),int(place.name.size()),&sz);
@@ -625,7 +721,7 @@ void MapWindow::chrome(HDC dc){
                         northAmericanRail(center)?L"Amtraker":L"trains.csv");
                     else addSource(sources(id));
                 }
-                if(factBusy[i])addSource(id==Aircraft?L"ADSBdb":L"Open Waters / Wikidata");
+                if(factBusy[i])addSource(id==Aircraft?L"ADSBdb / Wikidata":id==Marine?L"Open Waters / Wikidata":L"Wikidata");
             }
         }
         if(busy)g.DrawArc(&pen,x-r,y-r,2*r,2*r,float(GetTickCount64()%1120)*360/1120,240.f);
@@ -653,7 +749,7 @@ void MapWindow::chrome(HDC dc){
                 }
             if(!readings && enabled && !expanded[row.group])status(y+px(17),pending,earliest,row);
             label(dc,bold,tr(modes[row.group]),{px(44),y,side-px(76),y+px(34)},hot?ink:RGB(187,183,186));
-            label(dc,normal,std::to_wstring(enabled).c_str(),{side-px(44),y,side-px(23),y+px(34)},muted,DT_RIGHT);
+            if(enabled)label(dc,normal,std::to_wstring(enabled).c_str(),{side-px(44),y,side-px(23),y+px(34)},muted,DT_RIGHT);
             continue;
         }
         bool active=focus==row.id,enabled=prefs->readingOn(row.id);
@@ -724,6 +820,16 @@ RECT MapWindow::plotRect()const{
             area.left+MulDiv(r.right,w,image.width),area.top+MulDiv(r.bottom,h,image.height)};
 }
 void MapWindow::moveSlider(int x){
+    if(pressed==Age){
+        auto index=MulDiv(std::clamp<LONG>(x-ageSlider.left,0,ageSlider.right-ageSlider.left),
+                          int(std::size(reportMinutes))-1,ageSlider.right-ageSlider.left);
+        if(minutes==reportMinutes[index])return;
+        minutes=reportMinutes[index];
+        RECT header{side,top,width,area.top};
+        InvalidateRect(window,&header,FALSE);
+        SetTimer(window,2,35,nullptr);
+        return;
+    }
     double t=std::clamp(double(x-slider.left)/(slider.right-slider.left),0.,1.);
     double raw=10*std::pow(maxDensity/10.,t);
     int step=raw<100?5:10;
@@ -970,7 +1076,8 @@ void MapWindow::key(UINT k){
         return;
     }
     if(GetKeyState(VK_CONTROL)&0x8000){
-        if(k==VK_HOME && !readings)recenter();
+        if(k=='F' && !readings)startSearch();
+        else if(k==VK_HOME && !readings)recenter();
         else if(k=='W')act(Close);
         else if(k=='Q')PostMessageW(host,mapEvent,MapQuit,0);
         else if(k==VK_OEM_COMMA)act(SettingsButton);
@@ -979,7 +1086,7 @@ void MapWindow::key(UINT k){
     }
     if(k==VK_ESCAPE){
         cursor=-1;
-        if(!readings && manual.selected.type!=Count){manual.setSelection();PostMessageW(host,mapEvent,RedrawMap,0);}
+        if(!readings && (manual.selected.type!=Count || manual.namedPin.valid())){manual.setSelection();PostMessageW(host,mapEvent,RedrawMap,0);}
         else if(!readings)act(MapPage);
         return;
     }
@@ -1030,6 +1137,11 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     switch(msg){
     case WM_CREATE:{
+        auto instance=GetModuleHandleW(nullptr);
+        finder.edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,0,0,window,HMENU(301),instance,nullptr);
+        finder.list=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_OWNERDRAW|SS_NOTIFY,0,0,0,0,window,HMENU(302),instance,nullptr);
+        for(auto child:{finder.edit,finder.list})SetWindowSubclass(child,searchControl,1,DWORD_PTR(this));
+        SendMessageW(finder.edit,EM_SETLIMITTEXT,96,0);
         dpi=GetDpiForWindow(window);fonts();
         BOOL dark=TRUE;DwmSetWindowAttribute(window,20,&dark,sizeof(dark));
         COLORREF border=RGB(61,58,60);
@@ -1038,6 +1150,32 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         glass=SUCCEEDED(DwmSetWindowAttribute(window,38,&backdrop,sizeof(backdrop)));
         return 0;
     }
+    case WM_CTLCOLOREDIT:
+        if(HWND(lp)==finder.edit){
+            auto dc=HDC(wp);
+            SetTextColor(dc,text);SetBkColor(dc,fieldColor);SetDCBrushColor(dc,fieldColor);
+            return LRESULT(GetStockObject(DC_BRUSH));
+        }
+        break;
+    case WM_COMMAND:
+        if(HWND(lp)==finder.edit){
+            if(HIWORD(wp)==EN_CHANGE)typeSearch();
+            if(HIWORD(wp)==EN_KILLFOCUS)stopSearch();
+            return 0;
+        }
+        break;
+    case WM_DRAWITEM:
+        if(wp==302){
+            auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+            auto dc=CreateCompatibleDC(item.hDC);
+            auto bitmap=CreateCompatibleBitmap(item.hDC,item.rcItem.right,item.rcItem.bottom);
+            auto old=SelectObject(dc,bitmap);
+            paintMatches(dc,item.rcItem);
+            BitBlt(item.hDC,0,0,item.rcItem.right,item.rcItem.bottom,dc,0,0,SRCCOPY);
+            SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
+            return TRUE;
+        }
+        break;
     case WM_NCCALCSIZE:return 0;
     case WM_NCACTIVATE:
         // NCCALCSIZE gives us the entire frame. Let Windows track activation
@@ -1088,6 +1226,14 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         SetTimer(window,1,90,nullptr);
         return 0;
     case WM_TIMER:
+        if(wp==findTimer){checkSearch();return 0;}
+        if(wp==expireIndex){
+            if(!finder.active){
+                finder.atlas.reset();finder.shipCache.clear();
+                if(finished(finder.building))finder.building={};
+            }
+            KillTimer(window,expireIndex);return 0;
+        }
         if(wp==4){
             if(cards && !IsIconic(window) && cards->scrollTitles(GetTickCount64())){
                 for(auto& title:cards->titles){
@@ -1115,6 +1261,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     case WM_KEYDOWN:key(UINT(wp));return 0;
     case WM_MOUSEWHEEL:
         if(openMenu || sliding || mapPressed)return 0;
+        if(finder.active){stopSearch();return 0;}
         ScreenToClient(window,&pt);
         if(inInspector(pt,map.image.picks.inspector)){
             int current=std::min(manual.scroll,map.image.picks.maxScroll);
@@ -1158,9 +1305,9 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         pointer=pt;
         auto after=pick(pointer);
         if(before!=after)InvalidateRect(window,&area,FALSE);
-        if(after || id==ReportThumb || id==Density || id==ReturnHome)SetCursor(LoadCursorW(nullptr,IDC_HAND));
+        if(after || id==ReportThumb || id==Density || id==Age || id==ReturnHome)SetCursor(LoadCursorW(nullptr,IDC_HAND));
         if(hover!=id || cursor!=-1){
-            if(id==Density || hover==Density || id==ReturnHome || hover==ReturnHome){
+            if(id==Density || hover==Density || id==Age || hover==Age || id==ReturnHome || hover==ReturnHome){
                 RECT controls{side,top,width,area.top};InvalidateRect(window,&controls,FALSE);
             }
             bool caption=pt.y<top||hover<=Close;
@@ -1173,6 +1320,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     case WM_MOUSELEAVE:
         clockHover=false;pointer={-1,-1};hover=-1;InvalidateRect(window,nullptr,FALSE);return 0;
     case WM_RBUTTONDOWN:{
+        stopSearch();
         if(openMenu){dismiss();return 0;}
         int id=hit(pt);
         if(id>GroupButton && id<GroupButton+ModeCount && GetCapture()!=window){
@@ -1191,6 +1339,15 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_LBUTTONDOWN:
         if(rightPressed>=0)return 0;
+        if(!readings && !openMenu && PtInRect(&finder.box,pt)){
+            if(finder.active && pt.x>=finder.box.right-px(26))SetWindowTextW(finder.edit,L"");
+            else startSearch();
+            return 0;
+        }
+        if(finder.active){
+            stopSearch();
+            if(insidePlot(pt))return 0;
+        }
         pressed=hit(pt);
         if(openMenu && pressed<MenuItem && pressed!=FileButton && pressed!=ModeButton){
             pressed=-1;dismiss();return 0;
@@ -1198,7 +1355,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         if(pressed<0 && insidePlot(pt)){
             mapPressed=true;dragStart=pt;dragDelta={};SetCapture(window);return 0;
         }
-        if(pressed==Density){
+        if(pressed==Density || pressed==Age){
             sliding=true;SetCapture(window);moveSlider(pt.x);return 0;
         }
         if(pressed>=0)SetCapture(window);
@@ -1216,9 +1373,10 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     case WM_LBUTTONUP:{
         if(sliding){
+            bool age=pressed==Age;
             moveSlider(pt.x);sliding=false;ReleaseCapture();
             KillTimer(window,2);
-            PostMessageW(host,mapEvent,ChangeDensity,density);
+            PostMessageW(host,mapEvent,age?ChangeAge:ChangeDensity,age?minutes:density);
             InvalidateRect(window,nullptr,FALSE);
             return 0;
         }
@@ -1245,13 +1403,13 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_CAPTURECHANGED:
         if(sliding || mapPressed){
-            if(sliding){density=prefs->windowDensity;PostMessageW(host,mapEvent,RedrawMap,0);}
+            if(sliding){density=prefs->windowDensity;minutes=prefs->windowMinutes;PostMessageW(host,mapEvent,RedrawMap,0);}
             if(mapPressed)pan={};
             mapPressed=panning=sliding=false;
             InvalidateRect(window,nullptr,FALSE);
         }
         pressed=rightPressed=-1;dragging=false;return 0;
-    case WM_NCLBUTTONDOWN:dismiss();break;
+    case WM_NCLBUTTONDOWN:stopSearch();dismiss();break;
     case widgetMapReady:
         if(readings)return 0;
         if(!wp){pan={};map.reset();}
@@ -1276,6 +1434,8 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_CLOSE:act(Close);return 0;
     case WM_DESTROY:
+        stopSearch();finder.atlas.reset();
+        finder.edit=finder.list=nullptr;
         dismiss();
         for(auto f:{normal,bold,icons})if(f)DeleteObject(f);
         normal=bold=icons=nullptr;

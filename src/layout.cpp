@@ -779,7 +779,6 @@ bool Model::update(const Config& c,Sample input,Tick now,bool record,bool next) 
     for(int i=0;i<Count;i++){
         auto& r=input[i];
         if(r.digits.empty())continue;
-        if(!c.decorativeJapanese)r.decoration.clear();
         if(c.language==Language::English)continue;
         r.title=c.tr(r.title);
         if(i==Disk){

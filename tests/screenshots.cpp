@@ -102,11 +102,11 @@ bool captureStacks(){
     auto& l=m.layout;
     l.grid=Grid{400,2,2};l.focus=Cpu;l.sources={Cpu,Weather,Weekly,Ram};
     auto& cpu=m.sample[Cpu];
-    cpu.title=L"CPU LOAD";cpu.decoration=L"演算負荷";cpu.unit=L"%";cpu.digits=L"24";
+    cpu.title=L"CPU LOAD";cpu.unit=L"%";cpu.digits=L"24";
     cpu.value=24;cpu.percent=true;cpu.detail=L"30s PEAK";cpu.note=L"47%";
     m.history[Cpu]={12,34,47,16,24,21,24};
     auto& ram=m.sample[Ram];
-    ram.title=L"MEMORY";ram.decoration=L"メモリ";ram.unit=L"%";ram.digits=L"42";
+    ram.title=L"MEMORY";ram.unit=L"%";ram.digits=L"42";
     ram.value=42;ram.percent=true;ram.capacityGiB=32;ram.detail=L"USED";ram.note=L"13.4 / 32.0 GiB";
     WeatherData w;w.temp=17;w.low=10;w.high=19;w.rain=0;w.sky=L"CLEAR";w.fetched=utcSeconds();
     for(int d=0;d<7;++d){
@@ -319,7 +319,7 @@ bool captureEnergy(){
     int gpu[]{25,28,32,29,32,47,68,82,71,45,40,37,43,39,34,30,
               32,34,35,44,60,92,99,117,109,89,73,58,54,62,67,71};
     for(unsigned i=0;i<std::size(gpu);++i)
-        meter.update(cards,c,utc-64+2*i,19.6+gpu[i]*.32,gpu[i]+.3,NAN);
+        meter.update(cards,c,utc-64+2*i,19.6+gpu[i]*.32,gpu[i]+.3);
     for(auto id:{PcPower,GenerationMix}){
         Model single;single.viewUtc=utc;
         single.layout.grid=Grid{400,1,1};single.layout.focus=id;
@@ -338,7 +338,7 @@ bool captureTracking(){
     Model m;
     m.viewUtc=parseLaunchTime(L"2026-12-16T15:00:00Z");
     m.layout.grid=Grid{400,2,1};
-    m.satellites.sky=catalog.predict(c.place,m.viewUtc);
+    m.satellites.sky=catalog.predict(c.place,m.viewUtc,c.hideStarlink,c.hideNorad);
     m.instruments[CrewStations]=followStation(m.satellites.sky,m.viewUtc);
     m.instruments[StarChart]=starChart(c.place,m.viewUtc);
     m.layout.focus=CrewStations;
@@ -370,7 +370,7 @@ bool captureSaver(bool alternate=false){
     ephemeris(m.instruments,c.place,m.viewUtc);
     OrbitCatalog catalog;
     if(catalog.load(stationElements)!=2)return false;
-    m.satellites.sky=catalog.predict(c.place,m.viewUtc);
+    m.satellites.sky=catalog.predict(c.place,m.viewUtc,c.hideStarlink,c.hideNorad);
     m.instruments[CrewStations]=followStation(m.satellites.sky,m.viewUtc);
     m.instruments[StarChart]=starChart(c.place,m.viewUtc);
     sampleAircraft(m,c);
@@ -525,21 +525,16 @@ int render(){
     auto report=forecast(config.place);
     if(!report.error.empty())return 2;
     GetLocalTime(&s.forecastTime);
-    s.tab=Settings::LocationPage;s.build();
+    s.tab=Settings::GeneralPage;s.build();
     ok&=capture(s,L"docs/weather.png");
-    s.launchStatus=L"Checking the launch schedule…";
-    s.tab=Settings::LaunchPage;s.build();
-    ok&=capture(s,L"docs/launches.png");
-    s.aircraftStatus=L"Updates when the flight grid is visible.";
-    s.tab=Settings::AircraftPage;s.build();
-    ok&=capture(s,L"docs/aircraft.png");
     config.hideStarlink=true;
     config.hideNorad=true;
-    s.satelliteStatus=L"Updates when the satellite grid is visible.";
-    s.tab=Settings::SatellitePage;s.build();
+    s.tab=Settings::ReadingsPage;s.build();
+    s.scrollReadings(s.categoryOffsets.at(SpaceMode-1));
+    ok&=capture(s,L"docs/launches.png");
     ok&=capture(s,L"docs/satellite-settings.png");
-    s.marineStatus=L"Updates when marine traffic is visible.";
-    s.tab=Settings::MarinePage;s.build();
+    s.scrollReadings(s.categoryOffsets.at(TrafficMode-1));
+    ok&=capture(s,L"docs/aircraft.png");
     ok&=capture(s,L"docs/marine-settings.png");
     ok&=captureMarine();
     ok&=captureTrafficAndRadio();

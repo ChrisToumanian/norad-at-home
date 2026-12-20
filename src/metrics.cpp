@@ -67,7 +67,7 @@ static void volume(Reading* reading,Song& song){
             float v=0;
             BOOL muted=FALSE;
             if(SUCCEEDED(level->GetMasterVolumeLevelScalar(&v)) && SUCCEEDED(level->GetMute(&muted)))
-                percent(*reading,100*v,L"VOLUME",L"音量",L"VOL",L"OUTPUT",muted?L"MUTED":L"ON");
+                percent(*reading,100*v,L"VOLUME",L"VOL",L"OUTPUT",muted?L"MUTED":L"ON");
         }
         if(song.available()){
             constexpr IID meterId{0xc02216f6,0x8c67,0x4b5b,{0x9d,0x00,0xd0,0x08,0xe7,0x3e,0x00,0x64}};
@@ -102,7 +102,7 @@ static vector<Reading> localDrives(){
         auto unit=left>=1024?L"TiB":L"GiB";
         auto value=decimal(left>=1024?left/1024:left);
         Reading r;
-        percent(r,100.*(1.-double(free.QuadPart)/total.QuadPart),L"DISK USED",L"",letter.c_str(),
+        percent(r,100.*(1.-double(free.QuadPart)/total.QuadPart),L"DISK USED",letter.c_str(),
                 letter+L" FREE",value+L" "+unit);
         r.unnamedDrive=!name[0];
         r.capacityGiB=total.QuadPart/1073741824.;
@@ -154,7 +154,7 @@ struct Sampler::Impl {
         }
         double peak=0;
         for(auto& pair:sums)peak=std::max(peak,pair.second);
-        if(!sums.empty())percent(r,peak,L"GPU LOAD",L"描画負荷",L"GPU",L"ENGINE",L"BUSIEST");
+        if(!sums.empty())percent(r,peak,L"GPU LOAD",L"GPU",L"ENGINE",L"BUSIEST");
     }
     void network(Sample& s,unsigned mask,Tick elapsed){
         MIB_IF_TABLE2* list=nullptr;
@@ -202,7 +202,7 @@ Sample Sampler::poll(unsigned mask,const wstring& monitor,bool displayChanged,bo
     if((mask&bit(Cpu))&&GetSystemTimes(&idle,&kernel,&user)){
         Tick total=ticks(kernel)+ticks(user), rest=ticks(idle);
         if(a.kernel && total>a.kernel && rest>=a.idle && rest-a.idle<=total-a.kernel)
-            percent(s[Cpu],100.*(1.-double(rest-a.idle)/(total-a.kernel)),L"CPU LOAD",L"演算負荷",L"CPU",L"30s PEAK",L"");
+            percent(s[Cpu],100.*(1.-double(rest-a.idle)/(total-a.kernel)),L"CPU LOAD",L"CPU",L"30s PEAK",L"");
         a.kernel=total;a.idle=rest;
     }else a.kernel=0;
     constexpr double GiB=1073741824.;
@@ -225,7 +225,7 @@ Sample Sampler::poll(unsigned mask,const wstring& monitor,bool displayChanged,bo
             for(auto& row:s.info.rows)if(row.key==L"RAM")row.value=memory;
             if(mask&bit(Ram)){
                 auto& r=s[Ram];
-                percent(r,used*GiB*100/m.ullTotalPhys,L"MEMORY",L"メモリ",L"RAM",L"USED",memory);
+                percent(r,used*GiB*100/m.ullTotalPhys,L"MEMORY",L"RAM",L"USED",memory);
                 r.sideTitle=L"RAM USED";r.sideValue=decimal(used);r.sideUnit=L"GiB";
                 r.capacityGiB=m.ullTotalPhys/GiB;
             }
@@ -244,7 +244,7 @@ Sample Sampler::poll(unsigned mask,const wstring& monitor,bool displayChanged,bo
     if(mask&bit(Battery)){
         SYSTEM_POWER_STATUS p{};
         if(GetSystemPowerStatus(&p)&&p.BatteryLifePercent<=100&&p.BatteryFlag!=255&&!(p.BatteryFlag&128))
-            percent(s[Battery],p.BatteryLifePercent,L"BATTERY",L"電源",L"BAT",L"POWER",
+            percent(s[Battery],p.BatteryLifePercent,L"BATTERY",L"BAT",L"POWER",
                     p.BatteryFlag&8?L"CHARGING":p.ACLineStatus==1?L"AC":L"BATTERY");
     }
     if(mask&(bit(Temperatures)|bit(Fans))){
@@ -265,7 +265,7 @@ Sample Sampler::poll(unsigned mask,const wstring& monitor,bool displayChanged,bo
             CloseHandle(snapshot);
             if(count){
                 auto& r=s[Processes];
-                r.title=r.sideTitle=L"PROCESSES";r.decoration=L"プロセス";r.shortName=L"PROC";r.value=count;
+                r.title=r.sideTitle=L"PROCESSES";r.shortName=L"PROC";r.value=count;
                 r.digits=r.sideValue=std::to_wstring(count);r.detail=L"THREADS";r.note=std::to_wstring(threads);
             }
         }
@@ -277,7 +277,7 @@ Sample Sampler::poll(unsigned mask,const wstring& monitor,bool displayChanged,bo
             DWORD sec=(GetTickCount()-li.dwTime)/1000;
             r.value=sec;r.digits=r.sideValue=std::to_wstring(sec<60?sec:sec<3600?sec/60:sec/3600);
             r.unit=r.sideUnit=sec<60?L"s":sec<3600?L"min":L"h";
-            r.title=r.sideTitle=L"IDLE TIME";r.decoration=L"待機";r.shortName=L"IDLE";r.detail=L"SESSION";r.note=L"NO INPUT";
+            r.title=r.sideTitle=L"IDLE TIME";r.shortName=L"IDLE";r.detail=L"SESSION";r.note=L"NO INPUT";
         }
     }
     return s;
