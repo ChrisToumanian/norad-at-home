@@ -10,6 +10,28 @@ inline unsigned mixRgb(unsigned a,unsigned b,unsigned t){
            ((((a&0xff00)*(256-t)+(b&0xff00)*t)>>8)&0xff00);
 }
 
+// The same one-pixel field border stays put during a drag. Blend only
+// the corner arcs, keeping the straight parts crisp at every DPI.
+constexpr unsigned fieldBorder=0x343436;
+inline void outlinePlot(uint32_t* first,int stride,int w,int h,int radius){
+    constexpr uint32_t edge=0xff000000|fieldBorder;
+    int r=std::min({radius,w/2,h/2});
+    for(int y=0;y<h;y++){
+        auto* row=first+size_t(y)*stride;
+        if(y==0 || y==h-1)std::fill(row+r,row+w-r,edge);
+        int dy=std::min(y,h-1-y);
+        if(dy>=r){row[0]=row[w-1]=edge;continue;}
+        for(int x=0;x<r;x++){
+            double d=std::hypot(r-.5-x,r-.5-dy)-r+.5;
+            if(d<=-1)continue;
+            for(int i:{x,w-1-x}){
+                unsigned base=d>0?0x181818:row[i];
+                row[i]=0xff000000|mixRgb(base,fieldBorder,unsigned(256*std::max(0.,1-std::abs(d))));
+            }
+        }
+    }
+}
+
 // The window sends a fixed camera and an optional selection. Track IDs
 // survive moving reports and reordering. Stationary reports without an ID
 // also include their location to distinguish repeated names.
@@ -28,7 +50,38 @@ struct LastFix {
     std::shared_ptr<const Contact> item;
 };
 using RecentFixes=std::shared_ptr<const vector<LastFix>>;
+// The map window shares an immutable coverage mask with the render thread.
+// It is never requested by the desktop widget or the screen saver.
+struct StreetRaster {
+    int width=0,height=0;
+    vector<unsigned char> ink;
+    // Keep the source scale through a burst of wheel input. Every interim
+    // frame samples this original mask, never an already stretched copy.
+    double radius=0;
+    Place center{};
+    int padX=0,padY=0;
+    std::shared_ptr<const StreetRaster> shore{};
+    bool overlaps(const Place& place,double miles)const;
+    unsigned char preview(double x,double y,int w,int h,double miles) const;
+};
+// The view shares the original pixels. Only a change of center needs a
+// projection mesh, reused by the map worker and the mouse-drag preview.
+struct RasterView {
+    struct Point {float x,y;};
+    std::shared_ptr<const StreetRaster> source;
+    std::shared_ptr<const vector<Point>> grid;
+    Place center;
+    double radius=0;
+    int w=0,h=0;
+    void bind(std::shared_ptr<const StreetRaster> raster,const Place& place,int width,int height,double miles);
+    unsigned char sample(double x,double y)const;
+    unsigned char at(int x,int y)const;
+    unsigned shoreColor(unsigned rgb,unsigned char value)const;
+    unsigned tint(unsigned rgb,unsigned char value)const;
+    unsigned streetColor(unsigned rgb,unsigned char value)const;
+};
 struct ManualMap {
+    std::shared_ptr<const StreetRaster> streets,contours;
     RecentFixes recent{};
     static constexpr double homeRadius=50;
     double miles=homeRadius;
@@ -77,6 +130,7 @@ struct MapPicks {
     vector<Neighbor> neighbors;
     vector<uint32_t> underlay;
     std::shared_ptr<const MapLayer> vicinity;
+    RasterView streets,contours,shore;
     double lat=0,lon=0,miles=0;
     float unit=1;
     int band=0;
@@ -155,6 +209,7 @@ struct FullMapView {
     bool widget=false;
     bool windowed=false;
     ManualMap manual;
+    RasterView streetView,contourView,shoreView;
     void inspect(Tick now);
 
     // Short-lived notes belong to the open map, never to the saved settings.

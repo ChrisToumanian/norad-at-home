@@ -13,6 +13,12 @@ Press Ctrl+F on Map to search places and enabled readings. Updated within
 filters dated reports on the map and starts at one hour. Search can find
 reports up to 48 hours old. APRS always has a 15-minute limit.
 
+Under Environment, Topography shows land and ocean contours. Waterways
+adds rivers, lakes and close-up coastlines. Under Traffic, turn on Highway
+traffic for local streets at a radius of 26 miles or less.
+
+Mode > Alerts only filters enabled map layers for hazards and emergency
+services. A rescue vehicle can appear even when its assignment is unknown.
 Use Mode for Event priority, Sound effects and Clear all. When no readings
 are on, Clear all becomes Turn all on. Mode > Default restores the original
 reading selection and clears reading locks. It keeps your location and skin.

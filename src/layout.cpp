@@ -51,9 +51,9 @@ void Model::details(Panel& p,const Config& c) const {
         if(day.rain>=0)add(id==Weekly?L"7d RAIN":L"RAIN",std::to_wstring(day.rain),L"%");
     }else if(id==Satellites){
         if(satellites.status(utcSeconds()))return;
-        const auto& objects=satellites.sky.objects;
+        const auto& objects=cardSatellites();
         for(size_t i=0;i<objects.size() && p.details.size()<3;++i){
-            if(i!=satellites.index)add(objects[i].name,format(L"%.0f",objects[i].miles),c.tr(L"MI"));
+            if(i!=satellites.index%objects.size())add(objects[i].name,format(L"%.0f",objects[i].miles),c.tr(L"MI"));
         }
     }else if(id==SystemInfo){
         for(const auto& row:sample.info.rows)
@@ -230,7 +230,7 @@ void Model::readingDetails(Panel& p,const Config& c,Tick now) const {
     if(extra(p.focus)){
         auto it=instruments.find(p.focus);
         if(it==instruments.end())return;
-        const auto& v=it->second;
+        const auto& v=card(p.focus);
         if(!v.links.empty()){
             p.side.clear();
             const auto& a=v.links[v.pick(viewUtc)];
@@ -284,8 +284,8 @@ void Model::readingDetails(Panel& p,const Config& c,Tick now) const {
         return;
     }
     if(p.focus==Marine){
-        if(marine.status(now) || marine.index>=marine.ships().size())return;
-        const auto& ship=marine.ships()[marine.index];
+        if(marine.status(now) || cardShips().empty())return;
+        const auto& ship=cardShips()[marine.index%cardShips().size()];
         if(ship.speed>=0)row(L"SPEED",format(L"%.1f",ship.speed),L"KT");
         if(ship.track>=0)row(L"COURSE",format(L"%03d",int(std::round(ship.track))%360),L"°");
         else if(ship.heading>=0)row(L"HEADING",format(L"%03d",int(std::round(ship.heading))%360),L"°");
@@ -295,8 +295,8 @@ void Model::readingDetails(Panel& p,const Config& c,Tick now) const {
         if(!p.details.empty())p.side.clear();
         return;
     }
-    if(p.focus!=Aircraft || air.status(now) || air.index>=air.feed.planes.size())return;
-    const auto& plane=air.feed.planes[air.index];
+    if(p.focus!=Aircraft || air.status(now) || cardFlights().empty())return;
+    const auto& plane=cardFlights()[air.index%cardFlights().size()];
     if(plane.altitudeFt)row(L"ALTITUDE",std::to_wstring(*plane.altitudeFt),L"FT");
     if(plane.groundSpeedKt)row(L"GND SPEED",std::to_wstring(*plane.groundSpeedKt),L"KT");
     if(plane.verticalFpm){
@@ -740,12 +740,17 @@ void Model::showSatellites(Tick now){
 bool Model::update(const Config& c,Sample input,Tick now,bool record,bool next) {
     viewUtc=utcSeconds();
     input.extraViews.clear();
-    for(const auto& entry:instruments)if(c.on(entry.first))input.extraViews.push_back(entry.first);
     const bool wasAircraft=layout.shows(Aircraft);
     const bool wasMarine=layout.shows(Marine);
     marine.select(c.place,c.hideStationary);
     air.select(c.place,c.governmentAircraftOnly);
     satellites.select(c.place,c.hideStarlink,c.hideNorad);
+    prepareCards(c);
+    for(const auto& entry:instruments)if(c.on(entry.first)){
+        auto id=entry.first;
+        if(filtered && filtered->instruments.count(id) && card(id).offline && !c.locks[id] && layout.preview!=id)continue;
+        input.extraViews.push_back(id);
+    }
     if(layout.shows(Satellites))satellites.advance(now);
     bool driveChanged=false;
     if(c.on(Disk) && !input.drives.empty()){

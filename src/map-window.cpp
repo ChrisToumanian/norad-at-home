@@ -1,5 +1,6 @@
 #include "map-window.hpp"
 #include "instruments.hpp"
+#include "vector-tile.hpp"
 #include <windowsx.h>
 #include <commctrl.h>
 #include <atomic>
@@ -12,8 +13,9 @@ namespace {
 constexpr wchar_t windowClass[]=L"NORAD@home.Map";
 constexpr COLORREF canvas=RGB(24,24,24),rail=RGB(31,27,29),ink=RGB(239,238,240),
     text=RGB(209,205,208),muted=RGB(149,144,147),over=RGB(43,40,42),selected=RGB(48,45,48);
+constexpr int modeActions=4; // Quick controls above the preset divider.
 enum { MenuItem=1000,PanelButton=1,FileButton,ModeButton,Minimize,Maximize,Close,SettingsButton,
-       MapPage,ReadingsPage,ScrollThumb,Density,Age,ReturnHome,ReportThumb,GroupButton=40,RowButton=100,SwitchButton=RowButton+ReadingEnd };
+       MapPage,ReadingsPage,ScrollThumb,Density,Age,ReturnHome,ReportThumb,TopoButton,WaterButton,GroupButton=40,RowButton=100,SwitchButton=RowButton+ReadingEnd };
 constexpr Mode groups[]={TrafficMode,EnvironmentMode,SpaceMode,RadioMode,
                          NetworkMode,InfrastructureMode};
 bool belongs(Mode group,Metric id,bool readings){
@@ -44,6 +46,8 @@ void pill(HDC dc,RECT r,int radius,COLORREF color){
 }
 
 #include "map-search-ui.inc"
+#include "street-tiles.inc"
+#include "contours.inc"
 
 bool MapWindow::supports(Metric id){return id==LaunchBar || (mapSource(id) && !FullMapView::isScene(id));}
 void MapWindow::toggleGroup(Config& config,Mode group){
@@ -56,6 +60,10 @@ void MapWindow::toggleGroup(Config& config,Mode group){
         if(!belongs(group,id,readings))continue;
         members.set(i);
         any|=config.readingOn(id);
+    }
+    if(!readings && group==EnvironmentMode){
+        any|=config.topography || config.waterways;
+        config.topography=config.waterways=!any;
     }
     for(int i=0;i<ReadingEnd;++i)if(members[i])config.setReading(Metric(i),!any);
     focus=Count;
@@ -116,6 +124,9 @@ Config MapWindow::selection(const Config& source) const {
     // skin and custom tint for the widget and the screen saver.
     c.skin=Skin::Default;c.color=orange;c.brightness=100;
     c.fullMap=true;c.browsingMap=true;c.windowRadius=manual.miles;
+    auto plot=plotRect();
+    if(plot.bottom>plot.top && plot.right>plot.left)
+        c.windowAspect=double(plot.right-plot.left)/(plot.bottom-plot.top);
     if(location.valid()){c.place=location;c.mapPanned=true;}
     if(window){c.windowDensity=density;c.windowMinutes=minutes;}
     bool solo=supports(focus) && source.readingOn(focus);
@@ -189,6 +200,7 @@ bool MapWindow::rememberSize(Config& config) const {
     return true;
 }
 void MapWindow::close(){
+    stopStreets();stopContours();
     map.reset();cards.reset();readings=false;
     if(window)DestroyWindow(window);
     focus=Count;pressed=hover=cursor=-1;dragging=false;
@@ -242,10 +254,18 @@ void MapWindow::submit(const Model& model,const Config& active){
     manual.layer=focus;
     manual.startingCity=home;
     manual.dpi=dpi/96.f;
+    updateStreets(active);
+    updateContours(active);
     map.submitWindow(window,model,active,area,manual);
 }
 void MapWindow::refresh(){
     stopSearch();
+    if(alertFilter!=prefs->alertsOnly){
+        alertFilter=prefs->alertsOnly;
+        finder.shipCache.clear();
+        if(manual.selected.type!=Parks && manual.selected.type!=Count)manual.setSelection();
+        manual.catalogShip.clear();
+    }
     if(home.lat!=prefs->place.lat || home.lon!=prefs->place.lon || home.name!=prefs->place.name){
         home=prefs->place;location={};manual.miles=ManualMap::homeRadius;manual.setSelection();pan={};
     }
@@ -326,6 +346,7 @@ void MapWindow::updateFacts(ReadingSet& pending,ReadingSet& queued,Deadlines& ti
 }
 void MapWindow::indicate(ReadingSet pending,ReadingSet queued,Deadlines times){
     auto previous=factBusy,previousBase=baseBusy;
+    if(streets && streets->active && streets->camera.roads && streets->busy())pending.set(Road);
     updateFacts(pending,queued,times);
     queued&=~pending;
     deadlines=times;
@@ -402,6 +423,10 @@ void MapWindow::layout(){
             if(!heading){
                 rows.push_back({group,Count,y});y+=px(34);heading=true;
                 if(!expanded[group])break;
+                if(!readings && group==EnvironmentMode){
+                    rows.push_back({group,Count,y,TopoButton});y+=px(31);
+                    rows.push_back({group,Count,y,WaterButton});y+=px(31);
+                }
             }
             rows.push_back({group,Metric(i),y});y+=px(31);
         }
@@ -435,8 +460,8 @@ void MapWindow::dragReport(int y){
 int MapWindow::hit(POINT p) const {
     if(openMenu && p.y>=top-px(5) && PtInRect(&dropdown,p)){
         int offset=p.y-dropdown.top-px(5);
-        if(openMenu==ModeButton && offset>=3*px(29)){
-            if(offset<3*px(29)+px(9))return -1;
+        if(openMenu==ModeButton && offset>=modeActions*px(29)){
+            if(offset<modeActions*px(29)+px(9))return -1;
             offset-=px(9);
         }
         int i=offset/px(29);
@@ -464,6 +489,10 @@ int MapWindow::hit(POINT p) const {
         if(p.x>=side-px(9) && limit)return ScrollThumb;
         for(auto row:rows){
             int y=first+row.y-offset;
+            if(row.overlay){
+                if(p.y>=y && p.y<y+px(31))return row.overlay;
+                continue;
+            }
             if(row.id==Count && p.y>=y && p.y<y+px(34))return GroupButton+row.group;
             if(row.id!=Count && p.y>=y && p.y<y+px(31))
                 return (p.x>=side-px(55)?SwitchButton:RowButton)+row.id;
@@ -479,10 +508,15 @@ void MapWindow::act(int id){
     if(id==Maximize){ShowWindow(window,IsZoomed(window)?SW_RESTORE:SW_MAXIMIZE);return;}
     if(id==Close){PostMessageW(host,mapEvent,CloseMap,0);return;}
     if(id==SettingsButton){PostMessageW(host,mapEvent,MapSettings,0);return;}
+    if(id==TopoButton || id==WaterButton){
+        PostMessageW(host,mapEvent,id==TopoButton?ToggleTopography:ToggleWaterways,0);
+        return;
+    }
     if(id==PanelButton){collapsed=!collapsed;layout();}
     else if(id==MapPage || id==ReadingsPage){
         focus=Count;
         if(readings!=(id==ReadingsPage)){
+            stopStreets();stopContours();
             readings=id==ReadingsPage;
             // Keep the map's center, zoom and selection but stop its renderer.
             map.reset();pan={};cards.reset();KillTimer(window,4);
@@ -531,6 +565,7 @@ void MapWindow::popup(int id){
         items.push_back({command,name,shortcut,checked});
     };
     if(id==ModeButton){
+        add(ToggleAlerts,tr(L"Alerts only"),L"",prefs->alertsOnly);
         add(TogglePriority,tr(L"Event priority"),L"",prefs->priority);
         add(ToggleSounds,tr(L"Sound effects"),L"",prefs->tones);
         add(ToggleAll,tr(prefs->anyReading()?L"Clear all":L"Turn all on"));
@@ -584,8 +619,8 @@ void MapWindow::drawMenu(HDC dc){
     for(int i=0;i<int(items.size());++i){
         auto& e=items[i];
         int y=r.top+px(5)+i*px(29);
-        if(openMenu==ModeButton && i>=3){
-            if(i==3)fill(dc,{r.left+px(12),y+px(4),r.right-px(12),y+px(4)+1},RGB(63,63,65));
+        if(openMenu==ModeButton && i>=modeActions){
+            if(i==modeActions)fill(dc,{r.left+px(12),y+px(4),r.right-px(12),y+px(4)+1},RGB(63,63,65));
             y+=px(9);
         }
         RECT item{r.left+px(5),y,r.right-px(5),y+px(28)};
@@ -629,7 +664,7 @@ void MapWindow::chrome(HDC dc){
     auto& f=finder;
     if(!readings){
         RECT b=f.box;
-        pill(dc,b,px(8),f.active?RGB(79,79,82):RGB(52,52,54));
+        pill(dc,b,px(8),f.active?RGB(79,79,82):RGB(fieldBorder>>16,(fieldBorder>>8)&255,fieldBorder&255));
         InflateRect(&b,-1,-1);
         pill(dc,b,px(8),fieldColor);
         bool busy=f.active && !f.query.empty() && (f.wantOnline || f.building.valid() || f.needReports ||
@@ -696,6 +731,10 @@ void MapWindow::chrome(HDC dc){
     Tick tipTime=0;
     bool tipBusy=false,tipPaused=false,tipOffline=false;
     vector<wstring> tipSources;
+    // These two switches fetch tiles on camera changes, so only show a
+    // spinner while a worker is running. There is no timed refresh.
+    const bool terrainBusy=contours && contours->active && !contours->ready();
+    const bool waterBusy=streets && streets->active && streets->camera.water && streets->busy();
     auto status=[&](int y,bool busy,Tick deadline,const Row& row){
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -709,7 +748,11 @@ void MapWindow::chrome(HDC dc){
             auto addSource=[&](wstring s){
                 if(!s.empty() && std::find(tipSources.begin(),tipSources.end(),s)==tipSources.end())tipSources.push_back(s);
             };
-            for(int i=0;i<ReadingEnd;++i){
+            if(row.id==Count && row.group==EnvironmentMode){
+                if(terrainBusy && row.overlay!=WaterButton)addSource(L"Mapzen Terrain");
+                if(waterBusy && row.overlay!=TopoButton)addSource(L"OpenFreeMap");
+            }
+            for(int i=0;!row.overlay && i<ReadingEnd;++i){
                 auto id=Metric(i);
                 if(row.id==Count?!belongs(row.group,id,readings):id!=row.id)continue;
                 if(!prefs->readingOn(id) || (busy && !fetching[i]))continue;
@@ -720,6 +763,7 @@ void MapWindow::chrome(HDC dc){
                     if(id==Rail)addSource(finnishRail(center)?L"Fintraffic / digitraffic.fi":
                         northAmericanRail(center)?L"Amtraker":L"trains.csv");
                     else addSource(sources(id));
+                    if(id==Road && streets && streets->active)addSource(L"OpenFreeMap");
                 }
                 if(factBusy[i])addSource(id==Aircraft?L"ADSBdb / Wikidata":id==Marine?L"Open Waters / Wikidata":L"Wikidata");
             }
@@ -734,7 +778,7 @@ void MapWindow::chrome(HDC dc){
     for(auto row:rows){
         int y=first+row.y-offset;
         if(y+px(34)<first || y>=last)continue;
-        if(row.id==Count){
+        if(!row.overlay && row.id==Count){
             int id=GroupButton+row.group;
             bool hot=hover==id || cursor==id;
             if(hot)pill(dc,{px(8),y,side-px(10),y+px(33)},px(7),over);
@@ -747,22 +791,35 @@ void MapWindow::chrome(HDC dc){
                     ++enabled;pending|=fetching[i];
                     if(scheduled(Metric(i)))earliest=std::min(earliest,deadlines[i]);
                 }
-            if(!readings && enabled && !expanded[row.group])status(y+px(17),pending,earliest,row);
+            if(!readings && row.group==EnvironmentMode){
+                if(terrainBusy || waterBusy)pending=true;
+                if(enabled || pending){
+                    if(!expanded[row.group])status(y+px(17),pending,earliest,row);
+                }
+                enabled+=int(prefs->topography)+int(prefs->waterways);
+            }else if(!readings && enabled && !expanded[row.group])status(y+px(17),pending,earliest,row);
             label(dc,bold,tr(modes[row.group]),{px(44),y,side-px(76),y+px(34)},hot?ink:RGB(187,183,186));
             if(enabled)label(dc,normal,std::to_wstring(enabled).c_str(),{side-px(44),y,side-px(23),y+px(34)},muted,DT_RIGHT);
             continue;
         }
-        bool active=focus==row.id,enabled=prefs->readingOn(row.id);
-        bool hot=hover==RowButton+row.id || hover==SwitchButton+row.id || cursor==RowButton+row.id;
+        bool active=!row.overlay && focus==row.id;
+        bool enabled=row.overlay==TopoButton?prefs->topography:row.overlay==WaterButton?prefs->waterways:prefs->readingOn(row.id);
+        bool hot=row.overlay?(hover==row.overlay || cursor==row.overlay):
+            hover==RowButton+row.id || hover==SwitchButton+row.id || cursor==RowButton+row.id;
         RECT r{px(8),y,side-px(10),y+px(30)};
         if(active||hot)pill(dc,r,px(7),active?selected:over);
         // The row focuses a feed. Only the switch can turn an enabled one off.
         r.left=px(34);r.right=side-px(57);
         if(!readings && enabled){
-            r.right=side-px(75);
-            status(y+px(15),fetching[row.id],deadlines[row.id],row);
+            bool tileBusy=row.overlay==TopoButton?terrainBusy:waterBusy;
+            if(!row.overlay || tileBusy){
+                r.right=side-px(75);
+                if(row.overlay)status(y+px(15),true,0,row);
+                else status(y+px(15),fetching[row.id],deadlines[row.id],row);
+            }
         }
-        label(dc,active?bold:normal,tr(readingName(row.id)),r,active?ink:enabled?text:muted);
+        auto title=row.overlay==TopoButton?L"Topography":row.overlay==WaterButton?L"Waterways":readingName(row.id);
+        label(dc,active?bold:normal,tr(title),r,active?ink:enabled?text:muted);
         int a=side-px(49),b=side-px(21),cy=y+px(15),h=px(8),k=h-px(2);
         pill(dc,{a,cy-h,b,cy+h},h,enabled?RGB(226,225,228):hot?RGB(104,101,108):RGB(77,75,80));
         int cx=enabled?b-h:a+h;
@@ -853,6 +910,7 @@ void MapWindow::Pan::begin(const SaverImage& image){
     w=plot.right-plot.left;h=plot.bottom-plot.top;
     if(w<4 || h<4 || image.pixels.empty())return;
     origin={L"Map",p.lat,p.lon};
+    streets=p.streets;contours=p.contours;shore=p.shore;
     milesPerPixel=2*p.miles/h;
     center.resize(size_t(w)*h);frame.resize(center.size());
     for(int y=0;y<h;++y){
@@ -917,11 +975,18 @@ void MapWindow::Pan::project(){
                         int sy=int(outerH*128+(y0-h*(precision/2))*(scale/16));
                         row[col]=sample(outer.data(),outerW,std::clamp(sx,0,(outerW-1)*256-1),
                                                              std::clamp(sy,0,(outerH-1)*256-1));
+                        // The center image already has these layers baked in.
+                        // Use the same source masks beyond its edge while dragging.
+                        double mx=double(x)/precision,my=double(y0)/precision;
+                        if(shore.source)row[col]=shore.shoreColor(row[col],shore.sample(mx,my));
+                        if(contours.source)row[col]=contours.tint(row[col],contours.sample(mx,my));
+                        if(streets.source)if(auto ink=streets.sample(mx,my))
+                            row[col]=streets.streetColor(row[col],ink);
                     }else row[col]=0x050f16;
                 }
                 start=end;
             }
-            row[0]=row[w-1]=0xff4a4a4c;
+
         }
     };
     // At desktop sizes a few workers can sample independent rows while
@@ -943,9 +1008,8 @@ void MapWindow::Pan::project(){
         WaitForThreadpoolWorkCallbacks(work,FALSE);
         CloseThreadpoolWork(work);
     }
-    std::fill_n(frame.data(),w,0xff4a4a4c);
-    std::fill_n(frame.data()+size_t(h-1)*w,w,0xff4a4a4c);
     for(auto& pixel:legend)frame[pixel.first]=pixel.second;
+    outlinePlot(frame.data(),w,w,h,corner);
     dirty=false;
 }
 void MapWindow::Pan::present(HDC dc,const RECT& plot){
@@ -965,7 +1029,7 @@ void MapWindow::panTo(POINT pt){
     auto plot=plotRect();
     if(plot.bottom<=plot.top)return;
     if(!panning){
-        if(pan.center.empty())pan.begin(map.image);
+        if(pan.center.empty()){pan.corner=px(8);pan.begin(map.image);}
         panning=true;
     }
     const double miles=pan.milesPerPixel*pan.h/(plot.bottom-plot.top);
@@ -994,10 +1058,19 @@ void MapWindow::highlight(HDC dc) const{
     RestoreDC(dc,save);
 }
 void MapWindow::paint(HDC dc,RECT damage){
-    // On animation frames only the map is dirty. Do not rasterize the rail
-    // or allocate another full-window bitmap on the renderer's hot path.
-    if(damage.left<area.left || damage.top<area.top || damage.right>area.right || damage.bottom>area.bottom){
-        int w=damage.right-damage.left,h=damage.bottom-damage.top;
+    // File and Mode straddle the rail and the live map. Never expose either
+    // layer before the translucent menu, its shadow and the highlight are ready.
+    RECT shadow=dropdown,overlap{};
+    InflateRect(&shadow,px(9),px(9));
+    bool menu=openMenu && IntersectRect(&overlap,&damage,&shadow);
+    bool chromeDirty=damage.left<area.left || damage.top<area.top ||
+                     damage.right>area.right || damage.bottom>area.bottom;
+    if(chromeDirty || menu){
+        // GDI+ paths need a stable origin across hover and timer repaints.
+        // A map-only frame needs a buffer just up to the edge of the popup.
+        RECT layer=chromeDirty?damage:overlap;
+        if(menu)layer.left=layer.top=0;
+        int w=layer.right-layer.left,h=layer.bottom-layer.top;
         if(w<=0||h<=0)return;
         BITMAPINFO info{};
         auto& b=info.bmiHeader;b.biSize=sizeof(b);b.biWidth=w;b.biHeight=-h;b.biPlanes=1;b.biBitCount=32;
@@ -1006,14 +1079,20 @@ void MapWindow::paint(HDC dc,RECT damage){
         if(buffer){
             HDC memory=CreateCompatibleDC(dc);
             auto old=SelectObject(memory,buffer);
-            SetViewportOrgEx(memory,-damage.left,-damage.top,nullptr);
+            SetViewportOrgEx(memory,-layer.left,-layer.top,nullptr);
             chrome(memory);
+            if(menu){
+                paintContent(memory,layer);
+                drawMenu(memory);
+            }
             GdiFlush();
             // A translucent DWM sidebar on Windows 11, solid charcoal on
             // Windows 10 or when the system material is unavailable.
             auto pixels=static_cast<uint32_t*>(bits);
             for(int y=0;y<h;++y){
-                int n=std::clamp<int>((y+damage.top<top?width:side)-damage.left,0,w);
+                int n=std::clamp<int>((y+layer.top<top?width:side)-layer.left,0,w);
+                // GDI text can zero alpha. Keep menu text opaque on acrylic.
+                if(menu && y>=dropdown.top && y<dropdown.bottom)n=std::max(n,std::min<int>(w,dropdown.right));
                 for(int x=0;x<n;++x){
                     auto& v=pixels[y*w+x];
                     if(glass && (v&0xffffff)==0x1f1b1d)v=0xdb141011;
@@ -1021,12 +1100,23 @@ void MapWindow::paint(HDC dc,RECT damage){
                 }
             }
             int save=SaveDC(dc);
-            ExcludeClipRect(dc,area.left,area.top,area.right,area.bottom);
-            BitBlt(dc,damage.left,damage.top,w,h,memory,damage.left,damage.top,SRCCOPY);
-            RestoreDC(dc,save);
+            if(!menu)ExcludeClipRect(dc,area.left,area.top,area.right,area.bottom);
+            RECT copy=chromeDirty?damage:overlap;
+            BitBlt(dc,copy.left,copy.top,copy.right-copy.left,copy.bottom-copy.top,
+                   memory,copy.left,copy.top,SRCCOPY);
             SelectObject(memory,old);DeleteDC(memory);DeleteObject(buffer);
+            if(menu && !chromeDirty && !EqualRect(&copy,&damage)){
+                ExcludeClipRect(dc,copy.left,copy.top,copy.right,copy.bottom);
+                paintContent(dc,damage);
+            }
+            RestoreDC(dc,save);
+            if(menu)return;
         }
     }
+    paintContent(dc,damage);
+    if(menu)drawMenu(dc); // Low-memory fallback if the buffer couldn't be allocated.
+}
+void MapWindow::paintContent(HDC dc,RECT damage){
     RECT overlap{};
     if(IntersectRect(&overlap,&damage,&area)){
         if(readings){
@@ -1061,7 +1151,6 @@ void MapWindow::paint(HDC dc,RECT damage){
             label(dc,normal,tr(L"Updating…"),area,muted,DT_CENTER);
         }
     }
-    if(openMenu)drawMenu(dc);
 }
 void MapWindow::key(UINT k){
     if(openMenu){
@@ -1103,7 +1192,7 @@ void MapWindow::key(UINT k){
     }
     if(k!=VK_UP && k!=VK_DOWN && k!=VK_HOME && k!=VK_END && k!=VK_TAB)return;
     vector<int> stops{MapPage,ReadingsPage};
-    for(auto r:rows)stops.push_back(r.id==Count?GroupButton+r.group:RowButton+r.id);
+    for(auto r:rows)stops.push_back(r.overlay?r.overlay:r.id==Count?GroupButton+r.group:RowButton+r.id);
     stops.push_back(SettingsButton);
     int i=int(std::find(stops.begin(),stops.end(),cursor)-stops.begin());
     int count=int(stops.size());
@@ -1114,7 +1203,7 @@ void MapWindow::key(UINT k){
     else i=(i+(back?-1:1)+count)%count;
     cursor=stops[i];
     if(cursor==MapPage || cursor==ReadingsPage)scroll(0);
-    for(auto r:rows)if(cursor==(r.id==Count?GroupButton+r.group:RowButton+r.id)){
+    for(auto r:rows)if(cursor==(r.overlay?r.overlay:r.id==Count?GroupButton+r.group:RowButton+r.id)){
         if(r.y<offset)scroll(r.y-px(34));
         if(first+r.y-offset+px(31)>last)scroll(first+r.y+px(31)-last);
     }
@@ -1220,7 +1309,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_EXITSIZEMOVE:PostMessageW(host,mapEvent,SaveWindow,0);return 0;
     case WM_SIZE:
-        if(wp==SIZE_MINIMIZED){KillTimer(window,1);pan={};map.reset();return 0;}
+        if(wp==SIZE_MINIMIZED){stopStreets();stopContours();KillTimer(window,1);pan={};map.reset();return 0;}
         width=LOWORD(lp);height=HIWORD(lp);
         layout();InvalidateRect(window,nullptr,FALSE);
         SetTimer(window,1,90,nullptr);
@@ -1233,6 +1322,19 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
                 if(finished(finder.building))finder.building={};
             }
             KillTimer(window,expireIndex);return 0;
+        }
+        if((wp==5 || wp==6) && !fetching.any() && !collapsed && !IsIconic(window)){
+            RECT list{0,first,side,last};InvalidateRect(window,&list,FALSE);
+        }
+        if(wp==6){
+            if(!contours || readings || IsIconic(window)){KillTimer(window,6);return 0;}
+            if(contours->ready() && GetTickCount64()>=contours->start)PostMessageW(host,mapEvent,RedrawMap,0);
+            return 0;
+        }
+        if(wp==5){
+            if(!streets || readings || IsIconic(window)){KillTimer(window,5);return 0;}
+            if(streets->changed(manual.streets))PostMessageW(host,mapEvent,RedrawMap,0);
+            return 0;
         }
         if(wp==4){
             if(cards && !IsIconic(window) && cards->scrollTitles(GetTickCount64())){
@@ -1412,7 +1514,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     case WM_NCLBUTTONDOWN:stopSearch();dismiss();break;
     case widgetMapReady:
         if(readings)return 0;
-        if(!wp){pan={};map.reset();}
+        if(!wp){stopStreets();stopContours();pan={};map.reset();}
         else if(map.take()){
             const auto& next=map.image.picks;
             if(!panning && pan.destination.valid() && next.lat==pan.destination.lat &&

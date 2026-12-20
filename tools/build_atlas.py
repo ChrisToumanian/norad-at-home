@@ -81,6 +81,10 @@ def coastline(tree, west, south):
                 continue
             for ring in geo.get_rings(polygon):
                 pts = [(quantize(lon - west), quantize(lat - south)) for lon, lat in ring.coords[:-1]]
+                # With almost all the source vertices retained, a few tiny
+                # islands can collapse to one or two quantized points.
+                if len(set(pts)) < 3:
+                    continue
                 out.extend(struct.pack("<H", len(pts)))
                 x = y = 0
                 for u, v in pts:
@@ -93,9 +97,10 @@ def coastline(tree, west, south):
 def generate(folder):
     cities = places(folder / "cities15000.zip")
     land = land_polygons(folder / "ne_10m_land.zip")
-    # Angular tolerances of approximately 670 m and 8 km at the equator.
+    # Keep almost all near-shore detail (roughly one quantization step).
+    # The regional tier can afford denser curves at roughly 3 km tolerance.
     levels = [geo.STRtree(geo.get_parts(land.simplify(tol, preserve_topology=False)))
-              for tol in (0.006, 0.075)]
+              for tol in (0.00025, 0.027)]
     offsets = []
     data = bytearray()
     for tile in range(COLS * ROWS):

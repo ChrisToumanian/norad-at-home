@@ -3,13 +3,15 @@
 #include <mutex>
 
 namespace hud {
+#include "map-alerts.inc"
+
 Channels defaultChannels(){
     Channels result;
     for(auto& ch:channels)result.set(ch.id);
     // First run and Default share one preset. Category modes still include every member.
     for(auto id:{Broadcast,Aprs,PollutionMap,Metar,HamPass,Antipode,Towers,Position,
-                 Fires,GpsWeek,Locator,Repeater,HF,Ocean,Plants,Radiation,Water,
-                 Sidereal,TrainsSky,Cables,RadioWx,Stations})result.reset(id);
+                 Fires,Lightning,Radar,GpsWeek,Locator,Repeater,HF,Ocean,Plants,Radiation,Water,
+                 Sidereal,TrainsSky,Cables,RadioWx,Stations,Rail,Parks})result.reset(id);
     return result;
 }
 bool inMode(Mode mode,Metric id){
@@ -103,6 +105,7 @@ void Config::selectMode(Mode next){
         mask=initial.mask;enabled=initial.enabled;
         launches=initial.launches;nowPlaying=initial.nowPlaying;
         graph=initial.graph;meter=initial.meter;publicIp=initial.publicIp;
+        topography=initial.topography;waterways=initial.waterways;
         return;
     }
     setAllReadings(true);
@@ -293,7 +296,7 @@ bool mapSource(Metric id){
         case Aircraft:case Marine:case Satellites:case CrewStations:case Orbitals:case Juno:case Planets:case Repeater:
         case Broadcast:case RadioWx:case Aprs:case Towers:case Quakes:case Fires:
         case Wildfires:case Lightning:case Radar:case Volcano:case Ocean:case Radiation:
-        case Outages:case Cables:case Water:case Rail:case Road:case Stations:
+        case Outages:case Cables:case Water:case Rail:case Road:case Stations:case Alerts:
         case Metar:case Plants:case FlightRestrictions:case Parks:case PollutionMap:
             return true;
         default:return false;
@@ -371,8 +374,16 @@ void Instruments::refreshMapFeeds(const Config& c,Tick utc,bool moved){
         Metric feed=spec.feed;
         if(enabled[feed])continue;
         enabled.set(feed);
-        if((!moved && mapFeeds[feed]) || !lastRequest[feed])continue;
-        bool newArea=requestCenters[feed]!=std::make_pair(c.place.lat,c.place.lon);
+        const bool switched=wasBrowsing && !mapFeeds[feed];
+        const bool wider=feed==Lightning && c.lightningRange()>lightningCoverage;
+        bool busy=std::any_of(tasks.begin(),tasks.end(),[&](auto& t){
+            return t.work.valid() && t.feed==feed;
+        });
+        // A click takes priority over periodic work, even when both slots
+        // are occupied. A running request for this area already counts.
+        if(switched && !busy)manualChecks.set(feed);
+        if(!lastRequest[feed] || (!moved && !wider && mapFeeds[feed]))continue;
+        bool newArea=wider || requestCenters[feed]!=std::make_pair(c.place.lat,c.place.lon);
         if(newArea)waitingForArea.set(feed);
         Tick age=std::min<Tick>(channel(feed).seconds,300);
         switch(feed){
@@ -383,9 +394,14 @@ void Instruments::refreshMapFeeds(const Config& c,Tick utc,bool moved){
         default:break;
         }
         Tick earliest=lastRequest[feed]+age;
-        if(newArea || utc>=earliest)due[feed]=std::min(due[feed],earliest);
+        if(failedRequests[feed])earliest=std::max(earliest,due[feed]);
+        if(newArea || manualChecks[feed] || utc>=earliest)
+            due[feed]=std::min(due[feed],earliest);
     }
+    manualChecks&=enabled;
+    waitingForArea&=enabled;
     mapFeeds=enabled;
+    wasBrowsing=c.browsingMap;
 }
 
 ReadingSet Instruments::waitingOnMap(const Config& c)const{
@@ -394,7 +410,7 @@ ReadingSet Instruments::waitingOnMap(const Config& c)const{
         auto feed=spec.feed;
         if(feed==CrewStations || !mapSource(spec.id) || !c.on(spec.id))continue;
         // Ordinary time between successful polls is idle, not a pending load.
-        if(waitingForArea[feed] || failedRequests[feed] || !lastRequest[feed] || now>=due[feed])
+        if(manualChecks[feed] || waitingForArea[feed] || failedRequests[feed] || !lastRequest[feed] || now>=due[feed])
             waiting.set(spec.id);
     }
     return waiting;
@@ -447,7 +463,8 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
     panned=c.mapPanned;
     refreshMapFeeds(c,utc,moved);
     if(tick>=requestedUntil || !c.on(requested))requested=Count;
-    for(auto& spec:channels)if(c.on(spec.id) && notices[spec.id].empty() && !views.count(spec.id))
+    for(auto& spec:channels)if(c.on(spec.id) && notices[spec.id].empty() && !views.count(spec.id) &&
+            !(c.browsingMap && lastRequest[spec.feed] && mapSource(spec.id)))
         due[spec.feed]=0;
     auto publish=[&](Series result,Metric feed){
         // A mode change may hide a feed while it is downloading. Cache the
@@ -515,7 +532,7 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
         nearParkRange=c.windowRadius;parkLanguage=c.language;parkWindow=c.browsingMap;
         due[Parks]=utc+channel(Parks).seconds;
         lastRequest[Parks]=utc;requestCenters[Parks]={place.lat,place.lon};
-        waitingForArea.reset(Parks);
+        waitingForArea.reset(Parks);manualChecks.reset(Parks);
         publish(getViews(Parks,c,utc),Parks);
     }
     plan(m,c,tick,hidden,wall);
@@ -614,10 +631,13 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             if(v.points.empty()){notices[id]=c.tr(L"No reports");it=views.erase(it);continue;}
         }
         if(id==Alerts || id==Lightning || id==Aprs){
-            v.points.erase(std::remove_if(v.points.begin(),v.points.end(),[&](auto& pt){
+            auto expired=[&](const auto& pt){
                 return (id==Alerts?pt.utc:pt.utc+(id==Aprs?900:1800))<=utc;
-            }),v.points.end());
-            if(v.points.empty()&&!v.offline){it=views.erase(it);continue;}
+            };
+            for(auto* list:{&v.points,&v.mapExtras})
+                list->erase(std::remove_if(list->begin(),list->end(),expired),list->end());
+            if(id==Alerts && !c.browsingMap)v.mapExtras.clear();
+            if(v.points.empty() && v.mapExtras.empty() && !v.offline){it=views.erase(it);continue;}
         }
         if(v.deadline && utc>=v.deadline && (id==Iss||id==TrainsSky||id==HamPass||id==Asteroids||id==Meteors||id==Tides||id==Reentry)){
             while(!v.points.empty() && v.points.front().utc<=utc)v.points.erase(v.points.begin());
@@ -645,7 +665,7 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
     // The screen saver borrows the second network slot. A desktop radar
     // card alone never requests the regional cloud grid or incident polygons.
     if(wall && c.fullMap && !hidden && !layerTask.valid() && !tasks.back().work.valid() && c.place.valid()){
-        bool clouds=c.on(Radar) && utc>=nextClouds;
+        bool clouds=c.on(Radar) && !c.alertsOnly && utc>=nextClouds;
         vector<wstring> ids;
         auto fires=views.find(Wildfires);
         if(c.on(Wildfires) && utc>=nextBoundaries && fires!=views.end() && !fires->second.offline){
@@ -677,7 +697,7 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             if(!demand[spec.id] && feed!=Moon && feed!=StarChart && feed!=Repeater &&
                feed!=RadioWx && feed!=Plants && feed!=Iss)continue;
             if((tasks[0].work.valid() && tasks[0].feed==feed)||(tasks[1].work.valid() && tasks[1].feed==feed))continue;
-            int rank=spec.id==requested?10:alertSource(spec.id)?9:
+            int rank=manualChecks[feed]?11:spec.id==requested?10:alertSource(spec.id)?9:
                      m.layout.shows(spec.id)?8:demand[spec.id]?7:feed==Moon?6:!due[feed]?4:1;
             if(rank>best){best=rank;target=feed;}
         }
@@ -690,6 +710,8 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             if(busy)break;
         }
         auto interval=channel(target).seconds;
+        manualChecks.reset(target);
+        if(target==Lightning)lightningCoverage=c.lightningRange();
         lastRequest[target]=utc;
         requestCenters[target]={place.lat,place.lon};
         due[target]=utc+interval;

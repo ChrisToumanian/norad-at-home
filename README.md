@@ -22,7 +22,7 @@ Windows 10 and 11 x64.
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.26.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.26.0)** adds map search, a report age slider and cleaner widget maps. Press **Ctrl+F** to find a flight, ship, park or place. Use **Mode → Default** to restore the starting readings. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.27.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.27.0)** adds [land and ocean contours, waterways and detailed coastlines](MAP-DETAILS.md#map-backgrounds). Turn on [Alerts only](MAP-DETAILS.md#alerts-only) to focus on hazards and emergency services. Press **Ctrl+F** to find a flight, ship, park or place. Use **Mode → Default** to restore the starting readings. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
 
 Explore the new layers in the desktop widget, screen saver or interactive map with [scrollable object details](MAP-DETAILS.md) and a **Readings** view.
 
@@ -52,6 +52,8 @@ To use the desktop instead, open **Settings → Widget** and turn on **Widget mo
 - Each enabled map layer has a clock. Hover for its source and estimated next check. The clock changes to a spinning arc during a refresh, even when the map is still. A folded category shows the earliest check or an active fetch. Local layers such as Parks work offline.
 - Select a marker to open its report. New details appear automatically, including public records for identifiable aircraft, ships, satellites, space stations and places. Use the wheel over the right panel, its scrollbar, or **Page Up** and **Page Down** to read longer reports. See [map details and coverage](MAP-DETAILS.md) for each layer and what gets sent.
 - The window uses a dedicated monochrome interface and the Default map palette. Skin choices in Settings still apply to the desktop and screen saver.
+- **Map → Environment** has separate **Topography** and **Waterways** switches, both on by default. Zoom to a radius of 100 miles or less for rivers and lakes. **Traffic → Highway traffic** adds faint local streets at 26 miles that get clearer as you zoom in. **Waterways** adds detailed coastlines within 25 miles. Turn it off to use the offline shoreline. [Map backgrounds and tile sources](MAP-DETAILS.md#map-backgrounds)
+- **Mode → Alerts only** filters enabled map layers for hazards and response roles. It’s also in **Settings → General**. A rescue boat can appear even when the report gives no current assignment. [What the filter includes](MAP-DETAILS.md#alerts-only)
 - At the top of **Mode**, check **Event priority** or **Sound effects** to switch each option on or off. **Clear all** turns off every reading. When none are enabled, the command changes to **Turn all on**.
 - The switches and **Mode** presets affect the widget, map and screen saver together. The Map sidebar lists only geographic readings. The Readings sidebar includes the full selection.
 - **File → Settings** opens the separate settings window. **Ctrl+B** hides or shows the sidebar. Closing the window in Windowed mode leaves the app in the tray. **File → Quit** exits it.
@@ -156,12 +158,12 @@ Quit the previous version from its tray icon. Back up your edited files in the `
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
-**Verify your download.** The Windows package from [GitHub v1.26.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.26.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
+**Verify your download.** The Windows package from [GitHub v1.27.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.27.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
 
 | File | SHA-256 |
 | --- | --- |
-| `norad-at-home.zip` | `b0ae458b125ae3465535957a6349777031b348f39cc6e7e6e451c7728d6812ac` |
-| `norad-at-home.exe` and `NORAD@home.scr` | `679eed6445dfb4c020e1ab8a39efe02ad90c31ca5e31aeef19772505765d64d0` |
+| `norad-at-home.zip` | `320e5d339c19da86b329e7662f8d860d128015a25e8b5fcaf1899b5556a485a8` |
+| `norad-at-home.exe` and `NORAD@home.scr` | `a9732b1261071684fbcc3f6392b1e521c5ee999493414f5af9cbd63d04bd9471` |
 
 1. Extract the ZIP into a folder you can write to. Keep the two programs and the `Skins` folder together. If you downloaded source code, [build it first](#build-from-source).
 2. Double-click the executable to open the map. Choose **Readings** in the sidebar to explore the widget panels in the same window.
@@ -236,7 +238,7 @@ Launch names stay in English as supplied by the feed. The system color picker fo
 
 ### General
 
-![General settings for startup, language, temperature and time](docs/general.png)
+![General settings for startup, language, temperature, time, alerts and location](docs/general.png)
 
 **Event history** under **Readings → Time and place** shows nine lines across the full panel in every skin. See alerts alongside incoming data, with the source, time and response size. The RX counter totals responses and decoded bytes for this session. The log holds the last 36 entries in memory, adds no polling and clears when you quit.
 
@@ -500,7 +502,7 @@ The feed refreshes hourly. A last-minute delay may reach the HUD after the count
 
 ### Network and privacy
 
-The additional instruments have [separate feed, privacy and refresh details](INSTRUMENTS.md#privacy-and-optional-inputs). A fresh setup uses Tokyo and Celsius. New installs and **Default** enable 84 readings and leave 22 off. The readings that start off are AM / FM radio, APRS traffic, Air pollution map, Airport weather, Amateur passes, Antipode, Cell towers, Coordinates, Fire hotspots, GPS week, Grid locator, HAM repeaters, HF propagation, Ocean buoys, Power plants, Radiation, Reservoirs, Sidereal time, Starlink trains, Subsea cables, Weather radio and Weather stations. Review **Top processes**, **Audio spectrum**, **Network latency** and **Local inference** before sharing your screen. Saved switches take precedence when you upgrade.
+The additional instruments have [separate feed, privacy and refresh details](INSTRUMENTS.md#privacy-and-optional-inputs). A fresh setup uses Tokyo and Celsius. New installs and **Default** enable 80 readings and leave 26 off. The readings that start off are AM / FM radio, APRS traffic, Air pollution map, Airport weather, Amateur passes, Antipode, Cell towers, Coordinates, Fire hotspots, GPS week, Grid locator, HAM repeaters, HF propagation, Lightning, Ocean buoys, Parks, Power plants, Radiation, Reservoirs, Sidereal time, Starlink trains, Subsea cables, Trains, Weather radar, Weather radio and Weather stations. Review **Top processes**, **Audio spectrum**, **Network latency** and **Local inference** before sharing your screen. Saved switches take precedence when you upgrade.
 
 **Network adapter** and **Public IP** start on. The HUD requests a plain-text IP address from [ipify](https://www.ipify.org/) over HTTPS when a route is available. It refreshes every 30 minutes, retries after five minutes on failure and checks again when the adapter or local address changes. The request contains no adapter name, local IP or sensor data. Addresses stay in memory and the HUD never writes them to its settings file.
 
@@ -666,6 +668,7 @@ See the [instrument source directory](INSTRUMENTS.md#where-the-readings-come-fro
 | --- | --- | --- |
 | Current weather and seven-day forecast | [Open-Meteo](https://open-meteo.com/) · [Forecast API](https://open-meteo.com/en/docs) | The HUD rounds temperatures, converts units, draws symbols from weather codes and shows the highest hourly precipitation chance for each day. |
 | City and postal code search | [Open-Meteo Geocoding API](https://open-meteo.com/en/docs/geocoding-api) · [GeoNames](https://www.geonames.org/) | Place names, regions and coordinates for the shared weather, aircraft, vessel, satellite and launch location. |
+| Windowed map detail | [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) · [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | [Land and ocean contours, waterways and close-up streets](MAP-DETAILS.md#map-backgrounds). |
 | Offline maps | [Natural Earth](https://www.naturalearthdata.com/) · [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) · [OurAirports](https://ourairports.com/data/) | The [atlas](third_party/maps/README.md) contains city names, coastlines, country and state borders, region labels, terrain, major roads and summits. The [station catalog](third_party/stations/README.md) adds airports, US peaks and lookout sites. |
 | Aircraft positions, flight IDs and telemetry | [adsb.lol](https://www.adsb.lol/) · [ADS-B API](https://www.adsb.lol/docs/open-data/api) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | The HUD filters airborne reports, converts nautical miles to miles and reads the selected aircraft’s altitude, ground speed, vertical speed and track from the same snapshot. |
 | Vessel positions and details | Data: [AISHub contributors](https://www.aishub.net/) · [Terms](https://www.aishub.net/terms) · [Open Waters AIS](https://openwaters.io/api/ais/) | Anonymous snapshots for personal, noncommercial use. Distance, bearing and type labels are calculated locally. |

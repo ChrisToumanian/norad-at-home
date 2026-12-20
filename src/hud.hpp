@@ -271,7 +271,7 @@ struct Config {
     Mode mode=AllMode;
     void selectMode(Mode next);
     void limitToCategory();
-    bool tones=false,priority=true,useUtc=false;
+    bool tones=false,priority=true,useUtc=false,alertsOnly=false;
     SYSTEMTIME displayTime(Tick utc) const;
     wstring timeLabel(Tick utc,bool date=false) const;
     const wchar_t* zoneLabel() const {return useUtc?L"UTC":tr(L"LOCAL");}
@@ -287,6 +287,7 @@ struct Config {
     bool windowed=true,windowMaximized=false;
     int windowWidth=1400,windowHeight=866; // Device-independent pixels, excluding maximization.
     int windowDensity=defaultDensity;
+    bool topography=true,waterways=true; // Window map layers, independent of widget readings.
     int windowMinutes=60;
     Tick reportAge()const{return 60ull*std::clamp(windowMinutes,5,1440);}
     // Offsets are relative to the saved monitor's usable area, in DIPs.
@@ -297,6 +298,13 @@ struct Config {
     bool browsingMap=false,mapPanned=false;
     double windowRadius=50; // Current search area, independent of the saved location.
     size_t extraCapacity()const{return browsingMap?maxDensity:0;}
+    double windowAspect=1;
+    // Requery regional lightning only when crossing a coverage tier.
+    int lightningRange() const {
+        if(!browsingMap)return 75;
+        double corner=windowRadius*std::hypot(1.,windowAspect);
+        return corner<=150?150:corner<=600?600:corner<=2400?2400:6500;
+    }
     int mapHighlights=int(mapHighlightLimit);
     size_t mapStopLimit() const {return size_t(std::clamp(mapHighlights,1,int(mapFeedLimit)));}
     bool spaceXOnly=false, hideEmptyLaunches=true;
@@ -367,6 +375,7 @@ struct Flight {
     Glyph glyph=Glyph::Generic;
     wstring registration{},squawk{},category{};
     std::optional<int> airspeed{},selectedAltitude{};
+    wstring emergency{};
     void classify();
     bool emergencyService() const;
     void identify(wstring owner,wstring model,wstring code,bool military);
@@ -512,6 +521,7 @@ struct Launch {
     Tick utc=0;
     double lat=0,lon=0;
     wstring provider,vehicle,mission,site,status,precision;
+    bool imminent(Tick now) const;
 };
 struct LaunchFeed {
     vector<Launch> items;
@@ -643,7 +653,7 @@ struct Contact {
     Tick utc=0,subtitleAt=0,cautionUntil=0;
     bool withDate=false;
     std::shared_ptr<const FlightArea> restriction{};
-    std::shared_ptr<const MapShape> park{};
+    std::shared_ptr<const MapShape> park{},weatherArea{};
     std::shared_ptr<const AprsReport> aprs{};
     // Feed identity and reported speed for the full map. A negative speed
     // is unknown and zero indicates a stationary report.
@@ -652,6 +662,7 @@ struct Contact {
     wstring incidentId{};
     AirPriority airPriority=AirPriority::Routine;
     bool responder=false,unmeasuredFire=false;
+    bool alertSignal=false;
     Glyph glyph=Glyph::Generic;
     double course=-1;
     vector<FieldValue> extraFields{};
@@ -736,7 +747,7 @@ struct Instrument {
         return kind==Map || kind==World?std::min(points.size(),mapHighlightLimit):points.size();
     }
     size_t pick(Tick utc,int* firstLine=nullptr) const;
-    bool empty() const {return !session && headline.empty() && points.empty() && links.empty() && fields.empty() && frames.empty();}
+    bool empty() const {return !session && headline.empty() && points.empty() && mapExtras.empty() && links.empty() && fields.empty() && frames.empty();}
 };
 using Series=std::map<Metric,Instrument>;
 struct Sample : std::array<Reading,Count> {
@@ -893,7 +904,26 @@ struct Layout : Panel {
     void settle(Tick now);
     bool update(const Config& c,const Sample& sample,Tick now,bool next=false);
 };
+struct AlertCards {
+    vector<Flight> planes;
+    vector<Vessel> ships;
+    vector<Satellite> sky;
+    Series instruments;
+};
+
 struct Model {
+    std::shared_ptr<const AlertCards> filtered;
+    void prepareCards(const Config& c);
+    const vector<Flight>& cardFlights() const {return filtered?filtered->planes:air.feed.planes;}
+    const vector<Vessel>& cardShips() const {return filtered?filtered->ships:marine.ships();}
+    const vector<Satellite>& cardSatellites() const {return filtered?filtered->sky:satellites.sky.objects;}
+    const Instrument& card(Metric id) const {
+        if(filtered){
+            auto it=filtered->instruments.find(id);
+            if(it!=filtered->instruments.end())return it->second;
+        }
+        return instruments.at(id);
+    }
     Sample sample;
     Series instruments;
     RegionalLayers layers;
@@ -935,7 +965,7 @@ struct Model {
 struct MapLayer {
     struct City {float x,y;unsigned rank;wstring name;};
     struct Landmark {float x,y;int priority;wstring name;};
-    vector<City> cities,regions;
+    vector<City> cities,regions,physical;
     vector<Landmark> summits,lookouts,airports;
     vector<uint32_t> pixels;
     int width=0,height=0,range=0;
@@ -943,7 +973,7 @@ struct MapLayer {
     bool outlines=false,scope=false;
     // The tile cache key includes the reading's context as well as transport.
     enum {RailLines=1, Highways=2, Shipping=4, HideRoads=8,
-                     PanelMap=16, AirportSites=32, FireSites=64, Terrain=128, CitiesOnly=256};
+                     PanelMap=16, AirportSites=32, FireSites=64, Terrain=128, CitiesOnly=256, FineShore=512};
     static unsigned panelLayers(Metric reading);
     unsigned transport=0;
     size_t palette=Skin::Default;

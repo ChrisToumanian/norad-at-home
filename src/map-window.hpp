@@ -4,15 +4,23 @@
 
 namespace hud {
 constexpr UINT mapEvent=WM_APP+31;
-enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, ChangeAge, SaveWindow, ToggleGroup, TogglePriority, ToggleSounds, ToggleAll };
+enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, ChangeAge, SaveWindow, ToggleGroup, TogglePriority, ToggleSounds, ToggleAll, ToggleAlerts, ToggleTopography, ToggleWaterways };
 
 // The tray owns the configuration and feeds. This window owns only its
 // navigation, transient focus and the renderer for the current view.
+struct StreetLoader;
+struct ContourLoader;
 struct MapWindow {
+    std::shared_ptr<StreetLoader> streets;
+    std::shared_ptr<ContourLoader> contours;
+    void stopContours();
+    void updateContours(const Config& c);
+    void stopStreets();
+    void updateStreets(const Config& c);
     HWND window=nullptr;
     WidgetMap map;
     wstring flightLedger;
-    bool readings=false;
+    bool readings=false,alertFilter=false;
     static Grid fitReadings(int w,int h,int dpi,int density,const Config& source);
     Grid readingGrid() const;
     Metric focus=Count;
@@ -62,7 +70,7 @@ private:
     void paintMatches(HDC dc,RECT r);
     void searchKey(UINT code);
     std::unique_ptr<Surface> cards;
-    struct Row { Mode group; Metric id; int y; };
+    struct Row { Mode group; Metric id; int y; int overlay=0; };
     vector<Row> rows;
     std::bitset<ModeCount> expanded;
     ReadingSet fetching,waiting;
@@ -82,6 +90,8 @@ private:
         vector<uint32_t> center,frame,outer;
         int outerW=0,outerH=0;
         double scale=1,milesPerPixel=0;
+        RasterView streets,contours,shore;
+        int corner=8;
         vector<std::pair<int,uint32_t>> legend;
         Place origin,destination;
         bool dirty=true;
@@ -130,6 +140,7 @@ private:
     void choose(int index);
     void drawMenu(HDC dc);
     void paint(HDC dc,RECT damage);
+    void paintContent(HDC dc,RECT damage);
     void chrome(HDC dc);
     void key(UINT key);
     LRESULT message(UINT msg,WPARAM wp,LPARAM lp);

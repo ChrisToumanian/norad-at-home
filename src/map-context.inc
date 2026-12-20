@@ -220,9 +220,9 @@ struct Context {
         if(!corridors.GetPointCount())return;
         const float zoom=float(miles)/(wall?3600:1150);
         const float fade=std::min(1.f,4.f*(1-zoom));
-        const float alpha=(wall?197.f:186.f)*fade/(1+zoom*2);
+        const float alpha=(wall?87.f:104.f)*fade/(1+zoom*2);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
-        Pen pen(MapInk::tint(ink.sea,BYTE(alpha)),wall?1.55f:1.05f);
+        Pen pen(MapInk::tint(ink.sea,BYTE(alpha)),wall?1.25f:1.0f);
         pen.SetDashStyle(DashStyleDash);
         g.DrawPath(&pen,&corridors);
     }
@@ -281,7 +281,7 @@ struct Context {
         rail(mainRail,wall?650:250,183);
         if(lanes.GetPointCount()){
             float fade=std::clamp(1.6f-1.6f*miles/(wall?950:350),0.f,1.f);
-            Pen edge(MapInk::tint(ink.sea,BYTE(210*fade)),wall?1.6f:1.12f);
+            Pen edge(MapInk::tint(ink.sea,BYTE((wall?96:116)*fade)),wall?1.3f:1.f);
             g.DrawPath(&edge,&lanes);
         }
     }

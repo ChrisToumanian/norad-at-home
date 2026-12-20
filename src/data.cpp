@@ -228,6 +228,8 @@ bool loadConfig(const wstring& path, Config& c){
     flag("satelliteMap",c.satelliteMap);
     flag("marineMap",c.marineMap);
     flag("hideStationary",c.hideStationary);
+    flag("alertsOnly",c.alertsOnly);
+    flag("topography",c.topography);flag("waterways",c.waterways);
     flag("eventPriority",c.priority);flag("instrumentTones",c.tones);
     flag("useUtc",c.useUtc);
     const int modeId=integer("operationMode",0,0,16);
@@ -354,6 +356,8 @@ bool saveConfig(const wstring& path,const Config& c){
     obj["satelliteMap"]=Json(c.satelliteMap);
     obj["marineMap"]=Json(c.marineMap);
     obj["hideStationary"]=Json(c.hideStationary);
+    obj["alertsOnly"]=Json(c.alertsOnly);
+    obj["topography"]=Json(c.topography);obj["waterways"]=Json(c.waterways);
     obj["eventPriority"]=Json(c.priority);obj["instrumentTones"]=Json(c.tones);
     obj["useUtc"]=Json(c.useUtc);
     obj["operationMode"]=Json(double(modeIds[c.mode]));
@@ -540,10 +544,36 @@ string wikiData(const wstring& path,unsigned& retry){
 string downloadLookup(const wchar_t* host,const wstring& path,unsigned& retry){
     return download(host,path,false,&retry,1024*1024);
 }
+// TileJSON points at a versioned path. Accept only the version, keeping
+// every request on the same HTTPS host.
+wstring streetVersion(const string& json){
+    picojson::value root;
+    if(!picojson::parse(root,json).empty() || !root.is<picojson::object>())return {};
+    auto& tiles=root.get("tiles");
+    if(!tiles.is<picojson::array>() || tiles.get<picojson::array>().empty())return {};
+    auto& first=tiles.get<picojson::array>().front();
+    if(!first.is<string>())return {};
+    auto& url=first.get<string>();
+    string prefix="https://tiles.openfreemap.org/planet/";
+    if(url.rfind(prefix,0))return {};
+    auto end=url.find('/',prefix.size());
+    if(end==string::npos || end==prefix.size() || end>prefix.size()+80)return {};
+    auto key=url.substr(prefix.size(),end-prefix.size());
+    if(key.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.")!=string::npos ||
+       key.front()=='.')return {};
+    return L"/planet/"+fromBytes(key)+L"/";
+}
+string terrainData(int z,int x,int y,unsigned& retry){
+    auto path=format(L"/elevation-tiles-prod/terrarium/%d/%d/%d.png",z,x,y);
+    return download(L"s3.amazonaws.com",path,false,&retry,512*1024,true);
+}
+string streetData(const wstring& path,unsigned& retry){
+    return download(L"tiles.openfreemap.org",path,false,&retry,3*1024*1024,true);
+}
 string downloadFeed(const wchar_t* host,const wstring& path){
     // Fixed provider allowlist at call sites. Never follow externally supplied URLs.
     const bool fire=!wcscmp(host,L"firms.modaps.eosdis.nasa.gov");
-    return download(host,path,false,nullptr,(fire?16u:4u)*1024*1024);
+    return download(host,path,false,nullptr,((fire || !wcscmp(host,L"api.weather.gov"))?16u:4u)*1024*1024);
 }
 wstring fetchAddress(bool ipv6){
     return parseAddress(download(ipv6?L"api6.ipify.org":L"api.ipify.org",L"/"),ipv6);
@@ -609,7 +639,11 @@ static AircraftFeed readAircraft(const string& body,bool regional,int density,co
         int flags=reading("dbFlags",0,65535).value_or(0);
         plane.category=str(row,"category").substr(0,2);
         plane.registration=str(row,"r").substr(0,16);
-        plane.squawk=str(row,"squawk").substr(0,4);
+        auto squawk=str(row,"squawk");
+        if(squawk.size()==4)plane.squawk=squawk;
+        auto signal=str(row,"emergency");
+        for(auto value:{L"general",L"lifeguard",L"minfuel",L"nordo",L"unlawful",L"downed"})
+            if(signal==value)plane.emergency=signal;
         plane.airspeed=reading("tas",1,2500);
         plane.selectedAltitude=reading("nav_altitude_mcp",0,65000);
         if(!plane.selectedAltitude)plane.selectedAltitude=reading("nav_altitude_fms",0,65000);

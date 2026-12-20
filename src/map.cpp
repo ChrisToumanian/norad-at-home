@@ -210,7 +210,7 @@ struct Borders {
 // Search the same labels the renderer uses, including tiles well outside
 // the current viewport. Skip the polygon and road streams entirely.
 void search::addPlaces(search::Atlas& out,const Place& origin){
-    const hud::Atlas world,admin(15,"ADM1"),context(9,"GEO1");
+    const hud::Atlas world,admin(15,"ADM1"),context(9,"GEO1"),physical(20,"PHY1");
     auto add=[&](Place p,Kind kind,unsigned rank=0){
         if(!p.valid())return;
         auto key=fold(p.name+p.region);
@@ -239,7 +239,7 @@ void search::addPlaces(search::Atlas& out,const Place& origin){
                 r.p+=len;
             }
         };
-        labels(world,City,2);labels(admin,Region,3);labels(context,Peak,1);
+        labels(world,City,2);labels(admin,Region,3);labels(context,Peak,1);labels(physical,Region,0);
     }
     // Airports are useful by both code and full name. The detailed US
     // lookout and summit catalogs are regional, like their map symbols.
@@ -360,7 +360,7 @@ unsigned MapLayer::panelLayers(Metric reading){
 bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int extraWidth,
                        std::shared_ptr<const AirField> air,int viewW,int viewH,bool globe,bool wire,bool pixelMap,unsigned networks,size_t skin){
     using namespace Gdiplus;
-    static const Atlas atlas,context(9,"GEO1"),admin(15,"ADM1"),routes(16,"NET1"),shipping(17,"SEA1");
+    static const Atlas atlas,context(9,"GEO1"),admin(15,"ADM1"),routes(16,"NET1"),shipping(17,"SEA1"),names(20,"PHY1");
     if(!atlas.data || !place.valid() || miles<1 || cell<1)return false;
     // The larger viewport keeps the same geographic range and aspect
     // ratio around the observer, including the extra area at each side.
@@ -375,7 +375,7 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
     transport=networks;palette=skin;
     scope=pixelMap;
     outlines=wire;
-    range=0;cities.clear();regions.clear();summits.clear();lookouts.clear();airports.clear();
+    range=0;cities.clear();regions.clear();physical.clear();summits.clear();lookouts.clear();airports.clear();
     double phi=place.lat*rad;
     Projection project{std::sin(phi),std::cos(phi),place.lon,globe?double(extent):earth*extent/miles,globe};
     Context detail(project,halfWidth,halfHeight,miles,wall,*this);
@@ -405,6 +405,8 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
             if((networks&(RailLines|Highways|Shipping)) && routes.data && miles<(wall?950:350) && contextVisible)
                 detail.addTransport(routes.tile(row*cols+col),row,col);
             int west=col*step-180;
+            if(!panel && !globe && names.data && contextVisible)
+                collect(names.tile(row*cols+col),project,south,west,halfWidth,halfHeight,physical,48);
             if(!panel && admin.data && contextVisible &&
                !borders.add(admin.tile(row*cols+col),project,south,west,*this,halfWidth,halfHeight))return false;
             auto r=atlas.tile(row*cols+col);
@@ -443,7 +445,7 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
         canvas.SetCompositingMode(CompositingModeSourceOver);
     }
     if(!air || wall)detail.draw(canvas,coast.land,pixels);
-    if(coast.lines.GetPointCount()){
+    if(!(networks&FineShore) && coast.lines.GetPointCount()){
         canvas.SetSmoothingMode(SmoothingModeAntiAlias);
         Pen coastline(MapInk::tint(detail.ink.coast,scope?226:185),wall?1.25f:1.f);
         coastline.SetLineJoin(LineJoinRound);

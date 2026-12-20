@@ -5,10 +5,21 @@ The Windows resource compiler embeds `world.bin`, `context.bin`, `borders.bin` a
 ## Data and credits
 
 - [GeoNames](https://www.geonames.org/) provides the [cities15000 data](https://download.geonames.org/export/dump/cities15000.zip) under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). The HUD uses 34,294 place names from this snapshot. We uppercased the primary names, ranked places by population and administrative role, rounded coordinates and grouped the results into tiles. The adapted place data retains this attribution and license. GeoNames provides the data as is, without guarantees of accuracy or completeness.
-- [Natural Earth 1:10m land](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/) supplies [public domain](https://www.naturalearthdata.com/about/terms-of-use/) coastline geometry. The generator dissolves internal polygon seams, simplifies shorelines at two resolutions and clips land to each tile.
+- [Natural Earth 1:10m land](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/) supplies [public domain](https://www.naturalearthdata.com/about/terms-of-use/) coastline geometry. The generator dissolves internal polygon seams, simplifies shorelines at two resolutions and clips land to each tile. It retains fine vertices down to a tolerance of 0.00025 degrees and uses 0.027 degrees for wide views. These tolerances describe simplification, not survey accuracy. In Windowed Map, **Waterways** can replace the bundled shoreline with [OpenFreeMap](https://openfreemap.org/) ocean polygons at radii up to 25 miles (© [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)).
 - The [Natural Earth roads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/), [shaded relief](https://www.naturalearthdata.com/downloads/10m-raster-data/10m-shaded-relief/) and [elevation points](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-physical-labels/) are public domain. The context layer keeps a selection of main roads, four levels of hillshade and named mountains. Roads are generalized and coverage varies by region.
 - [Natural Earth 1:10m cultural vectors](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/) supply generalized country and first-level administrative boundaries, names and label positions. We simplify and tile these public domain layers for display. The boundaries reflect the source snapshot and are approximate.
 - The [station catalog](../stations/README.md) supplies [OurAirports](https://ourairports.com/data/) airport codes, plus US peaks and fire lookouts from GeoNames under CC BY 4.0. Airport labels favor longer runways and summit labels favor higher elevations. Some lookout sites are historical.
+
+## Physical names
+
+`physical.bin` contains 1,924 searchable names for islands, marine features and landforms. [Natural Earth physical labels](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-physical-labels/) supply worldwide names. [USGS GNIS](https://www.usgs.gov/us-board-on-geographic-names/download-gnis-data) adds US islands that can be matched to an offshore land polygon. The index uses the same three-degree cells as the city atlas.
+
+To regenerate the file, put the following inputs in one folder.
+
+- Download `ne_10m_land`, `ne_10m_geography_marine_polys`, `ne_10m_geography_regions_points` and `ne_10m_geography_regions_polys` from [Natural Earth GeoJSON](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson). Remove the `ne_10m_` prefix and change the extension to `.json`.
+- Save [the national names archive](https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/DomesticNames/DomesticNames_National_Text.zip) as `DomesticNames_National_Text.zip`. Leave it zipped.
+
+Run `python tools/pack-physical.py <folder>` from the repository root. The packer uses only the Python standard library. [Windowed Map tile sources](../../MAP-DETAILS.md#map-backgrounds) supply the finer street, water and elevation overlays at runtime.
 
 ## Transport layers
 

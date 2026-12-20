@@ -114,7 +114,8 @@ void Flight::identify(wstring owner,wstring model,wstring code,bool military){
 }
 bool Flight::emergencyService() const{
     // Use the known service, never proximity to a fire or government ownership.
-    return priority>=AirPriority::FireService || role==L"MEDICAL" || role==L"RESCUE" ||
+    return !emergency.empty() || squawk==L"7700" || squawk==L"7600" || squawk==L"7500" ||
+           priority>=AirPriority::FireService || role==L"MEDICAL" || role==L"RESCUE" || role==L"FEMA" ||
            role==L"LAW ENFORCEMENT" || role==L"COAST GUARD";
 }
 wstring Flight::description(const Config& c,bool compact)const{

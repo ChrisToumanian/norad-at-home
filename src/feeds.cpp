@@ -90,6 +90,9 @@ void seismic(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         Contact v;
         v.name=L"M"+digits(mag,1)+L"  "+str(prop,"place");v.lat=val(nth(xy,1));v.lon=val(nth(xy,0));
         v.strength=mag;v.utc=t;v.subtitleAt=t;
+        auto level=str(prop,"alert");
+        v.alertSignal=level==L"yellow" || level==L"orange" || level==L"red";
+        v.more(L"USGS alert",level);
         put(v,L"MAGNITUDE",digits(mag,1));put(v,L"DEPTH",digits(depth,1),L"km");
         v.more(L"Review",str(prop,"status"));v.more(L"Scale",str(prop,"magType"));
         v.more(L"Felt reports",digits(num(prop,"felt")));v.more(L"Intensity",digits(num(prop,"mmi"),1),L"MMI");
@@ -98,7 +101,7 @@ void seismic(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
             recent(t,utc,900) && distanceMiles(p.lat,p.lon,v.lat,v.lon)<=100){
             most=mag;alert=v;
         }
-        map.nearby(p,v,20,capacity?2000:250,capacity);
+        map.nearby(p,v,20,capacity?12438:250,capacity);
     }
     if(alert){
         map.points.erase(std::remove_if(map.points.begin(),map.points.end(),[&](auto& r){return r.utc==alert->utc&&r.name==alert->name;}),map.points.end());
@@ -188,6 +191,8 @@ void airports(Series& out,Load get,const Config& c,Tick utc){
             if(id==Metar){
                 v.utc=epoch(num(s,"obsTime"));if(!recent(v.utc,utc,10800))continue;
                 v.subtitle=str(s,"rawOb");
+                // These are display filters on observed conditions, not warnings from an agency.
+                v.alertSignal=num(s,"wgst")>=50 || num(s,"wspd")>=50 || str(s,"fltCat")==L"LIFR";
                 put(v,L"FLIGHT",str(s,"fltCat"));
                 double t=num(s,"temp");if(std::isfinite(t))put(v,L"TEMP",digits(c.degrees(t)),c.temperatureUnit());
                 put(v,L"WIND",digits(num(s,"wspd")),L"kt");
@@ -275,7 +280,10 @@ void fires(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         auto a=columns(line);
         if(a.size()<13||a[6].size()!=4)continue;
         Contact pt;pt.lat=decimal(a[0]);pt.lon=decimal(a[1]);
-        if(!(std::abs(p.lat-pt.lat)<=4))continue;
+        if(!std::isfinite(pt.lat) || (!capacity && std::abs(p.lat-pt.lat)>4))continue;
+        // Avoid formatting thousands of distant detections on a busy day.
+        if(capacity && v.points.size()+v.mapExtras.size()>=capacity && !v.mapExtras.empty() &&
+           distanceMiles(p.lat,p.lon,pt.lat,pt.lon)>=v.mapExtras.back().miles)continue;
         pt.utc=iso(fromBytes(a[5]+"T"+a[6].substr(0,2)+":"+a[6].substr(2)));
         if(!recent(pt.utc,utc,86400))continue;
         pt.name=L"VIIRS / "+fromBytes(a[7]);pt.subtitleAt=pt.utc;pt.withDate=true;
@@ -284,7 +292,7 @@ void fires(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         if(a[12]=="D" || a[12]=="N")pt.more(L"Pass",a[12]=="D"?L"Day":L"Night");
         put(pt,L"RADIATIVE",fromBytes(a[11]),L"MW");put(pt,L"CONFIDENCE",fromBytes(a[8]));
         put(pt,L"LAT",digits(pt.lat,3));put(pt,L"LON",digits(pt.lon,3));
-        v.nearby(p,pt,10,250,capacity);
+        v.nearby(p,pt,10,capacity?12438:250,capacity);
     }
     if(!v.points.empty() && v.points[0].miles<15 && recent(v.points[0].utc,utc,10800)){
         v.event=L"VIIRS "+v.points[0].subtitle;v.alertUntil=v.points[0].utc+10800;
@@ -338,15 +346,25 @@ void wildfires(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         // A visual cue only. Unknown containment must never imply zero.
         if(acres>=100 && contained>=0 && contained<50 && pt.utc+86400>utc &&
            distanceMiles(p.lat,p.lon,pt.lat,pt.lon)<=25)pt.cautionUntil=pt.utc+86400;
-        v.nearby(p,std::move(pt),10,250,capacity);
+        v.nearby(p,std::move(pt),10,capacity?12438:250,capacity);
     }
     if(!v.points.empty() && v.points.front().cautionUntil){
         v.event=v.points.front().name;v.alertUntil=v.points.front().cautionUntil;
     }
 }
-void lightning(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
-    if(p.lon> -21||p.lat>59||p.lat< -59)return;
-    auto data=json(get(L"api.wxalerts.org",L"/lightning/flashes?bbox="+Area(p,1.).box()+L"&minutes=30&limit=300"));
+void lightning(Series& out,Load get,const Config& config,Tick utc){
+    auto& p=config.place;
+    const size_t capacity=config.extraCapacity();
+    const int range=config.lightningRange();
+    const double span=capacity?range/69.:1.;
+    if(p.lon> -21+span*2||p.lat>59+span||p.lat< -59-span)return;
+    Area area(p,span);
+    if(capacity){
+        double half=span/std::max(.05,cos(std::min(89.,std::abs(p.lat)+span)*deg));
+        area.west=std::max(-180.,p.lon-half);area.east=std::min(180.,p.lon+half);
+    }
+    auto data=json(get(L"api.wxalerts.org",L"/lightning/flashes?bbox="+area.box()+
+                        (capacity?L"&minutes=30&limit=8192":L"&minutes=30&limit=300")));
     auto& v=out[Lightning];
     for(auto& row:arr(at(data,"flashes"))){
         Contact pt;pt.utc=epoch(val(nth(row,0))/1000);
@@ -354,7 +372,7 @@ void lightning(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
         pt.lat=val(nth(row,1));pt.lon=val(nth(row,2));
         pt.name=L"GOES / GLM";pt.subtitleAt=pt.utc;
         put(pt,L"ENERGY",digits(val(nth(row,3))*1e15,1),L"fJ");
-        putTime(pt,L"",pt.utc);v.nearby(p,pt,32,75,capacity);
+        putTime(pt,L"",pt.utc);v.nearby(p,pt,32,range,capacity);
     }
     if(!v.points.empty() && v.points[0].miles<=10){
         v.warning=true;v.event=v.points[0].name;v.alertUntil=v.points[0].utc+1800;
@@ -505,6 +523,7 @@ void buoys(Series& out,Load get,const Config& c,Tick utc){
         a.utc=iso(fromBytes(r[3]+"-"+r[4]+"-"+r[5]+"T"+r[6]+":"+r[7]));
         if(!recent(a.utc,utc,10800))continue;
         a.name=L"NDBC "+fromBytes(r[0]);a.subtitleAt=a.utc;
+        a.alertSignal=decimal(r[9])>=17.5 || decimal(r[10])>=25 || decimal(r[11])>=4;
         double temp=decimal(r[18]);
         if(temp> -15 && temp<60)put(a,L"WATER",digits(c.degrees(temp)),c.temperatureUnit());
         put(a,L"WAVES",digits(decimal(r[11]),1),L"m");put(a,L"PERIOD",digits(decimal(r[12]),1),L"s");
@@ -568,19 +587,81 @@ void tides(Series& out,Load get,const Place& p,Tick utc){
     }
     v.deadline=v.points.front().utc;
 }
-void alerts(Series& out,Load get,const Place& p,Tick utc){
-    if(p.lon> -60||p.lat<16)return;
-    auto root=json(get(L"api.weather.gov",format(L"/alerts/active?point=%.4f,%.4f",p.lat,p.lon)));
+// Use only NWS-supplied boundaries. A label marks the affected area,
+// never an estimated tornado, hurricane or flood location.
+bool warningShape(const J& f,const Place& place,Contact& pt){
+    auto& shape=at(f,"geometry");
+    auto& coords=at(shape,"coordinates");
+    auto boundary=std::make_shared<MapShape>();
+    size_t budget=8192;
+    double largest=0;
+    auto outline=[&](const J& polygon){
+        auto& points=arr(nth(polygon,0));
+        if(points.size()<4 || points.size()>budget)return;
+        vector<MapShape::Point> line;
+        double minX=1e6,minY=1e6,maxX=-1e6,maxY=-1e6;
+        for(auto& pair:points){
+            double lat=val(nth(pair,1)),lon=val(nth(pair,0));
+            if(!(std::abs(lat)<=90 && std::abs(lon)<=180))return;
+            double miles=distanceMiles(place.lat,place.lon,lat,lon),a=bearingTo(place,lat,lon)*deg;
+            double x=miles*std::sin(a),y=miles*std::cos(a);
+            minX=std::min(minX,x);maxX=std::max(maxX,x);
+            minY=std::min(minY,y);maxY=std::max(maxY,y);
+            line.push_back({float(x),float(y)});
+        }
+        if(line.front().east!=line.back().east || line.front().north!=line.back().north)return;
+        auto area=(maxX-minX)*(maxY-minY);
+        if(area>largest){
+            auto center=coordinatesAtOffset(place,(minX+maxX)/2,(minY+maxY)/2);
+            pt.lat=center.first;pt.lon=center.second;
+            largest=area;
+        }
+        budget-=line.size();boundary->outlines.push_back(std::move(line));
+    };
+    auto type=str(shape,"type");
+    if(type==L"Polygon")outline(coords);
+    if(type==L"MultiPolygon")for(auto& poly:arr(coords))outline(poly);
+    if(!largest)return false;
+    pt.weatherArea=std::move(boundary);
+    return true;
+}
+void alerts(Series& out,Load get,const Config& c,Tick utc){
+    auto& p=c.place;
+    if(!c.browsingMap && (p.lon> -60 || p.lat<16))return;
+    if(c.browsingMap && (p.lat< -20 || (p.lon>0 && p.lon<115)))return;
     auto& v=out[Alerts];v.kind=Instrument::Table;
-    for(auto& f:arr(at(root,"features"))){
-        auto& a=at(f,"properties");Contact pt;pt.name=str(a,"event");pt.utc=iso(str(a,"expires"));
-        if(str(a,"status")!=L"Actual"||pt.utc<=utc||pt.name.empty())continue;
-        pt.subtitle=str(a,"severity");
-        putTime(pt,L"ISSUED",iso(str(a,"effective")),true);putTime(pt,L"EXPIRES",pt.utc,true);
-        put(pt,L"OFFICE",str(a,"senderName"));
-        if(pt.subtitle==L"Severe"||pt.subtitle==L"Extreme"){
-            v.event=pt.name;v.warning=true;v.alertUntil=pt.utc;v.points.insert(v.points.begin(),pt);
-        }else v.points.push_back(pt);
+    std::set<wstring> seen;
+    auto read=[&](const J& data,bool local){
+        for(auto& f:arr(at(data,"features"))){
+            auto& a=at(f,"properties");Contact pt;pt.name=str(a,"event");pt.utc=iso(str(a,"expires"));
+            if(auto end=iso(str(a,"ends"));end && end<pt.utc)pt.utc=end;
+            if(str(a,"status")!=L"Actual" || str(a,"messageType")==L"Cancel" || pt.utc<=utc || pt.name.empty())continue;
+            auto key=str(a,"id");if(key.empty())key=str(f,"id");
+            if(!key.empty() && !seen.insert(key).second)continue;
+            pt.lat=p.lat;pt.lon=p.lon;
+            bool polygon=warningShape(f,p,pt);
+            if(!local && !polygon)continue;
+            pt.subtitle=str(a,"severity");
+            pt.more(L"Map marker",polygon?L"Warning area":L"Applies here");
+            pt.more(L"Affected area",str(a,"areaDesc").substr(0,280));
+            pt.more(L"Headline",str(a,"headline").substr(0,320));
+            pt.more(L"Urgency",str(a,"urgency"));pt.more(L"Certainty",str(a,"certainty"));
+            putTime(pt,L"ISSUED",iso(str(a,"effective")),true);putTime(pt,L"EXPIRES",pt.utc,true);
+            put(pt,L"OFFICE",str(a,"senderName"));
+            if(!local){
+                pt.miles=distanceMiles(p.lat,p.lon,pt.lat,pt.lon);
+                v.mapExtras.push_back(std::move(pt));
+            }else if(pt.subtitle==L"Severe" || pt.subtitle==L"Extreme"){
+                v.event=pt.name;v.warning=true;v.alertUntil=pt.utc;v.points.insert(v.points.begin(),std::move(pt));
+            }else v.points.push_back(std::move(pt));
+        }
+    };
+    read(json(get(L"api.weather.gov",format(L"/alerts/active?point=%.4f,%.4f",p.lat,p.lon))),true);
+    // Regional notices never activate the local priority or sound.
+    if(c.browsingMap){
+        read(json(get(L"api.weather.gov",L"/alerts/active")),false);
+        std::stable_sort(v.mapExtras.begin(),v.mapExtras.end(),[](auto& a,auto& b){return a.miles<b.miles;});
+        if(v.mapExtras.size()>maxDensity)v.mapExtras.resize(maxDensity);
     }
 }
 void radiation(Series& out,Load get,const Place& p,Tick utc,size_t capacity){
@@ -934,7 +1015,10 @@ Instrument publicAprs(const Place& place,Tick utc,Load get,size_t capacity){
                 if(existing!=stations.end() && existing->second.utc>=pt.utc)continue;
                 double speed=num(item,"speed_kmh"),course=num(item,"course_deg"),altitude=num(item,"altitude_m");
                 pt.subtitle=str(item,"symbol_code")==L"_"?L"WX":speed>1?L"MOBILE":L"APRS";
-                pt.more(L"Symbol code",str(item,"symbol_code").substr(0,2));
+                auto symbol=str(item,"symbol_code"),table=str(item,"symbol_table");
+                if(symbol.size()==2)pt.alertSignal=responseSymbol(symbol[0],symbol[1]);
+                else if(table.size()==1 && symbol.size()==1)pt.alertSignal=responseSymbol(table[0],symbol[0]);
+                pt.more(L"Symbol code",symbol.substr(0,2));
                 const auto& note=at(item,"comment");
                 pt.aprs=std::make_shared<AprsReport>(AprsReport::World,
                     note.is<string>()?aprsText(note.get<string>()):wstring{});
@@ -1138,14 +1222,14 @@ Series getViews(Metric id,const Config& c,Tick utc,Load get){
     case Broadcast:case Towers:infrastructure(out,id,get,p,c.extraCapacity());break;
     case Fires:fires(out,get,p,utc,c.extraCapacity());break;
     case Wildfires:wildfires(out,get,p,utc,c.extraCapacity());break;
-    case Lightning:lightning(out,get,p,utc,c.extraCapacity());break;
+    case Lightning:lightning(out,get,c,utc);break;
     case AirQuality:air(out,get,p,utc);break;
     case PollutionMap:pollution(out,get,p,utc);break;
     case Radar:radar(out,get,p,utc);break;
     case Volcano:volcano(out,get,p,c.extraCapacity());break;
     case Ocean:buoys(out,get,c,utc);break;
     case Tides:tides(out,get,p,utc);break;
-    case Alerts:alerts(out,get,p,utc);break;
+    case Alerts:alerts(out,get,c,utc);break;
     case Radiation:radiation(out,get,p,utc,c.extraCapacity());break;
     case Asteroids:closeApproaches(out,get,utc);break;
     case Voyager:probes(out,get,utc);break;
@@ -1166,5 +1250,8 @@ Series getViews(Metric id,const Config& c,Tick utc,Load get){
     }
     for(auto it=out.begin();it!=out.end();)if(it->second.empty())it=out.erase(it);else ++it;
     return out;
+}
+vector<uint32_t> terrainTile(int z,int x,int y,unsigned& retry){
+    return pixels(terrainData(z,x,y,retry));
 }
 } // namespace hud

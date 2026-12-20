@@ -466,12 +466,14 @@ static int testInstruments(){
     CHECK(initial.mode==AllMode && !initial.fullMap && initial.skin==Skin::Default);
     CHECK(initial.mask==(1u<<Count)-1 && initial.launches && initial.graph && initial.meter && initial.nowPlaying);
     CHECK(wstring(modes[AllMode])==L"Default");
-    CHECK(initial.enabled.count()==std::size(channels)-22);
+    CHECK(initial.enabled.count()==std::size(channels)-26);
     for(auto id:{Broadcast,Aprs,PollutionMap,Metar,HamPass,Antipode,Towers,Position,
-                 Fires,GpsWeek,Locator,Repeater,HF,Ocean,Plants,Radiation,Water,
-                 Sidereal,TrainsSky,Cables,RadioWx,Stations})CHECK(!initial.on(id));
+                 Fires,Lightning,Radar,GpsWeek,Locator,Repeater,HF,Ocean,Plants,Radiation,Water,
+                 Sidereal,TrainsSky,Cables,RadioWx,Stations,Rail,Parks})CHECK(!initial.on(id));
     for(auto id:{Spectrum,Latency,LocalAI,TopApps,Ups,BatteryLife})CHECK(initial.on(id));
-    CHECK(c.on(Radar)&&c.on(Moon)&&c.on(Health));
+    CHECK(!c.on(Radar)&&c.on(Moon)&&c.on(Health));
+    c.setReading(Radar,true);c.setReading(Lightning,true);
+    CHECK(c.on(Radar) && c.on(Lightning));
     for(auto& spec:channels){
         CHECK(&channel(spec.id)==&spec && extra(spec.feed) && spec.seconds>=1 && !bit(spec.id));
         CHECK(inMode(AllMode,spec.id));
@@ -764,6 +766,27 @@ $$EOE)";
     auto quakes=getViews(Quakes,c,time,recordedFeed);
     CHECK(quakes.size()==2 && quakes.at(TotalQuakes).headline==L"2" && quakes.at(Quakes).points.size()==1);
     CHECK(quakes.at(Quakes).warning && quakes.at(Quakes).alertUntil==time+900);
+    {
+        auto warnings=[](const wchar_t*,const wstring& path)->string{
+            if(path.find(L"point=")!=wstring::npos)
+                return R"({"features":[{"id":"local","properties":{"status":"Actual","event":"Flood Watch","severity":"Moderate","expires":"2027-01-01T00:00:00Z"}}]})";
+            return R"({"features":[{"id":"remote","properties":{"status":"Actual","event":"Tornado Warning","severity":"Extreme","expires":"2027-01-01T00:00:00Z"},"geometry":{"type":"Polygon","coordinates":[[[-102,34],[-102,35],[-101,35],[-102,34]]]}},{"properties":{"event":"No coordinates","status":"Actual","expires":"2027-01-01T00:00:00Z"}},{"properties":{"event":"Expired","status":"Actual","expires":"2020-01-01T00:00:00Z"}}]})";
+        };
+        Config wide=c;wide.browsingMap=true;wide.windowRadius=2000;
+        CHECK(wide.lightningRange()>=2800);
+        auto regional=getViews(Alerts,wide,time,warnings);
+        auto& forecast=regional.at(Alerts);
+        CHECK(!forecast.warning && forecast.points.size()==1 && forecast.mapExtras.size()==1);
+        CHECK(forecast.points[0].lat==wide.place.lat && !forecast.points[0].weatherArea);
+        CHECK(forecast.mapExtras[0].weatherArea && forecast.mapExtras[0].miles>250);
+        auto remote=getViews(Quakes,wide,time,recordedFeed);
+        CHECK(remote.at(Quakes).points.size()==2);
+        auto flashes=[](const wchar_t*,const wstring&)->string{
+            return R"({"flashes":[[1797433951000,41,-95,2e-12]]})";
+        };
+        CHECK(getViews(Lightning,c,time,flashes).empty());
+        CHECK(getViews(Lightning,wide,time,flashes).count(Lightning));
+    }
     auto light=getViews(Lightning,c,time,recordedFeed);
     CHECK(light.size()==1 && light.at(Lightning).points.size()==1 && light.at(Lightning).warning);
     CHECK(getViews(Lightning,c,time+1801,recordedFeed).empty());

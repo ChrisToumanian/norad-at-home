@@ -487,8 +487,8 @@ Panel SaverFrame::chooseFeature(const Model& m,const Config& c,Tick utc){
         if(id==Count || !c.on(id) || std::find(pool.begin(),pool.end(),id)!=pool.end())return;
         if(extra(id)){
             auto it=m.instruments.find(id);
-            if(it==m.instruments.end() || it->second.offline)return;
-            const auto& v=it->second;
+            if(it==m.instruments.end() || m.card(id).offline)return;
+            const auto& v=m.card(id);
             switch(v.kind){
             case Instrument::Map:case Instrument::World:case Instrument::Solar:case Instrument::Lunar:break;
             case Instrument::Planetary:if(v.points.size()!=8)return;break;

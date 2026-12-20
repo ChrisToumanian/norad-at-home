@@ -69,11 +69,16 @@ bool Vessel::emergencyService() const{
     // AIS service types 51, 55 and 58 cover rescue, police and medical
     // transport. A fireboat may instead identify itself by name.
     if(type==51 || type==55 || type==58)return true;
-    if(call.empty() || (type>=60 && type<90))return false;
+    unsigned prefix=mmsi/1000000;
+    if(prefix==970 || prefix==972 || prefix==974)return true; // AIS-SART, MOB and EPIRB
+    if(call.empty())return false;
     wstring name=call;
     CharUpperBuffW(name.data(),DWORD(name.size()));
     for(auto& ch:name)if(!iswalpha(ch))ch=L' ';
     name=L" "+name+L" ";
+    for(auto word:{L" MARINE RESCUE ",L" SEA RESCUE ",L" RNLI ",L" USCG ",L" LIFEBOAT "})
+        if(name.find(word)!=wstring::npos)return true;
+    if(type>=60 && type<90)return false;
     for(auto word:{L" FIREBOAT ",L" FIRE BOAT ",L" FIRE RESCUE ",L" POLICE ",L" SHERIFF ",
                    L" RESCUE ",L" COAST GUARD ",L" AMBULANCE ",L" PARAMEDIC "})
         if(name.find(word)!=wstring::npos)return true;

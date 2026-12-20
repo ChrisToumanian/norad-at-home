@@ -156,6 +156,7 @@ Instrument aprsPositions(string_view data,const Config& c,Tick utc){
         };
         Contact pt;pt.name=fromBytes(call);pt.lat=coordinate(0,2,'N','S');pt.lon=coordinate(9,3,'E','W');pt.utc=utc;
         if(!std::isfinite(pt.lat)||!std::isfinite(pt.lon))continue;
+        pt.alertSignal=responseSymbol(pos[8],pos[18]);
         bool weather=pos[18]=='_';pt.subtitle=weather?L"WX":L"APRS";
         auto tail=pos.substr(19);
         auto comment=tail;

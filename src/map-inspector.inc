@@ -41,11 +41,11 @@
         const float pad=3,span=w-2*pad;
         float x=pad;
         if(active){symbol(id,11,14,-1,body,.95f,active->item.glyph);x=26;}
-        text(c.tr(id==Count?L"Regional map":readingName(id)),heading,body,x,14,w-x);
+        text(c.tr(id==Count?(c.alertsOnly?L"Alerts only":L"Regional map"):readingName(id)),heading,body,x,14,w-x);
         auto name=active?active->item.name:view.manual.namedPin.valid()?view.manual.namedPin.name:c.place.name;
         auto description=active?active->item.description(c):wstring{};
         if(!active){
-            description=view.visible?std::to_wstring(view.visible)+L"  "+c.tr(L"In view"):wstring(c.tr(L"No reports"));
+            description=view.visible?std::to_wstring(view.visible)+L"  "+c.tr(L"In view"):wstring(c.tr(c.alertsOnly?L"No matching alerts":L"No reports"));
             if((id==Cables && !view.cables.empty()) || (id==Radar && (!view.radar.empty() || view.clouds)))
                 description=channel(id).source;
         }

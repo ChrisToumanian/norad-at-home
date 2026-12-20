@@ -15,10 +15,10 @@ enum Control {
     Warning, SwitchInterval, TrackLaunches, SpaceXOnly, HideEmpty, Radius, LanguagePick, Startup, NowPlaying,
     GridWidth, GridHeight, WidthValue, HeightValue, HideStarlink, HideNorad, PublicIp, AirMap,
     GovernmentOnly, SatelliteMap, MarineMap, HideStationary, MarineCredit, ReadingList, ModePick,
-    Priority, Sounds, ToggleReadings, UseUtc, ShuffleNow, SkinPick, FullMap, MapHighlights, WidgetMode,
+    Priority, Sounds, ToggleReadings, UseUtc, ShuffleNow, SkinPick, FullMap, MapHighlights, WidgetMode, AlertsOnly,
     CategoryFirst=170, HeadingFirst=190, ModesFirst=230, BandsFirst=234, MetricStart=400, InspectStart=600
 };
-static_assert(WidgetMode<CategoryFirst);
+static_assert(AlertsOnly<CategoryFirst);
 constexpr UINT refreshLanguage=WM_APP+22,refreshStartup=WM_APP+23;
 constexpr wchar_t settingsClass[]=L"norad-at-home.Settings";
 // The control coordinates below use this compact layout as their reference.
@@ -564,12 +564,13 @@ void Settings::build(){
         text(tr(L"Temperature unit"),20,163,204);
         button(UnitC,L"°C",245,154,95,34);
         button(UnitF,L"°F",345,154,95,34);
-        text(tr(L"Current location"),20,218,155);
-        text(L"",178,218,262,22,Selected);
-        text(tr(L"Weather, launches, aircraft, satellites and vessels share this location."),20,246,420,42);
-        text(tr(L"Find a city or postal code"),20,295,420);
-        locationSearch(321);
-        text(L"",20,404,420,43,Status);
+        button(AlertsOnly,tr(L"Alerts only"),20,196,420,32);
+        text(tr(L"Current location"),20,240,155);
+        text(L"",178,240,262,22,Selected);
+        text(tr(L"Weather, launches, aircraft, satellites and vessels share this location."),20,265,420,42);
+        text(tr(L"Find a city or postal code"),20,307,420);
+        locationSearch(331);
+        text(L"",20,414,420,40,Status);
         text(tr(L"Open-Meteo receives searches and weather coordinates, adsb.lol receives flight coordinates and Open Waters receives the marine search area. Launch and satellite distances stay local."),20,456,420,73);
     }else if(tab==WidgetPage){
         button(WidgetMode,tr(L"Widget mode"),20,56,420,32);
@@ -676,6 +677,7 @@ bool Settings::checked(int id)const{
     if(id>=ModesFirst && id<BandsFirst)return cfg->radioModes&(1u<<(id-ModesFirst));
     if(id>=BandsFirst && id<BandsFirst+3)return cfg->radioBands&(1u<<(id-BandsFirst));
     switch(id){
+    case AlertsOnly:return cfg->alertsOnly;
     case UseUtc:return cfg->useUtc;
     case Priority:return cfg->priority;
     case Sounds:return cfg->tones;
@@ -844,6 +846,7 @@ void Settings::action(int id,int code){
     }else if(code==BN_CLICKED){
         switch(id){
         case ToggleReadings:cfg->setAllReadings(!cfg->anyReading());break;
+        case AlertsOnly:cfg->alertsOnly=!cfg->alertsOnly;break;
         case UseUtc:cfg->useUtc=!cfg->useUtc;break;
         case Priority:cfg->priority=!cfg->priority;break;
         case Sounds:cfg->tones=!cfg->tones;break;
@@ -911,7 +914,7 @@ void Settings::paintItem(const DRAWITEMSTRUCT& item){
     bool tabButton=id>=GeneralTab&&id<=WidgetTab,active=tabButton&&id==GeneralTab+tab;
     if(category)active=id==CategoryFirst+activeCategory;
     if(id==UnitC||id==UnitF)active=checked(id);
-    bool toggle=(id>=HideStarlink&&id<=HideStationary)||id==NowPlaying||id==Startup||id==UseUtc||id==FullMap||id==WidgetMode||(id>=Shuffle&&id<=Graph)||(id>=TrackLaunches&&id<=HideEmpty)||(id>=MetricStart&&id<InspectStart)||id==Priority||id==Sounds||(id>=ModesFirst&&id<BandsFirst+3);
+    bool toggle=(id>=HideStarlink&&id<=HideStationary)||id==NowPlaying||id==Startup||id==UseUtc||id==AlertsOnly||id==FullMap||id==WidgetMode||(id>=Shuffle&&id<=Graph)||(id>=TrackLaunches&&id<=HideEmpty)||(id>=MetricStart&&id<InspectStart)||id==Priority||id==Sounds||(id>=ModesFirst&&id<BandsFirst+3);
     bool readingRow=id>=InspectStart && id<InspectStart+ReadingEnd;
     auto metric=readingRow?Metric(id-InspectStart):Count;
     bool locked=readingRow && cfg->locks[metric];

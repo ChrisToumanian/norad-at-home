@@ -834,7 +834,7 @@
     }
     void instrument(){
         auto found=model.instruments.find(l.focus);if(found==model.instruments.end())return;
-        auto& v=found->second;
+        auto& v=model.card(l.focus);
         auto focus=v.pick(model.viewUtc);
         bool fireAlert=l.focus==Wildfires && v.caution(model.viewUtc);
         const auto* mono=L"Consolas";
@@ -862,6 +862,10 @@
         if(v.airField)right=format(L"%ls  %d",config.tr(L"PEAK AQI"),v.airField->values[v.airField->peak]);
         if(skin)masthead(title,right,caution?red:ice,local?L"Segoe UI":mono,11.7f);
         else label(right,chip,16,180+moreX-chip,11.7f,caution?red:ice,true,local?L"Segoe UI":mono,true);
+        if(v.offline && v.headline==L"No matching alerts"){
+            label(config.tr(v.headline),10,80+moreY/2,168+moreX,12,ice,false,mono,true);
+            return;
+        }
         if(v.session){eventTerminal(*v.session);return;}
         if(v.airField){pollutionPanel(v);return;}
         if(skin && !v.offline){

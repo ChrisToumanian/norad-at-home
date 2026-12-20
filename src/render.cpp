@@ -558,7 +558,7 @@ struct Painter {
         label(format(L"%d %ls",range,config.tr(L"MI")),132+moreX,36,47,10,ice,true,mono,true);
         if(status||contacts.empty()){
             if(mapped)cityLabels(map,marine);
-            label(config.tr(status?status:(marine?L"No recent vessels":L"No aircraft reported")),10,moreY+(marine?138.f:152.f),168+moreX,11.7f,ice,false,L"Segoe UI",true);
+            label(config.tr(status?status:(config.alertsOnly?L"No matching alerts":marine?L"No recent vessels":L"No aircraft reported")),10,moreY+(marine?138.f:152.f),168+moreX,11.7f,ice,false,L"Segoe UI",true);
             return;
         }
         label(config.timeLabel(grid.stamp),137+moreX,moreY+(marine?119.f:130.f),42,10.4f,mint,true,mono);
@@ -653,7 +653,7 @@ struct Painter {
     }
     void satelliteGrid(){
         const auto& grid=model.satellites;
-        const auto& objects=grid.sky.objects;
+        const auto& objects=model.cardSatellites();
         const auto* mono=L"Consolas";
         if(skin)masthead(config.tr(L"SATELLITES"),config.place.name,ice,L"Segoe UI",12.6f);
         else{
@@ -667,6 +667,7 @@ struct Painter {
         // angular distance from the point directly overhead instead.
         const float cx=94+moreX/2,cy=78+moreY/2,extent=43+moreY/2;
         auto status=grid.status(utcSeconds());
+        if(!status && objects.empty())status=L"No matching alerts";
         int range=500;
         if(config.satelliteMap && !status){
             double farthest=0;
@@ -818,8 +819,8 @@ struct Painter {
             satelliteGrid();g.Restore(saved);return;
         }
         if(l.focus==Aircraft || l.focus==Marine){
-            if(l.focus==Marine)trafficGrid(model.marine,model.marine.ships());
-            else trafficGrid(model.air,model.air.feed.planes);
+            if(l.focus==Marine)trafficGrid(model.marine,model.cardShips());
+            else trafficGrid(model.air,model.cardFlights());
             g.Restore(saved);return;
         }
         if(skin){readout(r,weather);g.Restore(saved);return;}
@@ -1121,7 +1122,8 @@ struct Painter {
     bool aprsNote(float x,float width){
         auto it=model.instruments.find(Aprs);
         if(it==model.instruments.end())return false;
-        auto& v=it->second;
+        auto& v=model.card(Aprs);
+        if(v.points.empty())return false;
         int first=-1;
         auto index=v.pick(model.viewUtc,&first);
         if(first<0)return false; // Reports without text keep the standard telemetry column.
@@ -1277,8 +1279,8 @@ void drawFeature(Graphics& g,Surface& atlas,MapLayer& map,const Model& model,con
     float inset=panel.focus==PollutionMap?0.f:2.f;
     g.SetClip(RectF(inset,inset,188+p.moreX-2*inset,165+p.moreY-2*inset),CombineModeIntersect);
     switch(panel.focus){
-    case Aircraft:p.trafficGrid(model.air,model.air.feed.planes);break;
-    case Marine:p.trafficGrid(model.marine,model.marine.ships());break;
+    case Aircraft:p.trafficGrid(model.air,model.cardFlights());break;
+    case Marine:p.trafficGrid(model.marine,model.cardShips());break;
     case Satellites:p.satelliteGrid();break;
     default:
         if(extra(panel.focus))p.instrument();

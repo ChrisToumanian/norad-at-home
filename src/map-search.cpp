@@ -106,6 +106,9 @@ void History::refresh(const Model& model,const Config& config,ManualMap& manual,
     government=config.governmentAircraftOnly;moving=config.hideStationary;ships=count;
     prune=utc+60;
     Config vehicles=config;
+    // Keep the latest fix even when its emergency clears. Filtering this
+    // cache on ingestion could bring back a previous emergency squawk.
+    vehicles.alertsOnly=false;
     vehicles.setAllReadings(false);
     for(auto id:{Aircraft,Marine,Rail})vehicles.setReading(id,layers[id]);
     FullMapView view;view.windowed=true;
@@ -164,7 +167,7 @@ Results reports(const Model& model,const Config& config,const wstring& query,Rec
         p.lat=lat;p.lon=lon;p.course=target.heading;
         // Outlines belong to the old projection. The area refresh will
         // attach the real geometry at the new center.
-        p.park.reset();p.restriction.reset();
+        p.park.reset();p.restriction.reset();p.weatherArea.reset();
         Result r{{p.name,lat,lon},Report,target.key()};
         r.miles=p.miles;r.rank=n;
         r.report=std::make_shared<Contact>(std::move(p));
@@ -198,7 +201,7 @@ void center(ManualMap& manual,Place& location,const Result& hit,const MapPicks& 
     }
 }
 Results catalog(const wstring& query,const Config& config){
-    if(!config.on(Marine))return {};
+    if(!config.on(Marine) || config.alertsOnly)return {};
     auto token=fold(query);
     if(token.size()<3)return {};
     static constexpr struct { unsigned mmsi; const wchar_t* name; } liners[]{

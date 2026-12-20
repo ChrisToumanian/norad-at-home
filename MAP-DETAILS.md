@@ -41,6 +41,9 @@ Keep the same ID for successive observations of a run and assign a fresh ID for 
 
 | Reading | What you can find |
 | --- | --- |
+| Topography | [Land and seabed contours](#map-backgrounds) in Windowed Map. |
+| Waterways | [Rivers and lakes](#map-backgrounds) in Windowed Map, independent of roads. |
+| Weather alerts | Active US warnings and advisories, severity, affected area, issuer and expiration. The map draws available warning boundaries. |
 | Earthquakes | Magnitude, depth, scale, review status, felt report count, intensity, network and event code. |
 | Fire hotspots | Detection time, confidence, infrared brightness, scan and track dimensions, and day or night pass. |
 | Active fires | Incident name and type, state, area and containment where the incident report provides them. |
@@ -76,9 +79,40 @@ Keep the same ID for successive observations of a run and assign a fresh ID for 
 | Reservoirs | Station ID, observation date, storage, percentage of capacity and seasonal comparison. |
 | Power plants | Facility name, primary fuel and rated capacity from the plant catalog. |
 
+## Map backgrounds
+
+Open **Map → Environment** in Windowed mode. **Topography** and **Waterways** start on. Each switch saves independently. Choose **Mode → Default** to restore both. They change the map background without adding a card to the Readings grid.
+
+| Switch | What appears | Map radius |
+| --- | --- | --- |
+| Environment → Topography | Thin contours with subtle shading between elevations. Fainter blue lines show the seabed. | Up to 500 mi |
+| Environment → Waterways | Rivers, canals, streams, lakes, reservoirs and ponds where mapped. Detailed coastlines replace the built-in shoreline at 25 miles or closer when matching tiles are available. | Up to 100 mi |
+| Traffic → Highway traffic | Street and service road detail at close range. Main road lines remain available from the offline atlas. | Extra detail from 26 mi, with stronger lines closer in |
+
+During a zoom, the map temporarily scales the previous street and contour layers until the new tiles arrive. A small margin of terrain covers short drags. Pause after a pan or zoom to let tiles load. A spinning arc shows when a layer is fetching data. Waterways and streets reuse the same [OpenFreeMap](https://openfreemap.org/) tiles (© [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)). Elevations come from [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) ([source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)). Tile requests identify the area and zoom level. Each cache holds up to 4 MiB of decoded data in memory, plus working space and display buffers. The app keeps no disk cache for these layers.
+
+Land contours use intervals from 10 to 500 meters depending on zoom. Depth lines use wider intervals and coarser data. Coverage and detail vary, especially offshore and near the poles. Treat these lines as a visual aid. Use official charts for navigation. The built-in [atlas](third_party/maps/README.md) supplies coastlines and place names even when downloads fail.
+
+## Alerts only
+
+Choose **Mode → Alerts only** or use the same switch in **Settings → General**. It starts off. The filter keeps the enabled map layers and narrows their results, including search matches and geographic cards. Regular readings and **Event priority** keep their own settings. Turn it off to see routine traffic again.
+
+| Group | Examples that pass the filter |
+| --- | --- |
+| Traffic | Rescue, medical, firefighting and police aircraft or boats, aircraft emergency reports, distress devices, active flight restrictions, road hazards and reported train incidents or emergency roles. |
+| Environment | Active weather alerts, wildfire reports, heat detections, lightning, earthquakes of magnitude 4.5 or greater or with elevated USGS impact alerts, elevated volcano status, hazardous airport or buoy conditions and air pollution grids with peak US AQI of at least 151. |
+| Radio | Weather warning broadcasts and relevant APRS or amateur radio reports identified by symbols, emergency service roles or message content. APRS expires after 15 minutes. |
+| Space and network | Satellites with an identified rescue mission, imminent launches and internet outages. |
+
+Place names, parks and map background layers remain available for orientation. The filter can recognize a service role such as a fire plane without knowing whether it is responding to an incident. Public reports may be incomplete, ambiguous or delayed. Use official warnings for safety decisions.
+
+**Weather alerts** uses the [US National Weather Service](https://www.weather.gov/documentation/services-web-alerts). The point query sends the map center and can show a local alert marked **Applies here** even without an outline. Windowed Map also checks national alerts with supplied boundaries. These can include tornado, flood and hurricane warnings. Distant warnings do not trigger a local sound or take priority.
+
+Switching a reading on requests a check as soon as the provider budget and cooldown allow. Windowed Map can look beyond the local 250-mile range for earthquakes, fire hotspots and active fires. Lightning coverage expands with zoom. **Density** allows up to 512 objects per layer. Coverage, report age, the region supplied by each source and overlapping markers can all reduce the number shown.
+
 ## Map search
 
-Press **Ctrl+F** in Map. Local matching includes built-in cities, regions, airports and terrain names. Parks and other reading results follow their switches. Search checks loaded contacts even when density or zoom hides their markers. It lists up to 60 matches, with objects first and cities, airports and other places last.
+Press **Ctrl+F** in Map. Local matching includes built-in cities, regions, islands, airports and terrain names. Parks and other reading results follow their switches. Search checks loaded contacts even when density or zoom hides their markers. It lists up to 60 matches, with objects first and cities, airports and other places last.
 
 **Updated within** filters the window’s live map by report age, from 5 minutes to 24 hours. It starts at one hour. Search uses a separate 48-hour window for dated reports. APRS keeps its 15-minute limit in both. Static data, predicted orbits and scheduled events keep their own timing. Sources may supply shorter histories. Extending the slider cannot recover reports the app never received.
 

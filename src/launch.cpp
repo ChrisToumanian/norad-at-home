@@ -44,6 +44,9 @@ wstring Config::timeLabel(Tick utc,bool date) const {
     auto text=format(L"%02d:%02d%ls",d.wHour,d.wMinute,useUtc?L"Z":L"");
     return date?format(L"%02d/%02d ",d.wMonth,d.wDay)+text:text;
 }
+bool Launch::imminent(Tick now) const{
+    return status==L"Go" && precise(*this) && utc>now && utc-now<=600;
+}
 Tick utcSeconds(){
     FILETIME ft{};
     GetSystemTimeAsFileTime(&ft);
@@ -104,7 +107,7 @@ LaunchStrip LaunchTracker::display(const Config& c,Tick now,Tick utc,bool graph,
         if(c.spaceXOnly && e.provider!=L"SpaceX")continue;
         if(precise(e)?e.utc<=utc:e.utc/86400<utc/86400)continue;
         if(distanceMiles(c.place.lat,c.place.lon,e.lat,e.lon)>c.launchRadius)continue;
-        if(urgent<0 && !old && e.status==L"Go" && precise(e) && e.utc-utc<=600)
+        if(urgent<0 && !old && e.imminent(utc))
             urgent=int(matches.size());
         matches.push_back(&e);
     }

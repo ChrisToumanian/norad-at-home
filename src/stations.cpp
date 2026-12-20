@@ -172,6 +172,8 @@ Series parseTelemetry(const wstring& path,Metric feed,const Config& c,Tick utc){
             auto message=aprsText(get("message"));
             bool comment=message.empty();
             if(comment){message=aprsText(get("description"));pt.subtitle=L"APRS";}
+            auto symbol=text("symbol");
+            if(symbol.size()==2)pt.alertSignal=responseSymbol(symbol[0],symbol[1]);
             if(pt.subtitle.empty())pt.subtitle=L"APRS";
             pt.aprs=std::make_shared<AprsReport>(AprsReport::Csv,std::move(message),aprsText(get("packet")),
                                                  comment?L"COMMENT":L"MESSAGE");

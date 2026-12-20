@@ -20,6 +20,10 @@ inline unsigned railId(const wstring& run){
     return run.empty()?0:value?value:1;
 }
 string downloadFeed(const wchar_t* host,const wstring& path);
+string terrainData(int z,int x,int y,unsigned& retry);
+vector<uint32_t> terrainTile(int z,int x,int y,unsigned& retry);
+wstring streetVersion(const string& json);
+string streetData(const wstring& path,unsigned& retry);
 string downloadLookup(const wchar_t* host,const wstring& path,unsigned& retry);
 void recordReceipt(std::wstring_view host,std::wstring_view path,size_t bytes);
 struct RegistryFacts {
@@ -212,6 +216,8 @@ struct PollutionMask {
     }
 };
 bool mapSource(Metric id);
+bool responseSymbol(wchar_t table,wchar_t code);
+bool alertObject(Metric id,const Contact& point,Tick now);
 struct Instruments {
     struct Task {
         std::future<Series> work;
@@ -228,7 +234,9 @@ struct Instruments {
     std::array<wstring,EndMetric> seen{};
     Place place;
     bool panned=false;
-    ReadingSet mapFeeds,waitingForArea,loadingLayers,failedRequests;
+    ReadingSet mapFeeds,waitingForArea,loadingLayers,failedRequests,manualChecks;
+    bool wasBrowsing=false;
+    int lightningCoverage=0;
     double nearParkRange=0;
     Language parkLanguage=Language::English;
     bool parkWindow=false;

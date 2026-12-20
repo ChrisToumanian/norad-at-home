@@ -348,6 +348,69 @@ static int testMapTracks(){
     return 0;
 }
 
+static int testMapAlerts(){
+    const Tick utc=1800000000;
+    Config c;
+    CHECK(!c.alertsOnly && !c.on(Radar) && c.waterways && c.topography && MapWindow::supports(Alerts));
+    MapWindow win;
+    win.toggleGroup(c,EnvironmentMode);
+    CHECK(!c.waterways && !c.topography && !c.on(Alerts));
+    win.toggleGroup(c,EnvironmentMode);
+    CHECK(c.waterways && c.topography && c.on(Alerts));
+    c.setReading(Rail,true);c.setReading(Parks,true);
+    CHECK(c.on(Rail) && c.on(Parks));
+    c.topography=c.waterways=false;c.selectMode(AllMode);
+    CHECK(c.topography && c.waterways && !c.on(Radar) && !c.on(Lightning));
+    CHECK(!c.on(Rail) && !c.on(Parks));
+    CHECK(streetVersion(R"({"tiles":["https://tiles.openfreemap.org/planet/v1/{z}/{x}/{y}.pbf"]})")==L"/planet/v1/");
+    CHECK(streetVersion(R"({"tiles":["https://example.org/planet/v1/a.pbf"]})").empty());
+    CHECK(streetVersion(R"({"tiles":["https://tiles.openfreemap.org/planet/../a.pbf"]})").empty());
+    Contact p;p.name=L"Skywarn net";
+    CHECK(alertObject(Repeater,p,utc) && alertObject(Aprs,p,100));
+    CHECK(responseSymbol(L'/',L'P') && !responseSymbol(L'\\',L'P'));
+    p.name=L"Weather";p.subtitle=L"Emergency test";p.utc=utc;
+    CHECK(!alertObject(Aprs,p,utc));
+    p.subtitle=L"Flash flood";
+    CHECK(alertObject(Aprs,p,utc) && !alertObject(Aprs,p,utc+900));
+    p.subtitle=L"NO DISTRESS";CHECK(!alertObject(Aprs,p,utc));
+    CHECK(!alertObject(Alerts,p,utc) && alertObject(Alerts,p,utc-1));
+    CHECK(!alertObject(Quakes,p,utc));p.strength=4.5;
+    CHECK(alertObject(Quakes,p,utc) && alertObject(Wildfires,p,utc));
+    p.name=L"Fire train";CHECK(alertObject(Rail,p,utc));
+    p.name=L"Bridge";CHECK(!alertObject(Road,p,utc));
+    p.name=L"TC - Collision";CHECK(alertObject(Road,p,utc));
+    p.name=L"GOES";p.subtitle=L"weather satellite";
+    CHECK(!alertObject(Satellites,p,utc));p.subtitle=L"COSPAS SARSAT";
+    CHECK(alertObject(Satellites,p,utc));
+    c.fullMap=true;c.setAllReadings(false);c.hideStationary=false;c.governmentAircraftOnly=false;
+    for(auto id:{Aircraft,Marine,Repeater,Quakes})c.setReading(id,true);
+    Model m;m.viewUtc=utc;
+    m.air.select(c.place);m.air.feed.ok=true;m.air.stamp=utc;
+    m.air.feed.planes={{L"ROUTINE",1,90,46,1200,130,500},{L"ALERT",2,90,46,1200,130,500}};
+    m.air.feed.planes.back().squawk=L"7700";
+    m.marine.select(c.place,false);m.marine.feed.ok=true;m.marine.stamp=utc;
+    m.marine.feed.include({55,L"MARINE RESCUE",3,180,0,0,0,0,0,true});
+    m.marine.feed.include({56,L"FERRY",5,180,0,0,0,0,0,true});
+    auto& radio=m.instruments[Repeater];radio.kind=Instrument::Map;
+    Contact rpt;rpt.name=L"Repeater";rpt.miles=4;rpt.bearing=90;
+    radio.points.push_back(rpt);rpt.name=L"ARES";radio.mapExtras.push_back(rpt);
+    c.alertsOnly=true;m.prepareCards(c);
+    CHECK(m.cardFlights().size()==1 && m.cardShips().size()==1);
+    CHECK(m.card(Repeater).points.size()==1 && m.card(Repeater).points[0].name==L"ARES");
+    FullMapView map;map.windowed=true;
+    map.collect(m,c,utc,1000);
+    CHECK(map.targets.size()==3);
+    for(auto& t:map.targets)CHECK(alertObject(t.type,t.item,utc));
+    map.manual.selected=map.targets.front().key();
+    CHECK(map.manual.selected.type==Aircraft);
+    m.air.feed.planes.back().squawk.clear();
+    map.collect(m,c,utc+1,1500);
+    CHECK(map.targets.size()==2);
+    c.alertsOnly=false;m.prepareCards(c);map.collect(m,c,utc,2000);
+    CHECK(map.targets.size()==6 && m.cardFlights().size()==2 && m.card(Repeater).points[0].name==L"Repeater");
+    return 0;
+}
+
 static int testFullMap(){
     Config c;
     CHECK(!c.fullMap && c.mapHighlights==8 && c.skin==Skin::Default);
@@ -1502,6 +1565,10 @@ static int testMapSearch(){
     search::Atlas atlas;
     search::addPlaces(atlas,c.place);
     CHECK(atlas.size()>=34294);
+    auto islands=search::localPlaces(atlas,{L"Long Beach",33.766,-118.18},L"catalina island");
+    CHECK(std::any_of(islands.begin(),islands.end(),[](auto& p){
+        return p.place.name==L"Santa Catalina Island" && p.miles<50;
+    }));
     auto cities=search::localPlaces(atlas,c.place,L"tokyo");
     CHECK(!cities.empty() && cities.front().kind==search::City && cities.front().miles<1);
     auto airports=search::localPlaces(atlas,c.place,L"KLAX");
@@ -1724,6 +1791,15 @@ static int testMapWindow(){
         board.requestCenters[Aprs]={radio.place.lat,radio.place.lon};
         board.refreshMapFeeds(radio,1150,false);
         CHECK(board.due[Aprs]<=1150);
+        radio.setReading(Aprs,false);board.refreshMapFeeds(radio,1151,false);
+        CHECK(!board.manualChecks[Aprs]);
+        board.lastRequest[Aprs]=1150;board.due[Aprs]=1450;
+        radio.setReading(Aprs,true);board.refreshMapFeeds(radio,1152,false);
+        CHECK(board.due[Aprs]==1210 && board.waitingOnMap(radio)[Aprs]);
+        radio.setReading(Aprs,false);board.refreshMapFeeds(radio,1153,false);
+        board.due[Aprs]=1450;board.failedRequests.set(Aprs);
+        radio.setReading(Aprs,true);board.refreshMapFeeds(radio,1154,false);
+        CHECK(board.due[Aprs]==1450);
     }
     CHECK(active.on(CrewStations) && active.on(Satellites) && !active.on(Clock));
     CHECK(source.on(Planets) && source.on(Orbitals));
@@ -1748,9 +1824,10 @@ static int testMapWindow(){
         CHECK(v.left+v.mapWidth+(v.sideWidth+v.sideGap)*v.unit<=size.first);
         CHECK(frame->pixels.size()==size_t(size.first)*size.second);
         auto border=v.top*frame->width+v.left;
-        CHECK((frame->pixels[border]&0xffffff)==0x4a4a4c);
-        CHECK((frame->pixels[border+v.mapWidth-1]&0xffffff)==0x4a4a4c);
-        CHECK((frame->pixels[border+frame->width+1]&0xffffff)!=0x4a4a4c);
+        CHECK(v.left==0 && (frame->pixels[border]&0xffffff)==0x181818);
+        CHECK((frame->pixels[border+v.mapWidth/2]&0xffffff)==fieldBorder);
+        CHECK((frame->pixels[border+frame->width*16]&0xffffff)==fieldBorder);
+        CHECK((frame->pixels[border+frame->width*16+1]&0xffffff)!=fieldBorder);
         const auto& preview=frame->picks;
         CHECK(preview.band>0 && preview.underlay.size()==size_t(preview.band)*2*v.mapWidth);
         CHECK(preview.vicinity && preview.vicinity->range>=3*v.radius);
@@ -1809,6 +1886,33 @@ static int testMapWindow(){
     v.manual.zoom(-100);v.advance(now+320000);
     CHECK(v.radius==2000 && v.worldFade()==0 && !v.globeActive);
     CHECK(ManualMap::limit(3000,1000)==2000 && ManualMap::limit(8000,1000)<2000);
+    // Zoom around the same place. Thin roads and water must keep their
+    // coverage and color, with no stretched edge outside the old image.
+    StreetRaster tile{9,5,vector<unsigned char>(45),4.};
+    tile.ink[2*9+4]=128+60;tile.ink[2*9+5]=100;
+    CHECK(tile.preview(4,2,9,5,2)==188);
+    CHECK(tile.preview(6,2,9,5,2)==100 && tile.preview(5,2,9,5,2)==50);
+    CHECK(tile.preview(3,2,9,5,2)==158);
+    CHECK(tile.preview(8,2,9,5,1)==100);
+    CHECK(tile.preview(9,4,15,9,3.6)==100);
+    tile.ink[2*9+8]=77;
+    CHECK(tile.preview(8,2,9,5,8)==0 && tile.preview(6,2,9,5,8)==77);
+    // A one-mile eastward pan shifts the same road one pixel left.
+    // The border of the old mask supplies the new right-hand edge.
+    tile.center={L"Test",0,179.995};tile.padX=1;tile.radius=2.5;
+    RasterView projected;
+    auto original=std::make_shared<StreetRaster>(tile);
+    projected.bind(original,tile.center,7,5,2.5);
+    CHECK(projected.sample(3,2)==188 && projected.sample(7,2)==77);
+    auto east=offsetPlace(tile.center,1,0);
+    CHECK(tile.overlaps(east,2.5) && !tile.overlaps(Place{L"Far",40.,20.},2.5));
+    projected.bind(original,east,7,5,2.5);
+    CHECK(projected.sample(2,2)==188 && projected.sample(3,2)==100);
+    CHECK(projected.sample(6,2)==77 && !projected.sample(7,2));
+    projected.bind(original,tile.center,7,5,20);
+    auto faint=projected.streetColor(0,60),water=projected.streetColor(0,188);
+    projected.bind(original,tile.center,7,5,4);
+    CHECK(faint && faint<projected.streetColor(0,60) && water==projected.streetColor(0,188));
     CHECK(frame->render(model,active,1101,650,model.air.stamp,now+320000));
     CHECK(v.radius==2000 && !v.globeActive && !v.moving && v.worldFade()==0);
     v.manual.zoom(200);v.advance(now+330000);CHECK(v.radius==1);
@@ -3685,8 +3789,11 @@ static int testLocks(){
     CHECK(!c.toggleLock(Aircraft,1,2) && !c.toggleLock(Position,1,2));
     CHECK(!c.wideReading(Weather) && c.wideReading(Audio));
     auto path=settingsPath(false)+format(L".locks-test-%lu",GetCurrentProcessId());
+    c.alertsOnly=true;c.topography=c.waterways=false;
     CHECK(saveConfig(path,c));
-    Config restored;CHECK(loadConfig(path,restored) && restored.locks==c.locks);
+    Config restored;CHECK(loadConfig(path,restored) && restored.locks==c.locks && restored.alertsOnly);
+    CHECK(!restored.topography && !restored.waterways);
+    c.alertsOnly=false;c.topography=c.waterways=true;
     DeleteFileW(path.c_str());
     for(int cols:{1,2,4}){
         Model m;auto& l=m.layout;l.grid=Grid{400,cols,1};l.rng.seed(7);
@@ -3953,6 +4060,7 @@ int main(int argc,char** argv){
     std::cout<<"Skin parsing, map overlays, independent side cells and rendering passed."<<std::endl;
     CHECK(testSaverSetup()==0);
     CHECK(testMapTracks()==0);
+    CHECK(testMapAlerts()==0);
     CHECK(testFullMap()==0);
     std::cout<<"Full map sampling, solo tours, demand, budget, interpolation, trails and strip layout passed."<<std::endl;
     CHECK(testSaver()==0);

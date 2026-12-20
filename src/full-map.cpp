@@ -12,6 +12,107 @@
 #include <cstring>
 
 namespace hud {
+bool StreetRaster::overlaps(const Place& place,double miles)const{
+    // Keep local detail through small camera changes, never across a search
+    // jump to an unrelated region. Compare with the original tile center.
+    return center.valid() && radius>0 && distanceMiles(center.lat,center.lon,place.lat,place.lon)
+        < radius*std::hypot(double(width)/(height-2*padY),1.)+miles;
+}
+
+// With a fixed center the map projection scales uniformly about the plot
+// center. Take pixel centers into account, including on ultrawide displays.
+unsigned char StreetRaster::preview(double x,double y,int w,int h,double miles) const{
+    const double step=(height-2*padY)*miles/(h*radius);
+    const double sx=(x+.5-w*.5)*step+(width-1)*.5;
+    const double sy=(y+.5-h*.5)*step+(height-1)*.5;
+    if(sx<-.5 || sx>=width-.5 || sy<-.5 || sy>=height-.5)return 0;
+    int x0=std::max(0,int(sx)),y0=std::max(0,int(sy));
+    int x1=std::min(x0+1,width-1),y1=std::min(y0+1,height-1);
+    const auto* a=ink.data()+size_t(y0)*width;
+    const auto* b=ink.data()+size_t(y1)*width;
+    if(!(a[x0]|a[x1]|b[x0]|b[x1]))return 0;
+    // Bit 7 distinguishes water from land. Interpolate the coverage of
+    // each separately so a river edge never becomes a bright road.
+    const double fx=std::max(0.,sx-x0),fy=std::max(0.,sy-y0);
+    double land=0,water=0;
+    auto add=[&](unsigned char v,double weight){
+        (v&128?water:land)+=weight*(v&127);
+    };
+    add(a[x0],(1-fx)*(1-fy));add(a[x1],fx*(1-fy));
+    add(b[x0],(1-fx)*fy);add(b[x1],fx*fy);
+    int value=int(std::max(land,water)+.5);
+    return static_cast<unsigned char>(value && water>land?128+value:value);
+}
+
+// Project a sparse mesh only while waiting for tiles at a new center.
+// Extend it into the margin the user can expose with a second short drag.
+static constexpr int meshCells=32,meshMargin=8,meshSide=meshCells+2*meshMargin+1;
+void RasterView::bind(std::shared_ptr<const StreetRaster> raster,const Place& place,int width,int height,double miles){
+    if(source==raster && w==width && h==height && miles==radius &&
+       center.lat==place.lat && center.lon==place.lon)return;
+    source=std::move(raster);grid.reset();
+    w=width;h=height;radius=miles;center=place;
+    if(!source || (source->center.lat==center.lat && source->center.lon==center.lon))return;
+    auto mesh=std::make_shared<vector<Point>>(meshSide*meshSide);
+    double scale=h/(2*radius);
+    for(int j=0;j<meshSide;j++)for(int i=0;i<meshSide;i++){
+        double x=(i-meshSide/2)*double(w)/meshCells;
+        double y=(j-meshSide/2)*double(h)/meshCells;
+        auto [lat,lon]=coordinatesAtOffset(center,x/scale,-y/scale);
+        double d=distanceMiles(source->center.lat,source->center.lon,lat,lon)*scale;
+        double a=bearingTo(source->center,lat,lon)*deg;
+        (*mesh)[j*meshSide+i]={float(d*std::sin(a)-x),float(-d*std::cos(a)-y)};
+    }
+    grid=std::move(mesh);
+}
+unsigned char RasterView::sample(double x,double y)const{
+    if(grid){
+        double u=(x+.5)*meshCells/w+meshMargin,v=(y+.5)*meshCells/h+meshMargin;
+        if(u<0 || v<0 || u>=meshSide-1 || v>=meshSide-1)return 0;
+        auto p=grid->data()+int(v)*meshSide+int(u);
+        double fx=u-int(u),fy=v-int(v);
+        auto blend=[&](double a,double b,double c,double d){
+            return (a+(b-a)*fx)*(1-fy)+(c+(d-c)*fx)*fy;
+        };
+        x+=blend(p->x,p[1].x,p[meshSide].x,p[meshSide+1].x);
+        y+=blend(p->y,p[1].y,p[meshSide].y,p[meshSide+1].y);
+    }
+    return source->preview(x,y,w,h,radius);
+}
+unsigned char RasterView::at(int x,int y)const{
+    if(grid || radius!=source->radius)return sample(x,y);
+    auto& s=*source;
+    int dw=s.width-2*s.padX,dh=s.height-2*s.padY;
+    int a=s.padX+(w==dw?x:x*dw/w),b=s.padY+(h==dh?y:y*dh/h);
+    return s.ink[size_t(b)*s.width+a];
+}
+unsigned RasterView::shoreColor(unsigned rgb,unsigned char value)const{
+    // Outside the detailed patch keep the offline atlas. The low seven
+    // bits hold shoreline coverage, the high bit identifies the sea.
+    if(!value)return rgb;
+    unsigned base=rgb&0xffffff;
+    bool ocean=value&128;
+    if(ocean && (base&255)<=31 && ((base>>8)&255)<24)rgb=0x051e2e;
+    if(!ocean && base==0x051e2e)rgb=0x050c12;
+    int edge=(value&127)-1;
+    return edge>0?mixRgb(rgb,0x68c7e9,edge*3/2):rgb;
+}
+unsigned RasterView::tint(unsigned rgb,unsigned char value)const{
+    // Only tint bare terrain. Keep the stronger coastline and route colors.
+    unsigned base=rgb&0xffffff;
+    if((value&128) && base==0x051e2e)return mixRgb(base,0x357692,value&127);
+    if(value && !(value&128) && (base&255)<=27 && ((base>>8)&255)<21)return mixRgb(base,0x729581,value);
+    return rgb;
+}
+unsigned RasterView::streetColor(unsigned rgb,unsigned char value)const{
+    if(value&128)return mixRgb(rgb,0x428fbd,(value&127)*2);
+    // Waterways share the image but retain their own contrast.
+    double fade=std::clamp((26.-radius)/22.,0.,1.);
+    // Give major routes a little more contrast at regional scales.
+    const double strength=.64+1.36*fade+std::max(0,int(value)-54)*.045*(1-fade);
+    return mixRgb(rgb,0xb3a083,unsigned(std::min(255.,value*strength)));
+}
+
 namespace {
 constexpr double earthRadius=3958.76;
 constexpr double worldEdge=earthRadius*180*deg; // antipode on the equidistant atlas
@@ -182,7 +283,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
                 t.east=t.item.miles*std::sin(t.item.bearing*deg);
                 t.north=t.item.miles*std::cos(t.item.bearing*deg);
                 // Polygon vertices belong to the old projection.
-                t.item.restriction.reset();t.item.park.reset();
+                t.item.restriction.reset();t.item.park.reset();t.item.weatherArea.reset();
             }
             for(auto& t:targets)if(!t.trail.empty()){
                 for(auto& fix:t.trail)move(fix);
@@ -211,13 +312,20 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     auto expired=[&](Tick time){
         return windowed && time && time+(forSearch?searchLifetime:c.reportAge())<utc;
     };
-    if(c.on(Radar) && model.layers.cloudsAt+7200>utc && !expired(model.layers.cloudsAt))
+    if(!c.alertsOnly && c.on(Radar) && model.layers.cloudsAt+7200>utc && !expired(model.layers.cloudsAt))
         clouds=model.layers.clouds;
     if(c.on(Wildfires) && model.layers.firesAt+3600>utc && !expired(model.layers.firesAt))
         boundaries=model.layers.fires;
     if(!config.place.valid()){cables.clear();routes.clear();return;}
+    bool cleared=false;
     auto add=[&](Metric id,Contact point,double heading=-1.,std::optional<Satellite::Offset> ahead={}){
         if(datedReport(id) && expired(point.utc))return;
+        if(c.alertsOnly && !alertObject(id,point,utc)){
+            // A newer normal report supersedes a previously pinned emergency.
+            if(windowed && manual.selected.type==id && trackedVehicle(id) &&
+               (point.trackId?manual.selected.track==point.trackId:manual.selected.name==point.name))cleared=true;
+            return;
+        }
         if(!std::isfinite(point.miles) || !std::isfinite(point.bearing) ||
            point.miles<0 || point.miles>12438 || point.name.empty())return;
         double angle=point.bearing*deg;
@@ -265,6 +373,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             if(windowed){
                 if(flight.address && flight.address<=0xffffff)p.more(L"ICAO",format(L"%06X",flight.address));
                 p.more(L"Registration",flight.registration);p.more(L"Type code",flight.typeCode);
+                p.more(L"Emergency",flight.emergency);
                 p.more(L"Squawk",flight.squawk);p.more(L"Emitter class",flight.category);
                 if(flight.airspeed)p.more(L"True airspeed",std::to_wstring(*flight.airspeed),L"KT");
                 if(flight.selectedAltitude)p.more(L"Selected altitude",std::to_wstring(*flight.selectedAltitude),L"FT");
@@ -306,7 +415,7 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         }
     }
     const auto& sky=model.satellites.sky;
-    if((!c.on(CrewStations) && !c.on(Orbitals)) || !sky.crew || !sky.computed || utc<sky.computed || utc-sky.computed>3600){
+    if(c.alertsOnly || (!c.on(CrewStations) && !c.on(Orbitals)) || !sky.crew || !sky.computed || utc<sky.computed || utc-sky.computed>3600){
         stations.clear();passesAt=0;
     }else{
         bool paths=c.on(Orbitals);
@@ -360,6 +469,17 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
             jupiter.push_back({Juno,std::move(p),0,0,-1});
             continue;
         }
+        if(id==Alerts){
+            // The point endpoint answers "what affects this place?". Never
+            // label the queried point as a storm's observed position.
+            for(auto* list:{&data.points,&data.mapExtras})for(auto p:*list)if(p.utc>utc && !p.name.empty()){
+                atLocation(p,c.place,p.lat,p.lon);
+                add(id,std::move(p));
+            }
+            continue;
+        }
+        if(c.alertsOnly && (id==Radar || id==Cables ||
+            (id==PollutionMap && (!data.airField || data.airField->values[data.airField->peak]<151))))continue;
         if((id==Radar || id==PollutionMap) && expired(data.stamp))continue;
         if(id==PollutionMap){pollution=data.airField;pollutionAt=data.stamp;continue;}
         if(id==Radar && !data.frames.empty() && data.frames.back().size()==256*256){
@@ -405,8 +525,9 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     if(c.launches){
         std::set<wstring> sites;
         for(auto& launch:model.mapLaunches){
-            if(launch.utc<utc || !sites.insert(launch.site).second)continue;
+            if(launch.utc<utc || (c.alertsOnly && !launch.imminent(utc)) || !sites.insert(launch.site).second)continue;
             Contact p;p.name=launch.site;p.subtitle=launch.provider;
+            if(launch.imminent(utc))p.cautionUntil=launch.utc;
             atLocation(p,c.place,launch.lat,launch.lon);
             p.more(L"Status",launch.status);p.more(L"Precision",launch.precision);
             p.fields={{L"LAUNCH",L"",L"",launch.utc,true},{L"VEHICLE",launch.vehicle,L""},{L"MISSION",launch.mission,L""}};
@@ -436,6 +557,10 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
         pin->east=pin->item.miles*std::sin(pin->item.bearing*deg);
         pin->north=pin->item.miles*std::cos(pin->item.bearing*deg);
     }
+    // A pinned item normally survives brief gaps between snapshots. Never
+    // resurrect a cleared warning or a service that has stopped matching.
+    if(pin && (cleared || pin->type==Alerts || (c.alertsOnly &&
+       (!trackedVehicle(pin->type) || !alertObject(pin->type,pin->item,utc)))))pin.reset();
     if(pin && pin->item.utc){
         auto time=pin->item.utc;
         if((pin->type==Aprs && time+900<=utc) ||
@@ -452,6 +577,11 @@ void FullMapView::collect(const Model& model,const Config& c,Tick stamp,Tick now
     if(windowed){
         std::array<int,ReadingEnd> retained{};
         int limit=std::clamp(c.windowDensity,10,maxDensity);
+        // On a wide or tall display an offscreen report can be nearer
+        // than a visible one. Fill each layer from the viewport first.
+        std::stable_partition(targets.begin(),targets.end(),[&](const Target& t){
+            return std::abs(t.north)<=manual.miles && std::abs(t.east)*mapHeight<=manual.miles*mapWidth;
+        });
         // A busy harbor can fill every slot before we reach a liner
         // offshore. Reserve at most one eighth, only for liners on screen.
         auto linerInView=[&](const Target& t){
@@ -529,7 +659,7 @@ void FullMapView::resize(int w,int h,int stripCount,int cell,bool multipleRows){
         // Keep labels compact on large monitors and respect Windows DPI.
         unit=std::clamp(std::min(h/680.f,w/1210.f),.82f,1.06f*manual.dpi);
         sideWidth=210*manual.dpi/unit;sideGap=17;
-        left=top=std::max(3,int(5*unit));
+        left=0;top=std::max(3,int(5*unit));
         mapWidth=std::max(8,int((width-2*left-(sideWidth+sideGap)*unit)/2)*2);
         mapHeight=std::max(8,(height-2*top)/2*2);
         header.assign(size_t(width)*top,0x181818);
@@ -1098,7 +1228,7 @@ Color tint(Metric id,Color hot){
     case Parks:return Color(140,226,156);
     case Satellites:case CrewStations:case LaunchBar:return Color(251,211,123);
     case Fires:case Wildfires:return Color(255,51,47);
-    case Lightning:case Volcano:case Quakes:case FlightRestrictions:return Color(255,111,85);
+    case Alerts:case Lightning:case Volcano:case Quakes:case FlightRestrictions:return Color(255,111,85);
     case Aprs:case Repeater:case Broadcast:case RadioWx:case Towers:return Color(172,160,255);
     default:return hot;
     }
@@ -1262,6 +1392,14 @@ struct Plot {
                 }
             }
         }
+        for(const auto& t:view.targets)if(auto shape=t.item.weatherArea){
+            Pen edge(layer(t.type,Color(255,126,74),194),u);
+            for(const auto& outline:shape->outlines){
+                vector<PointF> poly;
+                for(const auto& pt:outline)poly.push_back({cx+pt.east*scale,cy-pt.north*scale});
+                if(poly.size()>=3)g.DrawPolygon(&edge,poly.data(),int(poly.size()));
+            }
+        }
         for(auto& t:view.targets)if(auto area=t.item.restriction){
             for(auto& outline:area->outlines){
                 vector<PointF> poly;
@@ -1319,6 +1457,10 @@ struct Plot {
         case Volcano:{
             PointF peak[]={{-6,5},{-2,-2},{2,-2},{6,5}};
             g.DrawPolygon(&pen,peak,4);g.FillEllipse(&brush,-1,-6,2,2);break;
+        }
+        case Alerts:{
+            PointF triangle[]={{0,-7},{7,6},{-7,6}};
+            g.DrawPolygon(&pen,triangle,3);g.DrawLine(&pen,0,-2,0,1);g.FillEllipse(&brush,-1,3,2,2);break;
         }
         case Quakes:
             g.DrawEllipse(&pen,-5,-5,10,10);g.FillEllipse(&brush,-2,-2,4,4);break;
@@ -1666,6 +1808,18 @@ struct Plot {
                         cityLabel(cx+float(miles*sin(bearing))*scale,cy-float(miles*cos(bearing))*scale,location);
                     }
                 }
+                // Reserve a few quiet labels for islands and landforms before
+                // dense city names use up the space along the coast.
+                int places=0;
+                for(auto& feature:view.base.physical){
+                    if(places>=std::clamp(cap/16,2,7))break;
+                    if(upper(feature.name)==location)continue;
+                    if(feature.rank<100 && view.radius>50)continue;
+                    if(feature.rank<155 && view.radius>220)continue;
+                    if(feature.rank<200 && view.radius>650)continue;
+                    float x=cx+feature.x*zoom,y=cy+feature.y*zoom;
+                    if(tag(x,y,upper(feature.name),scope?Color(144,147,211):Color(116,164,179),0))++places;
+                }
                 for(auto& city:view.base.cities){
                     if(cities>=std::max(6,cap/5))break;
                     auto caption=upper(city.name);
@@ -1792,9 +1946,11 @@ struct Plot {
         }))addCredit(shipCredit(ShipSource::Aishub));
         if(auto* active=view.current();active && active->type==Marine && active->item.shipSource!=ShipSource::Aishub)
             addCredit(shipCredit(active->item.shipSource));
-        if(c.on(Parks) && std::any_of(view.targets.begin(),view.targets.end(),[](const auto& t){return t.type==Parks;}))
+        if((view.windowed && view.manual.streets && (c.on(Road) || c.waterways)) ||
+           (c.on(Parks) && std::any_of(view.targets.begin(),view.targets.end(),[](const auto& t){return t.type==Parks;})))
             addCredit(L"OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors");
         if(c.on(Rail) && finnishRail(c.place))addCredit(L"Fintraffic / digitraffic.fi · CC BY 4.0");
+        if(view.windowed && view.manual.contours)addCredit(L"Mapzen Terrain");
         if(view.cloudOpacity()>0)addCredit(L"Open-Meteo");
         if(!view.radar.empty() && view.radarRange>0)addCredit(L"RainViewer");
         if(!view.cables.empty())addCredit(L"TeleGeography");
@@ -1807,7 +1963,26 @@ struct Plot {
             }
             g.Restore(state);return;
         }
-        if(!attribution.empty()){
+        if(view.windowed && !attribution.empty()){
+            // Keep every provider visible alongside the scale and coordinates.
+            // A narrow plot gets a separate row just above the two legends.
+            const bool narrow=w<650;
+            float span=std::max(1.f,w-(narrow?12.f:370.f));
+            float center=narrow?w*.5f:w*.5f-23;
+            float bottom=h-(narrow?31.f:1.f);
+            auto& face=fonts.try_emplace(std::make_pair(false,10.2f),
+                L"Segoe UI",10.2f,FontStyleRegular,UnitPixel).first->second;
+            StringFormat fmt;
+            fmt.SetAlignment(StringAlignmentCenter);
+            fmt.SetLineAlignment(StringAlignmentCenter);
+            RectF measured;
+            g.MeasureString(attribution.c_str(),-1,&face,RectF(0,0,span,h),&fmt,&measured);
+            float rows=std::ceil(measured.Height)+4;
+            float back=std::min(span+6,std::ceil(measured.Width)+12);
+            box(center-back*.5f,bottom-rows,back,rows,Color(200,1,10,16));
+            SolidBrush text(ice);
+            g.DrawString(attribution.c_str(),-1,&face,RectF(center-span*.5f,bottom-rows,span,rows),&fmt,&text);
+        }else if(!attribution.empty()){
             float span=std::min(w-385,12+float(attribution.size())*5.5f);
             if(span>0){
                 float x=(w-span)*.5f-24;
@@ -1985,7 +2160,7 @@ struct Plot {
         const auto& place=c.place;
         auto name=active?active->item.name:place.name;
         if(id==Planets)name=c.tr(name);
-        auto description=active?active->item.description(c):wstring(c.tr(L"No reports"));
+        auto description=active?active->item.description(c):wstring(c.tr(c.alertsOnly?L"No matching alerts":L"No reports"));
         if(air){
             Instrument local;local.aqi=view.pollution->values[AirField::count/2];
             description=c.tr(local.airCategory());
@@ -2137,13 +2312,17 @@ void FullMapView::prepareVicinity(MapPicks& picks){
     picks.neighbors.clear();
     picks.lat=config.place.lat;picks.lon=config.place.lon;
     picks.miles=radius;picks.unit=unit;
+    picks.streets=streetView;picks.contours=contourView;picks.shore=shoreView;
     int range=int(std::ceil(3*radius));
     double res=std::min(1.25,std::sqrt(1800000./(mapWidth*double(mapHeight))));
     int w=std::max(8,int(mapWidth*res)&~1),h=std::max(8,int(mapHeight*res)&~1);
+    // Use the same atlas switches outside the plot as inside. Otherwise a
+    // drag reveals both the offline highway and the new street in its margin.
+    const auto networks=base.transport;
     if(!vicinity || vicinity->width!=w || vicinity->height!=h ||
-       vicinity->lat!=picks.lat || vicinity->lon!=picks.lon || vicinity->range!=range || vicinity->transport!=MapLayer::layers(config)){
+       vicinity->lat!=picks.lat || vicinity->lon!=picks.lon || vicinity->range!=range || vicinity->transport!=networks){
         auto layer=std::make_shared<MapLayer>();
-        if(layer->prepare(config.place,range,320,false,0,{},w,h,false,false,false,MapLayer::layers(config)))vicinity=std::move(layer);
+        if(layer->prepare(config.place,range,320,false,0,{},w,h,false,false,false,networks))vicinity=std::move(layer);
         else vicinity.reset();
     }
     picks.vicinity=vicinity;
@@ -2227,6 +2406,8 @@ static void terrainRows(const FullMapView& v,vector<uint32_t>& dst,int first,int
                 auto t=(sx>>8)&255;
                 row[x]=mixRgb(mixRgb(p[0],p[1],t),mixRgb(p[b.width],p[b.width+1],t),sy&255);
             }
+            if(v.windowed && v.shoreView.source)row[x]=v.shoreView.shoreColor(row[x],v.shoreView.at(x,y));
+            if(v.windowed && v.contourView.source)row[x]=v.contourView.tint(row[x],v.contourView.at(x,y));
             if(glass)row[x]=mixRgb(row[x],sky,111);
         }
     }
@@ -2364,7 +2545,13 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     auto air=(windowed?manual.layer:featured)==PollutionMap && !moving?pollution:nullptr;
     int range=air?int(std::ceil(radius)):scale(step);
     const bool wire=config.selectedSkin().terminal,pixelMap=config.selectedSkin().scope;
-    const unsigned networks=MapLayer::layers(config);
+    unsigned networks=MapLayer::layers(config);
+    if(windowed && shoreView.source)networks|=MapLayer::FineShore;
+    // Once local streets cover the plot, avoid drawing the older, displaced
+    // highway a second time along it.
+    if(windowed && manual.streets && config.on(Road) && (radius<=10 || shoreView.source) &&
+       radius<=manual.streets->radius*1.25 && manual.streets->radius<=26)
+        networks=(networks&~MapLayer::Highways)|MapLayer::HideRoads;
     auto matches=[&](const MapLayer& b){
         return b.width==mapWidth && b.height==mapHeight && b.lat==config.place.lat &&
                b.lon==config.place.lon && b.range==range && b.airField==air && b.outlines==wire && b.scope==pixelMap && b.transport==networks && b.palette==config.skin;
@@ -2446,8 +2633,19 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
     if(featured!=Planets && featured!=Juno)prepareSpace();
     if(!isScene(featured)){
         prepareRoutes();
+        if(windowed){
+            // Only a complete set of matching Waterways tiles may replace
+            // the atlas. Partial first loads keep the offline shoreline.
+            auto shore=config.waterways && manual.streets && radius<=25 &&
+                radius<=manual.streets->radius*1.25?manual.streets->shore:nullptr;
+            shoreView.bind(shore,config.place,mapWidth,mapHeight,radius);
+        }
         prepareTerrain(false);
-        if(windowed && picks)prepareVicinity(*picks);
+        if(windowed){
+            contourView.bind(manual.contours,config.place,mapWidth,mapHeight,radius);
+            streetView.bind(manual.streets,config.place,mapWidth,mapHeight,radius);
+            if(picks)prepareVicinity(*picks);
+        }
     }
     pixels.resize(size_t(width)*height);
     std::copy(header.begin(),header.end(),pixels.begin());
@@ -2460,6 +2658,13 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
             std::copy_n(image.pixels.data()+j*image.width,image.width,pixels.data()+(y+j)*width+x);
     }else if(!isScene(featured)){
         terrain(*this,pixels);
+        if(windowed && manual.streets && (config.on(Road) || config.waterways)){
+            for(int j=0;j<mapHeight;++j){
+                auto* dst=pixels.data()+size_t(j+top)*width+left;
+                for(int i=0;i<mapWidth;++i)
+                    if(auto alpha=streetView.at(i,j))dst[i]=streetView.streetColor(dst[i],alpha);
+            }
+        }
         if(moving)zoomRoutes(*this,pixels);
     }
     {
@@ -2471,17 +2676,7 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
         g.TranslateTransform(float(left),float(top));
         Plot(g,*this,picks).draw(now,pixels.data());
     }
-    if(windowed){
-        // A single physical pixel on all four sides, without antialiasing.
-        constexpr uint32_t edge=0xff4a4a4c;
-        auto* first=pixels.data()+size_t(top)*width+left;
-        std::fill_n(first,mapWidth,edge);
-        std::fill_n(first+size_t(mapHeight-1)*width,mapWidth,edge);
-        for(int y=1;y<mapHeight-1;++y){
-            auto* row=first+size_t(y)*width;
-            row[0]=row[mapWidth-1]=edge;
-        }
-    }
+    if(windowed)outlinePlot(pixels.data()+size_t(top)*width+left,width,mapWidth,mapHeight,int(8*manual.dpi+.5f));
     const bool terminal=config.selectedSkin().terminal;
     if(terminal)phosphor(pixels.data()+header.size(),size_t(width)*mapHeight,config.color,bg,true);
     // GDI+ serializes some work across graphics contexts. Launch the next

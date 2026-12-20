@@ -109,7 +109,7 @@ struct App {
     bool discardAddress=false;
     std::future<AircraftFeed> aircraftTask;
     Place aircraftRequest;
-    bool regionalRequest=false,mapAirEnabled=false;
+    bool regionalRequest=false,mapAirEnabled=false,mapAirCheck=false;
     wstring flightLedger;
     Tick nextFlightRequest=0;
     std::future<MarineFeed> marineTask;
@@ -419,7 +419,7 @@ struct App {
             auto waiting=board.waitingOnMap(view);
             auto& air=model.air;
             auto& sea=model.marine;
-            if(view.on(Aircraft) && (!air.matches(view.place) || !air.feed.ok || now<air.blockedUntil ||
+            if(view.on(Aircraft) && (mapAirCheck || !air.matches(view.place) || !air.feed.ok || now<air.blockedUntil ||
                (now<nextFlightRequest && now>=air.refreshAt)))waiting.set(Aircraft);
             if(view.on(Marine) && (sea.center.lat!=view.place.lat || sea.center.lon!=view.place.lon ||
                marineCoverage<marineRadius(view.place,view.windowRadius) || !sea.feed.ok || now<sea.blockedUntil))waiting.set(Marine);
@@ -436,7 +436,7 @@ struct App {
             if(board.nextBoundaries && model.instruments.count(Wildfires) && board.nextBoundaries>utc)
                 times[Wildfires]=std::min(times[Wildfires],board.nextBoundaries);
             Tick flight=air.refreshAt;
-            if(!air.matches(view.place) && !flightLedger.empty() && flight>=FlightGrid::interval)
+            if((mapAirCheck || !air.matches(view.place)) && !flightLedger.empty() && flight>=FlightGrid::interval)
                 flight=flight-FlightGrid::interval+60000;
             else if(flight>=FlightGrid::interval && !flightLedger.empty() && air.feed.ok &&
                     monitor.map.image.mapType==Aircraft && (!air.feed.planes.empty() || !air.feed.mapPlanes.empty()))
@@ -561,7 +561,9 @@ struct App {
                    air.feed.mapPlanes.size()<FlightGrid::limit && !flightLedger.empty() &&
                    now>=air.blockedUntil && now+FlightGrid::interval>=air.refreshAt+FlightGrid::burst;
         const bool manualAir=active.browsingMap && visible;
-        bool changedArea=manualAir && (!air.matches(center) || !mapAirEnabled) &&
+        if(!manualAir)mapAirCheck=false;
+        else if(!mapAirEnabled && !aircraftTask.valid())mapAirCheck=true;
+        bool changedArea=manualAir && (!air.matches(center) || mapAirCheck) &&
                          !flightLedger.empty() && now>=air.blockedUntil &&
                          now+FlightGrid::interval>=air.refreshAt+60000;
         mapAirEnabled=manualAir;
@@ -571,6 +573,7 @@ struct App {
             if(!wait){
                 // Keep the last complete feed at its original coordinates
                 // until its replacement is ready. The map reprojects it.
+                mapAirCheck=false;
                 aircraftRequest=center;
                 regionalRequest=active.browsingMap || (full && air.feed.mapPlanes.size()<=FlightGrid::contextLimit);
                 aircraftTask=std::async(std::launch::async,fetchMapAircraft,aircraftRequest,regionalRequest,
@@ -869,7 +872,7 @@ struct App {
         else if(cmd==Notice){
             auto module=GetModuleHandleW(nullptr);
             auto res=FindResourceW(module,MAKEINTRESOURCEW(2),RT_RCDATA);
-            wstring credits=L"NORAD@home   /   1.26.0   /   ZIPFX\n";
+            wstring credits=L"NORAD@home   /   1.27.0   /   ZIPFX\n";
             credits+=L"Independent project. No affiliation with or endorsement by NORAD.\n";
             credits+=L"github.com/ChrisToumanian/norad-at-home\n\n";
             credits+=config.tr(L"Weather by Open-Meteo.com");
@@ -889,6 +892,7 @@ struct App {
             credits+=L"TeleGeography  ·  submarinecablemap.com  ·  IODA  ·  CAISO\n";
             credits+=L"FAA TFR  ·  tfr.faa.gov  ·  APRS World  ·  aprs.world  ·  Wikidata CC0\n";
             credits+=L"OpenFreeMap  ·  © OpenMapTiles  ·  © OpenStreetMap contributors  ·  openstreetmap.org/copyright\n";
+            credits+=L"Terrain  ·  Mapzen  ·  SRTM, GMTED, NED and ETOPO1  ·  registry.opendata.aws/terrain-tiles/\n";
             credits+=L"Sea routes  ·  Eurostat / ORNL  ·  EUPL 1.2  ·  github.com/eurostat/searoute\n";
             credits+=L"Additional sources and licenses in INSTRUMENTS.md\n";
             credits+=L"Open Waters AIS  ·  openwaters.io/ais/  ·  Data: AISHub contributors  ·  www.aishub.net\n";
@@ -1032,14 +1036,21 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(a.readingWindow())a.update();
             else if(a.mapping())a.draw();
             break;
-        case TogglePriority:case ToggleSounds:case ToggleAll:
+        case ToggleTopography:case ToggleWaterways:
+            if(wp==ToggleTopography)a.config.topography=!a.config.topography;
+            else a.config.waterways=!a.config.waterways;
+            a.change();
+            break;
+        case ToggleAlerts:case TogglePriority:case ToggleSounds:case ToggleAll:
         case ChangeReading:case ChangeMode:case ToggleGroup:
-            if(wp==TogglePriority)a.config.priority=!a.config.priority;
+            if(wp==ToggleAlerts)a.config.alertsOnly=!a.config.alertsOnly;
+            else if(wp==TogglePriority)a.config.priority=!a.config.priority;
             else if(wp==ToggleSounds){
                 a.config.tones=!a.config.tones;
                 if(a.config.tones)sound(0);
             }else if(wp==ToggleAll){
                 a.config.setAllReadings(!a.config.anyReading());
+                if(!a.readingWindow())a.config.topography=a.config.waterways=a.config.anyReading();
                 a.monitor.focus=Count;a.monitor.manual.setSelection();
             }else if(wp==ToggleGroup && lp>AllMode && lp<ModeCount){
                 a.monitor.toggleGroup(a.config,Mode(lp));
