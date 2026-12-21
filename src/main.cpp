@@ -1,6 +1,7 @@
 #include "instruments.hpp"
 #include "updater.hpp"
 #include "desktop.hpp"
+#include "desktop-links.hpp"
 #include "screensaver.hpp"
 #include "map-window.hpp"
 #include "windows-saver.hpp"
@@ -89,6 +90,7 @@ struct App {
     wstring packetHeader,wantedCall,loadingCall;
     Worker worker;
     Surface screen;
+    DesktopCitation citation;
     ScreenSaver saver;
     WidgetMap widget;
     MapWindow monitor;
@@ -165,6 +167,7 @@ struct App {
     void place(){
         if(mode!=SaverCommand::Tray || placing || saver.window)return;
         placing=true;
+        citation.watch(hud,false);
         cancelReveal();
         if(!hud){
             hud=createDesktopOverlay();
@@ -207,8 +210,15 @@ struct App {
         POINT position{dest.left,dest.top};
         BLENDFUNCTION alpha{AC_SRC_OVER,0,BYTE(config.brightness*255/100),AC_SRC_ALPHA};
         auto& lights=screen.motion;
+        citation.watch(hud,!map && !screen.readingLinks.empty());
+        if(!citation.link.source.url.empty()){
+            const auto& r=citation.link.bounds;
+            if(!citation.matches(screen.linkAt({r.left,r.top})))citation.clear();
+        }
         if(!lights.tracks.empty())lights.paint(screen.pixels,size.cx,size.cy,GetTickCount64());
+        citation.swapOutline(screen);
         BOOL shown=UpdateLayeredWindow(hud,nullptr,&position,&size,screen.dc,&start,0,&alpha,ULW_ALPHA);
+        citation.swapOutline(screen);
         if(!lights.tracks.empty())lights.restore(screen.pixels,size.cx);
         if(!shown){
             RemovePropW(hud,frameProperty);
@@ -315,6 +325,7 @@ struct App {
         scrolling=scroll;
         cancelReveal();
         if(saver.window || widget.showing || mapping()){
+            citation.watch(hud,false);
             auto view=activeView();
             model.mapLaunches.clear();
             if(view.fullMap && view.launches && !tracker.stale(GetTickCount64())){
@@ -707,6 +718,7 @@ struct App {
         if(!monitor.open(host,config,workArea))return false;
         if(opening)beforeMapHidden=hidden;
         hidden=false;
+        citation.watch(hud,false);
         if(hud)ShowWindow(hud,SW_HIDE);
         widget.reset();
         KillTimer(host,Marquee);
@@ -870,8 +882,8 @@ struct App {
         }
         // Snapshot the reports. The highlight and live feed can both change
         // while the user is choosing a callsign in TrackPopupMenu.
-        // The transparent desktop cannot accept clicks. Keep source
-        // links accessible in the tray, including list-only stories.
+        // Keep all publishers in the tray, including list-only stories and
+        // articles that are not currently on a card.
         vector<wstring> articles;
         auto menuText=[](const wstring& s){
             wstring name;
@@ -930,7 +942,7 @@ struct App {
         else if(cmd==Notice){
             auto module=GetModuleHandleW(nullptr);
             auto res=FindResourceW(module,MAKEINTRESOURCEW(2),RT_RCDATA);
-            wstring credits=L"NORAD@home   /   1.29.1   /   ZIPFX\n";
+            wstring credits=L"NORAD@home   /   1.30.0   /   ZIPFX\n";
             credits+=L"Independent project. No affiliation with or endorsement by NORAD.\n";
             credits+=L"github.com/ChrisToumanian/norad-at-home\n\n";
             credits+=L"FairGazette · GDACS · NASA EONET · Caltrans · DriveBC · IMF PortWatch · World Bank\n";
@@ -963,7 +975,7 @@ struct App {
             MessageBoxW(settings.window,credits.c_str(),config.tr(L"About NORAD@home"),MB_OK);
         }else if(cmd==Hide){
             if(hidden)showHud();
-            else {hidden=true;widget.reset();KillTimer(host,Marquee);cancelReveal();if(hud)ShowWindow(hud,SW_HIDE);}
+            else {hidden=true;citation.watch(hud,false);widget.reset();KillTimer(host,Marquee);cancelReveal();if(hud)ShowWindow(hud,SW_HIDE);}
         }else if(cmd==Hold){
             model.layout.held=!model.layout.held;
             model.layout.settle(GetTickCount64());draw();
@@ -987,8 +999,16 @@ static LRESULT CALLBACK hudProc(HWND w,UINT m,WPARAM wp,LPARAM lp){
     }
     case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
     case WM_NCHITTEST:return HTTRANSPARENT;
+    case WM_TIMER:
+        if(wp==1 && app->citation.watching && !app->hidden && !app->monitor.window &&
+           !app->saver.window && !app->widget.showing){
+            bool settled=!app->transition && app->pendingParts.empty() && !app->rollingRows;
+            if(app->citation.poll(w,app->screen,settled))app->present();
+        }
+        return 0;
     case WM_CLOSE:PostMessageW(host,WM_CLOSE,0,0);return 0;
     case WM_NCDESTROY:
+        app->citation.watch(w,false);
         RemovePropW(w,frameProperty);
         if(app->hud==w)app->hud=nullptr;
         break;
@@ -1074,6 +1094,17 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         switch(wp){
         case MapQuit:DestroyWindow(hwnd);break;
         case CloseMap:a.closeMap();break;
+        case MapWidget:
+            if(a.config.windowed){
+                a.config.windowed=false;
+                a.change();
+                if(a.settings.window)a.settings.build();
+            }else{
+                // The tray can open a temporary map even from a hidden widget.
+                a.beforeMapHidden=false;
+                a.closeMap();
+            }
+            break;
         case MapSaver:a.startSaver();break;
         case MapSettings:a.settings.open(hwnd,a.config);break;
         case SaveWindow:a.rememberMapSize();break;

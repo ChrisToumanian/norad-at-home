@@ -5,7 +5,7 @@
 
 namespace hud {
 constexpr UINT mapEvent=WM_APP+31;
-enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, ChangeAge, SaveWindow, ToggleGroup, TogglePriority, ToggleSounds, ToggleAll, ToggleAlerts, ToggleTopography, ToggleWaterways };
+enum MapAction { RefreshMap, CloseMap, MapSettings, MapWidget, MapSaver, MapQuit, ChangeReading, ChangeMode, RedrawMap, ChangeDensity, ChangeAge, SaveWindow, ToggleGroup, TogglePriority, ToggleSounds, ToggleAll, ToggleAlerts, ToggleTopography, ToggleWaterways };
 
 // The tray owns the configuration and feeds. This window owns only its
 // navigation, transient focus and the renderer for the current view.
@@ -76,6 +76,8 @@ private:
     void paintMatches(HDC dc,RECT r);
     void searchKey(UINT code);
     std::unique_ptr<Surface> cards;
+    const ReadingLink* readingAt(POINT p) const;
+    wstring linkTarget(int id,POINT p) const;
     struct Row { Mode group; Metric id; int y; int overlay=0; };
     vector<Row> rows;
     std::bitset<ModeCount> expanded;
@@ -140,6 +142,7 @@ private:
     void scroll(int y);
     void scrollReport(int y);
     void dragReport(int y);
+    RECT footerButton(int id) const;
     int hit(POINT pt) const;
     void act(int id);
     void popup(int id);

@@ -72,9 +72,9 @@
         }else if(skin)type(config.tr(channel(id).name),l.left()+inset,243,107,amp()?11:13,aero()||amp()?ink(Skin::Paper):hot,Skin::Title);
         else label(config.tr(channel(id).name),l.left()+3,242,107,12,ice,false,L"Bahnschrift",true);
         wstring value=v.headline+L" "+v.unit,text=v.caption;
-        if(!v.points.empty()){
-            auto& pt=v.points[v.pick(model.viewUtc)];value=pt.name;text=pt.description(config);
-        }
+        const auto* pt=v.points.empty()?nullptr:&v.points[v.pick(model.viewUtc)];
+        if(pt){value=pt->name;text=pt->description(config);}
+        recordLink(id,pt,l.left(),232,l.right()-l.left(),40);
         if(id==Position && !v.offline)value=v.headline;
         if(isScope())type(value,l.left()+6,259,101,15,v.warning && id!=AirQuality?red:hot,Skin::Title);
         else if(skin)type(value,l.left()+inset,amp()?259:262,108,amp()?15:17,v.warning && id!=AirQuality?red:amp()?hot:ink(Skin::Paper),amp()?Skin::Digits:Skin::Body);
@@ -894,6 +894,7 @@
             return;
         }
         if(v.session){eventTerminal(*v.session);return;}
+        recordLink(l.focus,focus<v.points.size()?&v.points[focus]:nullptr,0,0,188+moreX,165+moreY);
         if(newsReading(l.focus)){headlines(v,focus);return;}
         if(v.airField){if(quasar())qField(v);else pollutionPanel(v);return;}
         if(skin && !quasar() && !v.offline){

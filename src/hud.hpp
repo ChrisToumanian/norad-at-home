@@ -1132,8 +1132,19 @@ struct MotionLayer {
     void paint(uint32_t* pixels,int width,int height,Tick now,int wallBrightness=-1);
     void restore(uint32_t* pixels,int width);
 };
+// A snapshot of the report actually drawn. The feed may advance while a
+// user is hovering or holding down the mouse button.
+struct ReadingLink {
+    RECT bounds{};
+    ReportLink source;
+    RECT footer() const;
+    void drawFooter(HDC dc,RECT area,bool hot) const;
+};
 struct FullMapView;
 struct Surface {
+    bool collectLinks=false;
+    vector<ReadingLink> readingLinks;
+    const ReadingLink* linkAt(POINT point) const;
     MotionLayer motion;
     MapLayer airMap,satMap,seaMap;
     std::map<Metric,MapLayer> regionalMaps;

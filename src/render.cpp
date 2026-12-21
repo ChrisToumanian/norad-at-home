@@ -1,4 +1,5 @@
 #include "instruments.hpp"
+#include "reading-sources.hpp"
 #include "screensaver.hpp"
 #include "phosphor.hpp"
 #include <objidl.h>
@@ -13,6 +14,44 @@
 
 namespace hud {
 using namespace Gdiplus;
+RECT ReadingLink::footer() const{
+    RECT r=bounds;
+    // About one line of text plus padding, including on compact strips.
+    r.top=std::max(r.top,r.bottom-std::clamp((r.bottom-r.top)/7,20L,36L));
+    return r;
+}
+void ReadingLink::drawFooter(HDC dc,RECT area,bool hot) const{
+    int saved=SaveDC(dc);
+    int h=area.bottom-area.top,pad=std::max(4,h/3);
+    auto fg=hot?RGB(22,22,22):RGB(249,249,249);
+    SetDCBrushColor(dc,hot?RGB(248,248,248):RGB(34,34,34));
+    FillRect(dc,&area,HBRUSH(GetStockObject(DC_BRUSH)));
+    FrameRect(dc,&area,HBRUSH(GetStockObject(WHITE_BRUSH)));
+    auto face=CreateFontW(-int(h*.52f),0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+                          OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+    SelectObject(dc,face);
+    SetTextColor(dc,fg);SetBkMode(dc,TRANSPARENT);
+    RECT name{area.left+pad,area.top,area.right-h,area.bottom};
+    // Keep the destination readable on narrow cards.
+    auto text=source.title.c_str();
+    SIZE extent{};
+    auto separator=source.title.rfind(L" · ");
+    if(separator!=wstring::npos && GetTextExtentPoint32W(dc,text,int(source.title.size()),&extent)
+       && extent.cx>name.right-name.left)text+=separator+3;
+    DrawTextW(dc,text,-1,&name,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+    // Use a drawn external-link arrow so it works with every skin and locale.
+    int x=area.right-pad-2,y=area.top+pad,span=h-2*pad;
+    SelectObject(dc,GetStockObject(DC_PEN));SetDCPenColor(dc,fg);
+    MoveToEx(dc,x-span,y+span,nullptr);LineTo(dc,x,y);
+    MoveToEx(dc,x-span+1,y,nullptr);LineTo(dc,x,y);LineTo(dc,x,y+span);
+    RestoreDC(dc,saved);
+    DeleteObject(face);
+}
+const ReadingLink* Surface::linkAt(POINT p) const{
+    for(const auto& link:readingLinks)if(PtInRect(&link.bounds,p))return &link;
+    return nullptr;
+}
+
 void MotionLayer::Track::map(float sx,float sy,float dx,float dy){
     auto move=[&](Point& p){p.x=p.x*sx+dx;p.y=p.y*sy+dy;};
     for(auto& p:path)move(p);
@@ -159,7 +198,7 @@ bool Surface::resize(Grid next){
         grid=next;
         return true;
     }
-    motion.clear();titles.clear();
+    motion.clear();titles.clear();readingLinks.clear();
     BITMAPINFO bi{};
     auto& b=bi.bmiHeader;
     b.biSize=sizeof(b);b.biWidth=next.width();b.biHeight=-next.height();b.biPlanes=1;b.biBitCount=32;
@@ -206,6 +245,25 @@ struct Painter {
     bool isScope() const {return skin && skin->scope;}
     bool quasar() const {return skin && skin->quasar;}
     bool amp() const {return skin && skin->amp;}
+    void recordLink(Metric id,const Contact* item,float x,float y,float width,float height){
+        if(!surface.collectLinks)return;
+        auto citation=readingSource(id,model,item);
+        if(!reportUrl(citation.url))return;
+        // Use the exact transform of this panel, including corner flips, DPI
+        // and the independent strip offsets of an expanded widget.
+        PointF pts[]={{x,y},{x+width,y+height}};
+        if(g.TransformPoints(CoordinateSpaceDevice,CoordinateSpaceWorld,pts,2)!=Ok)return;
+        RECT box{LONG(std::round(pts[0].X)),LONG(std::round(pts[0].Y)),
+                 LONG(std::round(pts[1].X)),LONG(std::round(pts[1].Y))};
+        RECT content{0,0,surface.grid.width(),surface.grid.visibleHeight()},clipped{};
+        if(!IntersectRect(&clipped,&content,&box) || clipped.bottom-clipped.top<20 ||
+           clipped.right-clipped.left<40)return;
+        auto domain=citation.url.substr(8,citation.url.find_first_of(L"/?#",8)-8);
+        if(domain.rfind(L"www.",0)==0)domain.erase(0,4);
+        if(citation.title.empty())citation.title=domain;
+        else if(citation.title.find(domain)==wstring::npos) citation.title+=L" · "+domain;
+        surface.readingLinks.push_back({clipped,std::move(citation)});
+    }
     Painter forReading(const Reading& r) const {
         Painter p=*this;
         if(r.lowSpace())p.hot=p.line=red;
@@ -815,6 +873,7 @@ struct Painter {
         if(skin || l.widePlot)g.SetClip(RectF(0,0,188+moreX,165+moreY),CombineModeIntersect);
         frame();
         if(extra(l.focus)){instrument();g.Restore(saved);return;}
+        recordLink(l.focus,nullptr,0,0,188+moreX,165+moreY);
         if(l.focus==SystemInfo){
             systemInfo();g.Restore(saved);return;
         }
@@ -1010,6 +1069,8 @@ struct Painter {
         const auto& adapter=model.sample.adapter;
         auto saved=g.Save();
         if(l.bands)g.TranslateTransform(0,-221);
+        if(config.publicIp && !adapter.publicIp.empty())
+            recordLink(Adapter,nullptr,l.left(),232,l.right()-l.left(),40);
         if(skin){networkBank();g.Restore(saved);return;}
         float left=l.left(),right=l.right(),mid=(left+right)/2;
         for(float y:{231.f,273.f})stroke(left,y,right,y,faded(ice,105),.7f);
@@ -1096,6 +1157,7 @@ struct Painter {
         const auto& launch=model.strip;
         auto saved=g.Save();
         if(l.bands)g.TranslateTransform(0,-221);
+        recordLink(LaunchBar,nullptr,l.left(),232,l.right()-l.left(),40);
         if(skin){launchPanel();g.Restore(saved);return;}
         const auto accent=launch.urgent?red:hot;
         const auto secondary=launch.urgent?red:ice;
@@ -1335,6 +1397,8 @@ void drawFeature(Graphics& g,Surface& atlas,MapLayer& map,const Model& model,con
 void Surface::render(const Model& m,const Config& c,uint32_t* output,bool desktopShadow,
                      const Channels* visiblePanels,Metric omitStrip,bool stripRow){
     motion.clear();
+    readingLinks.clear();
+    collectLinks=!stripRow && !visiblePanels && (desktopShadow || grid.dashboard());
     if(!output)output=pixels;
     if(!output)return;
     // A full map replaces only the instruments. Draw its header on the

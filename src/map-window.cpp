@@ -14,8 +14,9 @@ constexpr wchar_t windowClass[]=L"NORAD@home.Map";
 constexpr COLORREF canvas=RGB(24,24,24),rail=RGB(31,27,29),ink=RGB(239,238,240),
     text=RGB(209,205,208),muted=RGB(149,144,147),over=RGB(43,40,42),selected=RGB(48,45,48);
 constexpr int modeActions=4; // Quick controls above the preset divider.
-enum { ReportLinkItem=700,MenuItem=1000,PanelButton=1,FileButton,ModeButton,Minimize,Maximize,Close,SettingsButton,
+enum { ReportLinkItem=700,MenuItem=1000,PanelButton=1,FileButton,ModeButton,Minimize,Maximize,Close,WidgetButton,SaverButton,SettingsButton,
        MapPage,ReadingsPage,ScrollThumb,Density,Age,ReturnHome,ReportThumb,TopoButton,WaterButton,GroupButton=40,RowButton=100,SwitchButton=RowButton+ReadingEnd };
+constexpr int footerButtons[]={WidgetButton,SaverButton,SettingsButton};
 constexpr Mode groups[]={TrafficMode,EnvironmentMode,SpaceMode,RadioMode,
                          NetworkMode,InfrastructureMode,NewsMode};
 bool belongs(Mode group,Metric id,bool readings){
@@ -486,6 +487,24 @@ void MapWindow::dragReport(int y){
     int pos=MulDiv(y-area.top,image.height,area.bottom-area.top)-track.top-grab;
     scrollReport(MulDiv(pos,image.picks.maxScroll,travel));
 }
+const ReadingLink* MapWindow::readingAt(POINT p) const{
+    if(!readings || openMenu || !cards || !prefs->anyReading() || !PtInRect(&area,p))return nullptr;
+    return cards->linkAt({p.x-area.left,p.y-area.top});
+}
+wstring MapWindow::linkTarget(int id,POINT p) const{
+    if(id<ReportLinkItem || id>=MenuItem)return {};
+    if(readings){
+        auto link=readingAt(p);
+        return link?link->source.url:wstring{};
+    }
+    size_t i=id-ReportLinkItem;
+    return i<map.image.picks.links.size()?map.image.picks.links[i].second:wstring{};
+}
+// Share the same DPI-scaled bounds for painting and pointer input.
+RECT MapWindow::footerButton(int id) const{
+    int x=px(8+40*(id-WidgetButton)),y=last+px(8);
+    return {x,y,id==SettingsButton?side-px(10):x+px(36),y+px(36)};
+}
 int MapWindow::hit(POINT p) const {
     if(openMenu && p.y>=top-px(5) && PtInRect(&dropdown,p)){
         int offset=p.y-dropdown.top-px(5);
@@ -510,11 +529,18 @@ int MapWindow::hit(POINT p) const {
     track=ageSlider;InflateRect(&track,px(8),0);
     if(!readings && PtInRect(&track,p))return Age;
     if(!readings && PtInRect(&homeButton,p))return ReturnHome;
+    if(readingAt(p))return ReportLinkItem;
     if(inInspector(p,map.image.picks.scrollTrack))return ReportThumb;
     if(!readings && !openMenu)for(size_t i=0;i<map.image.picks.links.size();++i)
         if(inInspector(p,map.image.picks.links[i].first))return ReportLinkItem+int(i);
     if(p.x<0 || p.x>=side)return -1;
-    if(p.y>=last+px(4))return SettingsButton;
+    if(p.y>=last){
+        for(int id:footerButtons){
+            auto r=footerButton(id);
+            if(PtInRect(&r,p))return id;
+        }
+        return -1;
+    }
     if(p.y>=first-px(72) && p.y<first)return p.y<first-px(36)?MapPage:ReadingsPage;
     if(p.y>=first && p.y<last){
         if(p.x>=side-px(9) && limit)return ScrollThumb;
@@ -534,9 +560,7 @@ int MapWindow::hit(POINT p) const {
 void MapWindow::act(int id){
     if(id>=MenuItem){choose(id-MenuItem);return;}
     if(id>=ReportLinkItem){
-        size_t i=id-ReportLinkItem;
-        if(i<map.image.picks.links.size() && map.image.picks.links[i].second==pressedLink)
-            openReport(window,pressedLink);
+        if(!pressedLink.empty())openReport(window,pressedLink);
         return;
     }
     if(id==FileButton || id==ModeButton){popup(id);return;}
@@ -544,6 +568,8 @@ void MapWindow::act(int id){
     if(id==Minimize){ShowWindow(window,SW_MINIMIZE);return;}
     if(id==Maximize){ShowWindow(window,IsZoomed(window)?SW_RESTORE:SW_MAXIMIZE);return;}
     if(id==Close){PostMessageW(host,mapEvent,CloseMap,0);return;}
+    if(id==WidgetButton){PostMessageW(host,mapEvent,MapWidget,0);return;}
+    if(id==SaverButton){PostMessageW(host,mapEvent,MapSaver,0);return;}
     if(id==SettingsButton){PostMessageW(host,mapEvent,MapSettings,0);return;}
     if(id==TopoButton || id==WaterButton){
         PostMessageW(host,mapEvent,id==TopoButton?ToggleTopography:ToggleWaterways,0);
@@ -612,6 +638,7 @@ void MapWindow::popup(int id){
         }
     }else{
         add(MapSettings,tr(L"&Settings…"),L"Ctrl+,");
+        add(MapWidget,tr(L"Widget mode"));
         add(MapSaver,tr(L"Screensaver"));
         add(CloseMap,tr(L"Close window"),L"Ctrl+W");
         add(MapQuit,tr(L"&Quit"),L"Ctrl+Q");
@@ -878,11 +905,61 @@ void MapWindow::chrome(HDC dc){
     }
     if(limit)pill(dc,thumb,px(2),dragging?muted:RGB(72,69,74));
     RestoreDC(dc,saved);
-    RECT foot{px(8),last+px(5),side-px(10),height-px(7)};
-    hoverBox(SettingsButton,foot);
-    icon(L"\ue713",px(27),(foot.top+foot.bottom)/2,text);
-    foot.left=px(46);
-    label(dc,normal,tr(L"Settings"),foot,text);
+    for(int id:footerButtons){
+        auto r=footerButton(id);
+        bool hot=hover==id || cursor==id;
+        if(hot)pill(dc,r,px(7),pressed==id?selected:over);
+        int x=r.left+px(18),y=(r.top+r.bottom)/2;
+        // Keep all three outlines neutral, even on hover. The background
+        // shows which shortcut is active.
+        constexpr auto color=RGB(224,224,224);
+        if(id==SettingsButton){
+            r.left+=px(35);
+            label(dc,normal,tr(L"Settings"),r,color);
+        }
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.TranslateTransform(float(x),float(y));
+        g.ScaleTransform(dpi/96.f,dpi/96.f);
+        Gdiplus::Color tint(GetRValue(color),GetGValue(color),GetBValue(color));
+        Gdiplus::Pen pen(tint,1.f);
+        if(id==WidgetButton){
+            g.DrawRectangle(&pen,-6,-6,5,7);
+            g.DrawRectangle(&pen,-6,4,5,2);
+            g.DrawRectangle(&pen,2,-6,4,3);
+            g.DrawRectangle(&pen,2,0,4,6);
+        }else if(id==SaverButton){
+            g.DrawRectangle(&pen,-7,-6,14,10);
+            g.DrawLine(&pen,0,4,0,7);
+            g.DrawLine(&pen,-4,7,4,7);
+            Gdiplus::SolidBrush brush(tint);
+            Gdiplus::PointF play[]={{-1.5f,-3.8f},{2.8f,-1.f},{-1.5f,1.8f}};
+            g.FillPolygon(&brush,play,3);
+        }else{
+            // Match the monitor's 14-unit span without relying on font metrics.
+            const Gdiplus::PointF gear[]={
+                {-1,-7},{1,-7},{1.5f,-5},{2.5f,-4.5f},{4,-5.5f},{5.5f,-4},{4.5f,-2.5f},{5,-1.5f},
+                {7,-1},{7,1},{5,1.5f},{4.5f,2.5f},{5.5f,4},{4,5.5f},{2.5f,4.5f},{1.5f,5},
+                {1,7},{-1,7},{-1.5f,5},{-2.5f,4.5f},{-4,5.5f},{-5.5f,4},{-4.5f,2.5f},{-5,1.5f},
+                {-7,1},{-7,-1},{-5,-1.5f},{-4.5f,-2.5f},{-5.5f,-4},{-4,-5.5f},{-2.5f,-4.5f},{-1.5f,-5}
+            };
+            pen.SetLineJoin(Gdiplus::LineJoinRound);
+            g.DrawPolygon(&pen,gear,int(std::size(gear)));
+            g.DrawEllipse(&pen,-2.3f,-2.3f,4.6f,4.6f);
+        }
+    }
+    int hint=cursor>=0?cursor:hover;
+    if(!openMenu && (hint==WidgetButton || hint==SaverButton)){
+        auto title=tr(hint==WidgetButton?L"Widget mode":L"Screensaver");
+        auto r=footerButton(hint);
+        SIZE size{};SelectObject(dc,normal);
+        GetTextExtentPoint32W(dc,title,lstrlenW(title),&size);
+        int w=std::min<int>(side-px(18),size.cx+px(20));
+        int x=std::max<int>(px(8),(r.left+r.right-w)/2);
+        RECT tip{x,r.top-px(35),x+w,r.top-px(6)};
+        pill(dc,tip,px(7),RGB(57,56,60));
+        label(dc,normal,title,tip,ink,DT_CENTER);
+    }
 }
 // Convert to the displayed bitmap, including interim stretch during resizing.
 // The details column never participates in hit testing or wheel zoom.
@@ -1160,6 +1237,13 @@ void MapWindow::paintContent(HDC dc,RECT damage){
                 w=std::min<int>(area.right-area.left,cards->grid.width());
                 h=std::min<int>(area.bottom-area.top,std::min(cards->grid.height(),cards->grid.visibleHeight()));
                 if(w>0 && h>0)BitBlt(dc,area.left,area.top,w,h,cards->dc,0,0,SRCCOPY);
+                if(auto link=readingAt(pointer)){
+                    RECT bounds=link->bounds,footer=link->footer();
+                    OffsetRect(&bounds,area.left,area.top);
+                    OffsetRect(&footer,area.left,area.top);
+                    FrameRect(dc,&bounds,HBRUSH(GetStockObject(WHITE_BRUSH)));
+                    link->drawFooter(dc,footer,PtInRect(&footer,pointer));
+                }
             }
             fill(dc,{area.left+w,area.top,area.right,area.top+h},canvas);
             fill(dc,{area.left,area.top+h,area.right,area.bottom},canvas);
@@ -1228,12 +1312,13 @@ void MapWindow::key(UINT k){
     if(k!=VK_UP && k!=VK_DOWN && k!=VK_HOME && k!=VK_END && k!=VK_TAB)return;
     vector<int> stops{MapPage,ReadingsPage};
     for(auto r:rows)stops.push_back(r.overlay?r.overlay:r.id==Count?GroupButton+r.group:RowButton+r.id);
-    stops.push_back(SettingsButton);
+    int lastReading=int(stops.size())-1;
+    for(int id:footerButtons)stops.push_back(id);
     int i=int(std::find(stops.begin(),stops.end(),cursor)-stops.begin());
     int count=int(stops.size());
     bool back=k==VK_UP || (k==VK_TAB && (GetKeyState(VK_SHIFT)&0x8000));
     if(k==VK_HOME)i=0;
-    else if(k==VK_END)i=count-2;
+    else if(k==VK_END)i=lastReading;
     else if(i==count)i=back?count-1:0;
     else i=(i+(back?-1:1)+count)%count;
     cursor=stops[i];
@@ -1436,6 +1521,8 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
             return 0;
         }
         auto before=pick(pointer);
+        auto previousCard=readingAt(pointer);
+        POINT previousPointer=pointer;
         bool nearClock=!collapsed && pt.y>=first && pt.y<last && std::abs(pt.x-(side-px(65)))<=px(10);
         if(!readings && (nearClock || clockHover)){
             RECT list{0,0,side,last};InvalidateRect(window,&list,FALSE);
@@ -1444,7 +1531,20 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         pointer=pt;
         auto after=pick(pointer);
         if(before!=after)InvalidateRect(window,&area,FALSE);
-        if(after || id>=ReportLinkItem || id==ReportThumb || id==Density || id==Age || id==ReturnHome)SetCursor(LoadCursorW(nullptr,IDC_HAND));
+        auto nextCard=readingAt(pointer);
+        if(previousCard==nextCard && nextCard){
+            auto footer=nextCard->footer();
+            OffsetRect(&footer,area.left,area.top);
+            if(PtInRect(&footer,pointer)!=PtInRect(&footer,previousPointer))InvalidateRect(window,&footer,FALSE);
+        }else if(previousCard!=nextCard){
+            for(auto link:{previousCard,nextCard})if(link){
+                RECT r=link->bounds;
+                OffsetRect(&r,area.left,area.top);
+                InvalidateRect(window,&r,FALSE);
+            }
+        }
+        if(after || id>=ReportLinkItem || id==ReportThumb || id==Density || id==Age ||
+           id==ReturnHome || (id>=WidgetButton && id<=SettingsButton))SetCursor(LoadCursorW(nullptr,IDC_HAND));
         if(hover!=id || cursor!=-1){
             if(id==Density || hover==Density || id==Age || hover==Age || id==ReturnHome || hover==ReturnHome){
                 RECT controls{side,top,width,area.top};InvalidateRect(window,&controls,FALSE);
@@ -1488,7 +1588,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
             if(insidePlot(pt))return 0;
         }
         pressed=hit(pt);
-        pressedLink=pressed>=ReportLinkItem && pressed<MenuItem?map.image.picks.links[pressed-ReportLinkItem].second:wstring{};
+        pressedLink=linkTarget(pressed,pt);
         if(openMenu && pressed<MenuItem && pressed!=FileButton && pressed!=ModeButton){
             pressed=-1;dismiss();return 0;
         }
@@ -1538,7 +1638,9 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
         }
         if(pressed==ReportThumb)dragReport(pt.y);
         int id=pressed;ReleaseCapture();
-        if(id>=0 && id==hit(pt))act(id);
+        // A timed rotation between press and release must never open a
+        // different article. Compare the displayed URL, not just the slot.
+        if(id>=0 && id==hit(pt) && linkTarget(id,pt)==pressedLink)act(id);
         return 0;
     }
     case WM_CAPTURECHANGED:

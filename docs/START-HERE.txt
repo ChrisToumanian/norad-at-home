@@ -39,12 +39,18 @@ Use Mode for Event priority, Sound effects and Clear all. When no readings
 are on, Clear all becomes Turn all on. Mode > Default restores the original
 reading selection and clears reading locks. It keeps your location and skin.
 Open File > Settings to change language, location and startup behavior.
+Beside Settings, click the tiles icon for Widget mode or the monitor icon
+to start the screen saver. Both shortcuts are also in the File menu.
 
 DESKTOP WIDGET
-Turn on Settings > Widget > Widget mode for a click-through desktop
-overlay. Set its skin, monitor, size and corner here. Right-click the tray
+Choose File > Widget mode to switch to the desktop. Set the skin,
+monitor, size and corner under Settings > Widget. Right-click the tray
 icon and choose Map window for a temporary look. To return to the window
 by default, open Settings > Widget and turn Widget mode off.
+
+In Readings or the widget, hover over a linked card to see its source.
+Click the card in Readings or the source bar on the widget to open the
+report or data provider's page. Other desktop widget clicks pass through.
 
 WINDOWS SCREEN SAVER
 New setups use Quasar for the screen saver and Default for the widget.

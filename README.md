@@ -22,7 +22,7 @@ Windows 10 and 11 x64.
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.29.1 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.29.1)** adds independent **UI scale** controls for the widget and screen saver. The screen saver fits up to two columns per side, including [Quasar’s](Skins/Quasar.json) slim instruments. Extra bars rotate above the center panel. Update from **Settings → General → Check for updates**. In [News mode](READINGS.md#news), pan to a town and click a newspaper to read a local headline, see when it was published and open the source. Zoom out for stories from across the map. Other readings cover global disasters, aircraft emergency signals, maritime chokepoints and California traffic cameras. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.30.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.30.0)** adds source links to Readings and the desktop widget. Open the article behind a headline, check an earthquake report or explore the data behind a chart. Two shortcuts beside Settings switch to Widget mode or start the screen saver. Update from **Settings → General → Check for updates**. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview skins](https://www.zipfx.net/norad-at-home.html#skins).
 
 Explore the new layers in the desktop widget, screen saver or interactive map with [scrollable object details](MAP-DETAILS.md) and a **Readings** view.
 
@@ -34,7 +34,9 @@ Choose **Map** to explore geographic layers or **Readings** to see all ten categ
 
 ![Windows Readings view with sample data, Traffic expanded and nine panels](docs/window-readings.png)
 
-To use the desktop instead, open **Settings → Widget** and turn on **Widget mode**. Turn it off to return to the window. In Widget mode, right-click the tray icon and choose **Map window** for a temporary look. Neither window view requires **Full size map**.
+Hover over a linked reading to see a white outline and its source. Click the card in Readings or the source bar in the desktop widget. The link opens the article or report when available. Charts such as Generation mix open the provider’s public dashboard.
+
+Beside **Settings**, click the tiles icon for **Widget mode** or the monitor icon for **Screensaver**. Both shortcuts are also in the **File** menu. Turn off **Settings → Widget → Widget mode** to return to the window. In Widget mode, right-click the tray icon and choose **Map window** for a temporary look. Neither window view requires **Full size map**.
 
 - The window starts at a 25-mile radius around your chosen city. Scroll over the map to zoom from 1 to 2,000 miles. Very wide windows stop earlier to keep the map inside its projection. Only the widget and screen saver run automatic tours.
 - Hold the left mouse button and drag to explore. The projection adjusts as you move. Release to bring the details into focus. The center coordinates become the search location for enabled feeds. Moving the map or enabling a reading checks whether its data is old enough to refresh. Click the location at the top right or press **Ctrl+Home** to return to your saved city at a 25-mile radius. Panning leaves your widget and screen saver location unchanged.
@@ -167,7 +169,7 @@ To update manually, quit the previous version from its tray icon. Back up your e
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
-**Verify your download.** The Windows package from [GitHub v1.29.1](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.29.1) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
+**Verify your download.** The Windows package from [GitHub v1.30.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.30.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
 
 | File | SHA-256 |
 | --- | --- |
@@ -217,7 +219,7 @@ Choose a skin independently in **Settings → Widget** and **Settings → Screen
 
 ![Jet with sample Tokyo air traffic and system readings](docs/jet.png)
 
-**[Amp](Skins/Amp.json)** borrows the look of classic Winamp. The equalizer shows recent usage from left to right, the seven-day forecast looks like a playlist, and Now Playing displays the track and recent output levels when available. The silver buttons are decorative. The widget stays click-through.
+**[Amp](Skins/Amp.json)** borrows the look of classic Winamp. The equalizer shows recent usage from left to right, the seven-day forecast looks like a playlist, and Now Playing displays the track and recent output levels when available. The silver buttons are decorative. The source bar is the only clickable part of the widget.
 
 ![Amp with sample Tokyo weather, a ten-slider usage meter and Now Playing](docs/amp.png)
 
@@ -273,7 +275,7 @@ Use **Widget mode** to switch between the desktop overlay and the window. Click 
 - Stacked rows share the space for meters, graphs, temperatures, fan speeds, network addresses, launches and music. **Height** sets the maximum number of instrument rows. At 400 px per block and 100% Windows scaling, a full 5×2 layout measures 2,000 × 513 px. Empty rows collapse. Any unused cells in a partial row stay transparent.
 - **Switching pace** ranges from 4 seconds to 5 minutes. At the default 20-second pace, an expanded grid swaps one pair of groups every 10–15 seconds, swaps two horizontal strips every 20–30 seconds, and cycles one large reading every 25–35 seconds if another reading is available. The meter and history graph change sources about every 40–60 and 45–65 seconds respectively. When timers coincide, the HUD spaces out the changes. Live readings keep updating on their own schedule.
 - Click **Shuffle sections** to rearrange the visible sections once. Automatic shuffling starts off. Waiting readings still rotate into the available slots. Use **Hold layout** to pause rotation. **Fade between readings** controls the short transition.
-- Clicks always pass through the HUD. It stays visible on the desktop below normal application windows. Choose a corner clear of desktop icons.
+- Clicks pass through the HUD except on the source bar that appears when you hover over a linked reading. It stays visible on the desktop below normal application windows. Choose a corner clear of desktop icons.
 
 A full **2×2** grid fits two large instruments and two horizontal strips in each column. The large instrument and its tall side column can trade sides independently. Whole groups swap mostly left to right and sometimes vertically. Individual strips can trade places with neighboring instruments. When a row packs several narrow instruments together, the columns stay aligned to avoid overlap. **Hold layout** pauses these moves.
 

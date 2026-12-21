@@ -1,4 +1,5 @@
 #include "instruments.hpp"
+#include "reading-sources.hpp"
 #include "screensaver.hpp"
 #include "map-window.hpp"
 #include "windows-saver.hpp"
@@ -1969,6 +1970,86 @@ static int testMapSearch(){
     CHECK(objectFacts({Parks,0,{L"Example Park",45,-120},{}},mock).fields.empty());
     CHECK(objectFacts({Aprs,0,{L"Example Park",37.5,-120},{}},mock).fields.empty());
     std::cout<<"Map search, enabled layers, place index, fixed camera and Wikidata checks passed."<<std::endl;
+    return 0;
+}
+
+static int testReadingLinks(){
+    Config c;c.setAllReadings(false);c.setReading(LocalNews,true);
+    Model m;auto& l=m.layout;auto& news=m.instruments[LocalNews];
+    news.kind=Instrument::Table;news.stamp=m.viewUtc=1000;
+    Contact story;story.utc=980;story.name=L"City opens a new park";
+    story.sources={{L"FairGazette",L"https://fairgazette.com/s/42"},
+                   {L"City Paper",L"https://paper.example/park"}};
+    news.points.push_back(story);
+    story.name=L"Rail service returns";story.sources={{L"Other",L"https://other.example/trains"}};
+    news.points.push_back(story);
+    l.focus=LocalNews;
+    Surface s;
+    for(int corner=0;corner<4;++corner){
+        l.grid=Grid{400,2,2,corner};l.panels.resize(3);
+        l.panels[0].focus=LocalNews;l.panels[0].widePlot=corner%2;
+        l.panels[1].focus=Cpu;l.panels[2].focus=Ram;
+        CHECK(s.resize(l.grid));
+        s.render(m,c);
+        CHECK(s.readingLinks.size()==1);
+        auto& link=s.readingLinks.front();
+        CHECK(link.source.url==L"https://paper.example/park" && link.source.title.find(L"City Paper")==0);
+        auto origin=s.grid.origin(0);
+        CHECK(s.linkAt({origin.x+200,origin.y+150})==&link);
+        auto footer=link.footer();
+        CHECK(footer.bottom==link.bounds.bottom && footer.top>link.bounds.top);
+        CHECK(s.linkAt({footer.left+1,footer.bottom-1})==&link);
+        CHECK(!s.linkAt({footer.left-1,footer.bottom-1}));
+    }
+    l.grid=Grid{340,2,1};l.grid.dashboardHeight=240;
+    l.panels.resize(1);l.panels.front().widePlot=false;
+    l.strips.resize(1);l.strips.front().meter=Cpu;
+    CHECK(s.resize(l.grid));
+    m.viewUtc+=18;
+    s.render(m,c,nullptr,false);
+    CHECK(s.readingLinks.size()==1 && s.readingLinks[0].source.url==L"https://other.example/trains");
+    CHECK(!s.linkAt({150,32}) && s.linkAt({170,133}));
+    news.points[1].sources={{L"Invalid",L"file:///example"}};
+    s.render(m,c,nullptr,false);
+    CHECK(s.readingLinks.empty());
+    // A chart and a strip have no individual report. Each should still
+    // offer the right public page, including when both share a provider.
+    auto& mix=m.instruments[GenerationMix];mix.kind=Instrument::Mix;
+    mix.trace={42,10,6,32,5,5};mix.stamp=m.viewUtc;
+    l.panels[0].focus=GenerationMix;
+    l.strips[0].meter=Count;l.strips[0].auxiliary=PowerGrid;
+    auto& load=m.instruments[PowerGrid];load.stamp=m.viewUtc;load.headline=L"42";
+    s.render(m,c,nullptr,false);
+    const wstring supply=L"https://www.caiso.com/todays-outlook/supply";
+    CHECK(s.readingLinks.size()==2);
+    auto* chart=s.linkAt({170,133});auto* strip=s.linkAt({150,32});
+    CHECK(chart && chart->source.url==supply && chart->source.title==L"California ISO · caiso.com");
+    CHECK(strip && strip->source.url==L"https://www.caiso.com/todays-outlook/demand");
+    CHECK(readingSource(Renewables,m).url==supply);
+    CHECK(readingSource(Cpu,m).url.empty());
+    Contact quake;
+    quake.sources={{L"USGS",L"https://earthquake.usgs.gov/earthquakes/eventpage/example"}};
+    CHECK(readingSource(Quakes,m,&quake).url==quake.sources[0].url);
+    quake.sources.front().url=L"file:///example";
+    CHECK(readingSource(Quakes,m,&quake).url==L"https://earthquake.usgs.gov/earthquakes/map/");
+    CHECK(readingSource(Weekly,m).url==L"https://open-meteo.com/");
+    CHECK(readingSource(LaunchBar,m).url==L"https://thespacedevs.com/llapi");
+    story.localOnly=true;
+    CHECK(readingSource(Rail,m,&story).url.empty());
+    for(int i=0;i<ReadingEnd;++i){
+        auto page=readingSource(Metric(i),m);
+        CHECK(page.url.empty() || (reportUrl(page.url) && !page.title.empty()));
+    }
+    // The 1x1 desktop uses the layout itself instead of the panels array.
+    l.panels.clear();l.strips.clear();l.grid=Grid{320};m.viewUtc=1000;
+    CHECK(s.resize(l.grid));s.render(m,c);
+    CHECK(s.linkAt({160,90}) && !s.linkAt({12,90}));
+    l.focus=GenerationMix;s.render(m,c);
+    auto* desktop=s.linkAt({160,90});
+    CHECK(desktop && desktop->source.url==supply);
+    s.render(m,c,nullptr,false);
+    CHECK(s.readingLinks.empty());
+    std::cout<<"Reading sources, rotations, packed panels and desktop corners passed.\n";
     return 0;
 }
 
@@ -4453,6 +4534,7 @@ int main(int argc,char** argv){
     CHECK(testRegionalFeeds()==0);
     CHECK(testMapSearch()==0);
     CHECK(testMapWindow()==0);
+    CHECK(testReadingLinks()==0);
     CHECK(testReadingWindow()==0);
     CHECK(testObjectDetails()==0);
     CHECK(testMapComments()==0);

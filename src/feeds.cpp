@@ -112,6 +112,9 @@ void seismic(Series& out,Load get,const Place& p,Tick utc,MapArea capacity){
         v.strength=mag;v.utc=t;v.subtitleAt=t;
         auto level=str(prop,"alert");
         v.alertSignal=level==L"yellow" || level==L"orange" || level==L"red";
+        auto url=str(prop,"url");
+        if(url.rfind(L"https://earthquake.usgs.gov/",0)==0 && reportUrl(url))
+            v.sources.push_back({L"USGS",url});
         v.more(L"USGS alert",level);
         put(v,L"MAGNITUDE",digits(mag,1));put(v,L"DEPTH",digits(depth,1),L"km");
         v.more(L"Review",str(prop,"status"));v.more(L"Scale",str(prop,"magType"));
