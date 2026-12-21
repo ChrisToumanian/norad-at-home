@@ -204,7 +204,7 @@ struct SaverStyle {
 
 // Skin indices are local to this run. Only the stable filename is persisted.
 struct Skin {
-    static constexpr size_t Default=0,Evangelion=1,Polar=2,Techtronic=3,FrutigerAero=4,Amp=5,Jet=6;
+    static constexpr size_t Default=0,Evangelion=1,Polar=2,Techtronic=3,FrutigerAero=4,Amp=5,Jet=6,Quasar=7;
     enum Ink {Primary,Paper,Guide,Signal,Dark,InkCount};
     enum Face {Title,Display,Body,Digits,Serif,FaceCount};
     enum Arrangement {Stack,Track,Vector,Orbit,Levels,Plate,Forecast};
@@ -237,7 +237,7 @@ struct Skin {
         vector<std::pair<wstring,Cell>> cells;
     };
     std::map<Metric,Block> blocks;
-    bool tacticalMap=false,terminal=false,aero=false,amp=false,scope=false;
+    bool tacticalMap=false,terminal=false,aero=false,amp=false,scope=false,quasar=false;
     SaverStyle screensaver;
     wstring key=L"default",name=L"Default";
     COLORREF colors[InkCount]={orange,RGB(255,231,164),RGB(110,242,186),RGB(181,220,255),RGB(23,9,2)};
@@ -304,7 +304,7 @@ struct MapArea {
     }
 };
 
-struct Config {
+struct DisplayOptions {
     size_t skin=Skin::Default;
     const Skin* theme() const {return skin && skin<skins().size()?&skins()[skin]:nullptr;}
     const Skin& selectedSkin() const {
@@ -313,6 +313,28 @@ struct Config {
     }
     const SaverStyle& saverStyle() const {return selectedSkin().screensaver;}
     COLORREF skinPrimary() const {return selectedSkin().colors[Skin::Primary];}
+    COLORREF color=orange;
+    int brightness=100,scale=defaultScale,switchSeconds=defaultSwitchSeconds;
+    bool shuffle=false,animate=true,fullMap=false;
+    wstring monitor;
+    int mapHighlights=int(mapHighlightLimit);
+    size_t mapStopLimit() const {return size_t(std::clamp(mapHighlights,1,int(mapFeedLimit)));}
+};
+
+struct Config : DisplayOptions {
+    // The widget keeps the native Default renderer. Use Quasar on the wall.
+    DisplayOptions screenSaver=[]{
+        DisplayOptions style;
+        style.skin=Skin::Quasar;
+        style.color=style.skinPrimary();
+        return style;
+    }();
+    // Share readings and location. Only presentation changes on entering the saver.
+    Config saverView() const {
+        auto view=active();
+        static_cast<DisplayOptions&>(view)=screenSaver;
+        return view;
+    }
     unsigned mask=defaults;
     Channels enabled=defaultChannels();
     ReadingSet locks;
@@ -320,7 +342,7 @@ struct Config {
     void setReading(Metric id,bool value);
     bool wideReading(Metric id) const;
     bool toggleLock(Metric id,int cells,int bars);
-    bool graph=true,meter=true,launches=true,nowPlaying=true,publicIp=true;
+    bool graph=true,meter=true,launches=true,nowPlaying=true,publicIp=false;
     Language language=Language::English;
     const Locale& locale() const {return locales[size_t(language)];}
     const wchar_t* tr(const wchar_t* key) const;
@@ -336,11 +358,8 @@ struct Config {
     Config active() const;
     bool anyReading() const {return mask || enabled.any() || launches || nowPlaying || graph || meter;}
     void setAllReadings(bool on);
-    COLORREF color=orange;
-    int brightness=100, corner=0, scale=defaultScale, margin=20;
-    int columns=1, rows=1;
-    int switchSeconds=defaultSwitchSeconds;
-    bool shuffle=true, animate=true, fahrenheit=true, fullMap=false;
+    int corner=0,margin=20,columns=1,rows=1;
+    bool fahrenheit=true;
     bool windowed=true,windowMaximized=false;
     int windowWidth=1400,windowHeight=866; // Device-independent pixels, excluding maximization.
     int windowDensity=defaultDensity;
@@ -368,11 +387,8 @@ struct Config {
         double corner=windowRadius*std::hypot(1.,windowAspect);
         return corner<=150?150:corner<=600?600:corner<=2400?2400:6500;
     }
-    int mapHighlights=int(mapHighlightLimit);
-    size_t mapStopLimit() const {return size_t(std::clamp(mapHighlights,1,int(mapFeedLimit)));}
     bool spaceXOnly=false, hideEmptyLaunches=true;
     int launchRadius=500;
-    wstring monitor;
     Place place{L"Tokyo",35.6895,139.6917,L", JP"};
     bool hideStarlink=true,hideNorad=false;
     bool aircraftMap=true,satelliteMap=true,governmentAircraftOnly=false;
@@ -987,6 +1003,9 @@ struct Layout : Panel {
     bool preferGraph=false;
     bool overflow=false;
     unsigned overflowStep=0;
+    // A stable order lets the prefetch pass predict the next replacement.
+    unsigned rotationSeed=static_cast<unsigned>(GetTickCount64());
+    void mixWaiting(vector<Panel>& bars,size_t visible)const;
     Metric nextBar=Count;
     Tick stripAt=0,stackAt=0,sideAt=0,quietUntil=0;
     void arrangeStacks(bool shuffle);
@@ -1162,7 +1181,7 @@ RECT anchor(RECT work,int width,int height,int corner,int margin);
 inline RECT anchor(RECT work,int size,int corner,int margin){return anchor(work,size,size,corner,margin);}
 vector<Screen> screens();
 
-constexpr UINT changedMsg=WM_APP+20, searchMsg=WM_APP+21, previewMsg=WM_APP+24, shuffleMsg=WM_APP+25;
+constexpr UINT changedMsg=WM_APP+20, searchMsg=WM_APP+21, previewMsg=WM_APP+24, shuffleMsg=WM_APP+25, testSaverMsg=WM_APP+26;
 struct PlaceSearch {
     wstring query,notice;
     vector<Place> results;
@@ -1183,7 +1202,10 @@ struct Settings {
     wstring status,launchStatus,aircraftStatus,satelliteStatus,marineStatus;
     SYSTEMTIME forecastTime{};
     PlaceSearch lookup;
-    enum Page {GeneralPage, ReadingsPage, WidgetPage, PageCount};
+    enum Page {GeneralPage, ReadingsPage, WidgetPage, SaverPage, PageCount};
+    DisplayOptions& display() const {
+        return tab==SaverPage?cfg->screenSaver:static_cast<DisplayOptions&>(*cfg);
+    }
     int tab=GeneralPage,dpi=96;
     HWND readingList=nullptr;
     vector<int> categoryOffsets;

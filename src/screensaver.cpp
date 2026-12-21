@@ -1,4 +1,5 @@
 #include "screensaver.hpp"
+#include "map-details.hpp"
 #include "instruments.hpp"
 #include "phosphor.hpp"
 #include <objidl.h>
@@ -17,6 +18,8 @@ namespace {
 // Keep 3440 × 1440 and 4K at native resolution. Bound the work for larger
 // displays and apply the same budget to the source atlas and final image.
 constexpr int maxFramePixels=3840*2160;
+// The flat Quasar grid fits between the clocks and a narrow strip of floor.
+constexpr float quasarWallHeight=.72f;
 
 // The screen is one gently concave wall. Each reading is a crop of the
 // normal HUD render, so it shares telemetry, localization and map caches.
@@ -46,28 +49,41 @@ vector<Row> split(const vector<Tile>& tiles,int count){
 }
 struct Wall {
     vector<Row> panels,bars;
-    float scale=0,height=0;
+    float scale=0,height=0,barScale=1;
     std::array<Row,2> left,right;
 };
 // The center always spans both rows. Surrounding panels can only occupy
-// the left and right banks. Only wide strips may cross above or below.
-Wall featureFit(const vector<Tile>& tiles,const vector<Tile>& bars,const Grid& grid,int w,int h){
+// the left and right banks. Quasar can also carry two extra instrument rows.
+Wall featureFit(const vector<Tile>& tiles,const vector<Tile>& bars,const Grid& grid,int w,int h,bool quasar){
     Wall best;
     const float cell=float(grid.cell);
     const int count=int(bars.size());
     int span=0;
-    for(size_t i=0;i<tiles.size();i++){
+    const int columns=w>=2*h?6:4;
+    size_t banks=quasar?std::min<size_t>(tiles.size(),2*(columns-2)):tiles.size();
+    if(banks<tiles.size()){
+        vector<Tile> extra(tiles.begin()+banks,tiles.end());
+        best.panels=split(extra,int((extra.size()+columns-1)/columns));
+    }
+    for(size_t i=0;i<banks;i++){
         auto& side=i%2?best.right:best.left;
         auto& row=side[i/2%2];
         row.add(tiles[i]);
         span=std::max(span,row.width);
     }
+    float bodyWidth=2*(cell+span);
+    for(auto& row:best.panels)bodyWidth=std::max(bodyWidth,float(row.width));
     for(int b=count?1:0;b<=count;++b){
-        float width=std::max(2*(cell+span),b?cell*((count+b-1)/b):0.f);
-        float height=cell*(352+50*b)/320;
-        float scale=std::min(.942f*w/width,.694f*h/height);
+        float stripWidth=b?cell*((count+b-1)/b):0.f;
+        // Fit both bands inside the instrument banks. Break into another
+        // row before the smaller captions would become hard to read.
+        float ratio=quasar && stripWidth>bodyWidth?bodyWidth/stripWidth:1.f;
+        if(ratio<.78f)continue;
+        float width=std::max(bodyWidth,stripWidth*ratio);
+        float height=cell*(352+176*best.panels.size()+50*b*ratio)/320;
+        float scale=std::min((quasar?.965f:.942f)*w/width,(quasar?quasarWallHeight:.694f)*h/height);
         if(scale<=best.scale)continue;
-        best.scale=scale;best.height=height*scale;
+        best.scale=scale;best.height=height*scale;best.barScale=ratio;
         best.bars=split(bars,b);
     }
     return best;
@@ -77,7 +93,7 @@ Metric plotId(const Panel& p){
     if(p.auxiliary!=Count)return p.auxiliary;
     return p.graph!=Count?p.graph:p.meter;
 }
-Wall fit(const Layout& layout,const Grid& grid,int w,int h,const SaverFrame& frame){
+Wall fit(const Layout& layout,const Grid& grid,int w,int h,const SaverFrame& frame,bool quasar){
     Metric feature=frame.featured;
     vector<Tile> panels,bars;
     auto add=[&](size_t i){
@@ -100,7 +116,7 @@ Wall fit(const Layout& layout,const Grid& grid,int w,int h,const SaverFrame& fra
         int top=grid.px(grid.laneTop(lane,col));
         bars.push_back({col*grid.cell,top,grid.cell,grid.px(grid.laneBottom(lane,col))-top});
     }
-    if(feature!=Count)return featureFit(panels,bars,grid,w,h);
+    if(feature!=Count)return featureFit(panels,bars,grid,w,h,quasar);
     // Choose the packing with the largest uniform, legible scale. Never
     // create placeholder panels to fill the end of a short row.
     Wall best;
@@ -109,14 +125,14 @@ Wall fit(const Layout& layout,const Grid& grid,int w,int h,const SaverFrame& fra
         for(int b=bars.empty()?0:1;b<=int(bars.size());b++){
             auto strips=split(bars,b);
             int width=0,height=0;
-            for(auto group:{&bodies,&strips})for(auto& r:*group){
-                width=std::max(width,r.width);height+=r.height;
-            }
+            for(auto& r:bodies){width=std::max(width,r.width);height+=r.height;}
+            if(quasar && width && !strips.empty() && strips.front().width>std::max(width,grid.cell))continue;
+            for(auto& r:strips){width=std::max(width,r.width);height+=r.height;}
             if(!width || !height)continue;
-            float scale=std::min(w*.942f/width,h*.694f/height);
+            float scale=std::min(w*(quasar?.965f:.942f)/width,h*(quasar?quasarWallHeight:.694f)/height);
             // A single line of numbers needn't become a billboard.
             scale=std::min(scale,std::min(.89f*w,.995f*h)/grid.cell);
-            if(scale>best.scale)best={bodies,strips,scale,height*scale,{},{}};
+            if(scale>best.scale)best={bodies,strips,scale,height*scale,1,{},{}};
         }
     }
     return best;
@@ -228,6 +244,27 @@ void clockRow(Graphics& g,int w,int h,Tick utc,bool empty,const Config& config){
         float fit=std::min(1.f,h*(empty?.86f:main?.121f:.082f)/(1.10f*height+gap+em));
         height*=fit;gap*=fit;em*=fit;
         float cy=empty?y:std::min(y,h*.126f-.55f*height);
+        // The auxiliary dial uses the same local time as the digits. Reserve
+        // space only when the selected typeface and city name both fit.
+        if(config.selectedSkin().quasar && !main && value.size()>=5){
+            float r=height*.82f;
+            if(r>7 && std::max(length*height,em*label.size()*.79f)+r*3<room){
+                cx+=r*1.25f;
+                float dx=cx-std::max(length*height,em*label.size()*.79f)*.5f-r*1.53f,dy=cy-height*.32f;
+                Pen edge(Color(97,125,143),.65f),minute(Color(88,201,232),1.1f),hour(Color(221,224,225),1.6f);
+                Pen index(Color(255,68,0),1.35f);
+                g.DrawEllipse(&edge,dx-r,dy-r,r*2,r*2);
+                auto hand=[&](Pen& ink,float turn,float a,float b){
+                    float x=r*std::sin(turn*6.2831853f),y=-r*std::cos(turn*6.2831853f);
+                    g.DrawLine(&ink,dx+x*a,dy+y*a,dx+x*b,dy+y*b);
+                };
+                for(int i=0;i<12;i++)hand(edge,i/12.f,.82f,1);
+                int hours=_wtoi(value.c_str()),minutes=_wtoi(value.c_str()+3);
+                hand(hour,(hours+minutes/60.f)/12.f,0,.56f);
+                hand(minute,minutes/60.f,0,.84f);
+                hand(index,0,.78f,1.15f);
+            }
+        }
         float x=cx-length*height*.5f;
         SolidBrush ink(Color(0xff000000u|text.color));
         float baseline=cy-.55f*height-gap-em*.5f;
@@ -273,20 +310,21 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
     g.SetTextRenderingHint(config.theme()?TextRenderingHintAntiAlias:TextRenderingHintAntiAliasGridFit);
     g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
     g.SetPixelOffsetMode(PixelOffsetModeHalf);
-    auto packed=fit(m.layout,source.grid,w,h,f);
+    bool quasar=config.selectedSkin().quasar;
+    auto packed=fit(m.layout,source.grid,w,h,f,quasar);
     if(config.selectedSkin().aero)aero::sky(g,float(w),float(h),Color(GetRValue(config.color),GetGValue(config.color),GetBValue(config.color)));
-    clockRow(g,w,h,utc,packed.height==0,config);
+    clockRow(g,w,quasar && packed.height?int(.76f*h):h,utc,packed.height==0,config);
     if(!packed.height)return {float(h),float(h)};
     const float centeredTop=h*.513f-packed.height/2;
     const float floor=centeredTop+packed.height+.016f*h;
     // The UTC digits end at 12.5% of the screen. Keep a third of the
     // available clearance and limit the shift on sparse, short walls.
     const float lift=std::round(std::min(.092f*h,(centeredTop-.125f*h)*2/3));
-    float top=centeredTop-lift;
+    float top=quasar?centeredTop:centeredTop-lift;
     const float unit=source.grid.cell*packed.scale/320,step=176*unit;
-    auto drawRow=[&](const Row& row,float left,float y,float height){
+    auto drawRow=[&](const Row& row,float left,float y,float height,float ratio=1){
         for(auto& t:row.tiles){
-            RectF dest(left,y,t.w*packed.scale,height);
+            RectF dest(left,y,t.w*packed.scale*ratio,height);
             g.DrawImage(&texture,dest,REAL(t.x),REAL(t.y),REAL(t.w),REAL(t.h),UnitPixel);
             for(auto& track:source.motion.tracks){
                 auto p=track.path.front();
@@ -295,17 +333,25 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
                 f.motion.tracks.push_back(track);
                 f.motion.tracks.back().map(sx,sy,left-t.x*sx,y-t.y*sy);
             }
-            left+=t.w*packed.scale;
+            left+=dest.Width;
         }
     };
-    auto paint=[&](const Row& row,float height){
-        drawRow(row,(w-row.width*packed.scale)*.5f,top,height);
-        top+=height;
+    auto paint=[&](const Row& row,float height,float ratio=1){
+        drawRow(row,(w-row.width*packed.scale*ratio)*.5f,top,height*ratio,ratio);
+        top+=height*ratio;
     };
     if(feature.focus!=Count){
+        if(quasar){
+            float span=320*unit;
+            for(auto& row:packed.left)span=std::max(span,320*unit+row.width*packed.scale);
+            for(auto& row:packed.right)span=std::max(span,320*unit+row.width*packed.scale);
+            for(auto& row:packed.panels)span=std::max(span,row.width*packed.scale*.5f);
+            drawQuasarBanks(g,f,m,config,feature,w*.5f-span,top,packed.height,unit);
+        }
         const float height=step*2;
-        size_t upper=(packed.bars.size()+1)/2;
-        for(size_t i=0;i<upper;i++)paint(packed.bars[i],50*unit);
+        size_t upper=(packed.bars.size()+1)/2,rows=(packed.panels.size()+1)/2;
+        for(size_t i=0;i<rows;i++)paint(packed.panels[i],step);
+        for(size_t i=0;i<upper;i++)paint(packed.bars[i],50*unit,packed.barScale);
         float left=w*.5f-320*unit;
         auto flank=[&](const std::array<Row,2>& wing,bool right){
             int count=0;
@@ -329,7 +375,8 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
         tracks.resize(first);
         g.Restore(saved);
         top+=height;
-        for(size_t i=upper;i<packed.bars.size();i++)paint(packed.bars[i],50*unit);
+        for(size_t i=upper;i<packed.bars.size();i++)paint(packed.bars[i],50*unit,packed.barScale);
+        for(size_t i=rows;i<packed.panels.size();i++)paint(packed.panels[i],step);
         f.bandSlot=0;f.lastStripAt=0;
         return {top,floor};
     }
@@ -356,6 +403,25 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
         if(i<rows)paint(packed.panels[i],packed.panels[i].height*packed.scale);
     }
     return {top,floor};
+}
+
+// Quasar keeps straight axes. Sample the already dimmed frame in pairs so
+// thin rules survive vertical compression without a second full-size bitmap.
+void reflectQuasar(SaverFrame& frame,WallEdges edges,unsigned background){
+    const int w=frame.width,h=frame.height;
+    const int bottom=std::min(h,int(std::ceil(edges.bottom)));
+    const int floor=std::max(bottom,int(std::round(edges.floor)));
+    const int rows=std::min({h-floor,int(.115f*h),bottom/2});
+    for(int y=0;y<rows;y++){
+        const float fade=1-y/float(rows);
+        const unsigned strength=unsigned(165*fade*(.42f+.58f*fade));
+        auto* dst=frame.pixels.data()+size_t(floor+y)*w;
+        const auto* src=frame.pixels.data()+size_t(bottom-2-2*y)*w;
+        for(int x=0;x<w;x++){
+            unsigned mirror=mixRgb(src[x],src[x+w],128);
+            dst[x]=0xff000000u|mixRgb(background,mirror,strength);
+        }
+    }
 }
 
 // Downsample the light field before blurring. The same small texture
@@ -509,21 +575,25 @@ Panel SaverFrame::chooseFeature(const Model& m,const Config& c,Tick utc){
     for(auto& b:m.layout.strips)add(plotId(b));
     for(auto id:m.sample.extraViews)add(id);
     if(pool.empty()){featured=Count;return {};}
-    if(std::find(pool.begin(),pool.end(),featured)==pool.end() ||
-       (c.shuffle && !m.layout.held && utc>=changeAt)){
-        featured=*std::min_element(pool.begin(),pool.end(),[&](Metric a,Metric b){
+    // Holding the layout pauses rotation. The shuffle switch only moves
+    // slots, so a waiting reading can still take a turn in the center.
+    auto nextFeature=[&]{
+        if(sequence){
+            std::minstd_rand order(m.layout.rotationSeed+sequence);
+            std::shuffle(pool.begin(),pool.end(),order);
+        }
+        return *std::min_element(pool.begin(),pool.end(),[&](Metric a,Metric b){
             return lastShown[a]<lastShown[b];
         });
+    };
+    if(std::find(pool.begin(),pool.end(),featured)==pool.end() ||
+       (!m.layout.held && utc>=changeAt)){
+        featured=nextFeature();
         lastShown[featured]=++sequence;
         changeAt=utc+std::max(1,c.switchSeconds);
     }
     // Fetch a due reading before it becomes the center feature.
-    if(c.shuffle && !m.layout.held && utc+5>=changeAt){
-        auto next=std::min_element(pool.begin(),pool.end(),[&](Metric a,Metric b){
-            return lastShown[a]<lastShown[b];
-        });
-        displayed.set(*next);
-    }
+    if(!m.layout.held && utc+5>=changeAt)displayed.set(nextFeature());
     Panel panel;
     for(auto& p:m.layout.panels)if(p.focus==featured){panel=p;break;}
     if(panel.focus==Count){
@@ -549,9 +619,12 @@ void SaverFrame::chooseSides(const Layout& layout,const Config& c){
     }
     // One column at each side on 16:9, two on ultrawides. Honor existing
     // locks even if the user has pinned more than that many instruments.
-    size_t capacity=std::max<size_t>(width>=2*height?8:4,pinned.count());
-    bool move=c.shuffle && !layout.held && lastMoveAt && lastMoveAt!=layout.moveAt;
-    lastMoveAt=layout.moveAt;
+    size_t capacity=width>=2*height?8:4;
+    if(c.selectedSkin().quasar)capacity+=width>=2*height?12:8;
+    capacity=std::max(capacity,pinned.count());
+    const Tick deadline=c.shuffle?layout.moveAt:layout.focusAt;
+    bool move=!layout.held && lastMoveAt && lastMoveAt!=deadline;
+    lastMoveAt=deadline;
     if(pool.size()<=capacity){sides=std::move(pool);return;}
     auto contains=[](const vector<Metric>& v,Metric id){
         return std::find(v.begin(),v.end(),id)!=v.end();
@@ -653,7 +726,8 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
                 grid.usedRows=0;grid.usedBars=survey.bars;
                 if(!atlas.resize(grid))return false;
                 size_t start=layout.held?mapBarStart%bars.size():0;
-                if(bars.size()>size_t(survey.bars) && !layout.held && config.shuffle){
+                if(bars.size()>size_t(survey.bars))layout.mixWaiting(bars,survey.bars);
+                if(bars.size()>size_t(survey.bars) && !layout.held){
                     const int interval=std::max(8,config.switchSeconds);
                     start=(utc/interval*survey.bars)%bars.size();
                     if(utc%interval+5>=Tick(interval))for(int i=0;i<survey.bars;++i)
@@ -691,7 +765,8 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
     if(featured!=Count)displayed.set(featured);
     for(auto id:sides)displayed.set(id);
     for(auto& bar:layout.strips)markBar(bar);
-    if(featured==Count)for(auto& p:layout.panels)displayed.set(p.focus);
+    // An empty layout still contains one placeholder cell.
+    if(featured==Count)for(auto& p:layout.panels)if(p.focus!=Count)displayed.set(p.focus);
     // Leave the center out of the small tile atlas. Avoid rendering hidden
     // panels or preparing their map caches until they actually rotate in.
     Channels visible;
@@ -705,6 +780,15 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
         // once, including the large feature drawn directly onto the wall.
         size_t start=size_t(height/8)*width;
         phosphor(flat.data()+start,flat.size()-start,config.color,bg);
+    }
+    if(config.selectedSkin().quasar){
+        // Keep straight plot axes and the sampled charcoal background. The
+        // motion layer should draw its sweeps in flat coordinates as well.
+        unsigned light=unsigned(std::clamp(config.brightness,20,100)*2.56+.5);
+        for(size_t i=0;i<flat.size();++i)pixels[i]=0xff000000u|mixRgb(bg,flat[i],light);
+        reflectQuasar(*this,edges,bg);
+        brightness=-1;
+        return true;
     }
     bloom(*this,bg);
     sharpen(*this,bg);
@@ -759,12 +843,19 @@ class SaverRenderer {
     std::condition_variable wake;
     std::unique_ptr<Request> pending;
     SaverImage slot;
+    // A wall transition only runs when the readings change. Live numbers,
+    // moving objects and the animated full map keep their normal cadence.
+    bool allowFade=false;
+    Metric nextFeature=Count,shownFeature=Count;
+    vector<uint32_t> previousWall;
+    int fadeSteps=0;
     bool stopping=false,complete=false;
     std::thread worker;
 
     void run(){
         // Create and release the atlas DC on this same long-lived thread.
         SaverFrame frame;frame.widget=widget&&!windowed;frame.survey.windowed=windowed;
+        MapDetails details;
         bool mapAnimating=false;
         ReadingSet displayed;
         FrameTimer timer;
@@ -781,6 +872,7 @@ class SaverRenderer {
             if(!mapAnimating || start>due+std::chrono::milliseconds(8))due=start;
             Tick now=motionTime();
             bool ok=true;
+            const bool wallFade=!widget && request && request->live && request->config.animate && !request->config.fullMap;
             if(request){
                 frame.atlas.motion.live=request->live;
                 if(windowed)frame.survey.manual=std::move(request->manual);
@@ -795,6 +887,14 @@ class SaverRenderer {
                 output.mapType=frame.survey.featured;output.displayed=displayed;
                 mapAnimating=frame.survey.animating();
             }
+            // A zoom can cross several tile levels. Only request the stopped
+            // camera, and let the existing frame loop present the result.
+            auto& view=frame.survey;
+            if(ok && frame.widget && view.config.fullMap && !view.moving &&
+               !FullMapView::isScene(view.featured) && view.radius>0){
+                view.manual.miles=view.radius;
+                details.update(nullptr,view.manual,view.config,{0,0,view.mapWidth,view.mapHeight});
+            }
             request.reset();
             if(ok && mapAnimating){
                 // Enter a zoom at its own cadence, even from a slow orbit.
@@ -803,7 +903,11 @@ class SaverRenderer {
             }
             lock.lock();
             if(stopping)return;
-            if(ok){slot=std::move(output);complete=true;}
+            if(ok){
+                allowFade=wallFade;
+                nextFeature=frame.featured;
+                slot=std::move(output);complete=true;
+            }
             if(!PostMessageW(target,widget?widgetMapReady:frameReadyMsg,ok,0) || !ok)return;
         }
     }
@@ -837,9 +941,29 @@ public:
         pending.swap(next);
         wake.notify_one();
     }
+    // Only the window thread touches the transition buffer.
+    bool fading() const {return fadeSteps>0;}
+    void advanceFade(const SaverImage& image){
+        if(--fadeSteps==0){previousWall.clear();return;}
+        const unsigned weight=256/(1+fadeSteps);
+        for(size_t i=0;i<previousWall.size();++i)
+            previousWall[i]=mixRgb(previousWall[i],image.pixels[i],weight);
+    }
+    void presentWall(SaverImage& image,HDC dc,const RECT& display){
+        if(fading())previousWall.swap(image.pixels);
+        image.present(dc,display,motionTime());
+        if(fading())previousWall.swap(image.pixels);
+    }
     bool take(SaverImage& image){
         std::lock_guard<std::mutex> lock(mutex);
         if(!complete)return false;
+        if(allowFade && image.width==slot.width && image.height==slot.height &&
+           image.pixels.size()==slot.pixels.size() && !image.pixels.empty() &&
+           (image.displayed!=slot.displayed || shownFeature!=nextFeature)){
+            previousWall.swap(image.pixels);
+            fadeSteps=5;
+        }
+        shownFeature=nextFeature;
         // Return the old front buffer for reuse on the next request.
         std::swap(slot,image);
         complete=false;
@@ -988,11 +1112,12 @@ void ScreenSaver::update(const Model& model,const Config& settings){
 void ScreenSaver::presentNext(){
     ready=false;
     if(!renderer || !renderer->take(image))return;
-    if(image.motion.tracks.empty()){
+    if(!renderer->fading() && image.motion.tracks.empty()){
         if(ticking)KillTimer(window,motionTimer);
         ticking=false;
     }else if(!ticking){
         ticking=SetTimer(window,motionTimer,motionInterval,nullptr)!=0;
+        if(!ticking)while(renderer->fading())renderer->advanceFade(image);
     }
     InvalidateRect(window,&display,FALSE);
     UpdateWindow(window);
@@ -1014,7 +1139,13 @@ LRESULT CALLBACK ScreenSaver::proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     case WM_TIMER:
         if(wp==motionTimer && s->ticking && !s->leaving){
-            if(s->ready)s->presentNext();
+            if(s->renderer && s->renderer->fading()){
+                s->renderer->advanceFade(s->image);
+                InvalidateRect(w,&s->display,FALSE);
+                if(!s->renderer->fading() && !s->ready && s->image.motion.tracks.empty()){
+                    KillTimer(w,motionTimer);s->ticking=false;
+                }
+            }else if(s->ready)s->presentNext();
             else if(HDC dc=GetDC(w)){
                 s->image.animate(dc,s->display,motionTime());
                 ReleaseDC(w,dc);
@@ -1025,7 +1156,8 @@ LRESULT CALLBACK ScreenSaver::proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         PAINTSTRUCT ps{};HDC dc=BeginPaint(w,&ps);
         if(!s->image.pixels.empty()){
             auto& r=s->display;
-            s->image.present(dc,r,motionTime());
+            if(s->renderer)s->renderer->presentWall(s->image,dc,r);
+            else s->image.present(dc,r,motionTime());
             ExcludeClipRect(dc,r.left,r.top,r.right,r.bottom);
         }
         SetDCBrushColor(dc,s->background);

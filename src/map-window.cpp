@@ -50,6 +50,21 @@ void pill(HDC dc,RECT r,int radius,COLORREF color){
 #include "street-tiles.inc"
 #include "contours.inc"
 
+void MapDetails::stop(HWND window,ManualMap& map){
+    stopStreets(window,map);
+    stopContours(window,map);
+}
+void MapDetails::update(HWND window,ManualMap& map,const Config& c,RECT plot){
+    if(window && !c.browsingMap){stop(window,map);return;}
+    int w=plot.right-plot.left,h=plot.bottom-plot.top;
+    // Keep the last close-up cached while the widget tours more distant
+    // readings. The plot only binds masks at their supported scales.
+    if(window || map.miles<=detailMapMiles || (!c.on(Roads) && !c.waterways))
+        updateStreets(window,map,c,w,h);
+    if(window || map.miles<=500 || !c.topography)
+        updateContours(window,map,c,w,h);
+}
+
 bool MapWindow::supports(Metric id){return id==LaunchBar || (mapSource(id) && !FullMapView::isScene(id));}
 void MapWindow::toggleGroup(Config& config,Mode group){
     // Use the same membership as the rail, even when a category is folded.
@@ -203,7 +218,7 @@ bool MapWindow::rememberSize(Config& config) const {
     return true;
 }
 void MapWindow::close(){
-    stopStreets();stopContours();
+    details.stop(window,manual);
     map.reset();cards.reset();readings=false;
     if(window)DestroyWindow(window);
     focus=Count;pressed=hover=cursor=-1;dragging=false;
@@ -262,8 +277,7 @@ void MapWindow::submit(const Model& model,const Config& active){
     manual.layer=focus;
     manual.startingCity=home;
     manual.dpi=dpi/96.f;
-    updateStreets(active);
-    updateContours(active);
+    details.update(window,manual,active,plotRect());
     map.submitWindow(window,model,active,area,manual);
 }
 void MapWindow::refresh(){
@@ -356,7 +370,7 @@ void MapWindow::updateFacts(ReadingSet& pending,ReadingSet& queued,Deadlines& ti
 }
 void MapWindow::indicate(ReadingSet pending,ReadingSet queued,Deadlines times){
     auto previous=factBusy,previousBase=baseBusy;
-    if(streets && streets->active && streets->camera.roads && streets->busy())pending.set(Roads);
+    if(details.streets && details.streets->active && details.streets->camera.roads && details.streets->busy())pending.set(Roads);
     updateFacts(pending,queued,times);
     queued&=~pending;
     deadlines=times;
@@ -539,7 +553,7 @@ void MapWindow::act(int id){
     else if(id==MapPage || id==ReadingsPage){
         focus=Count;
         if(readings!=(id==ReadingsPage)){
-            stopStreets();stopContours();
+            details.stop(window,manual);
             readings=id==ReadingsPage;
             // Keep the map's center, zoom and selection but stop its renderer.
             map.reset();pan={};cards.reset();KillTimer(window,4);
@@ -755,8 +769,8 @@ void MapWindow::chrome(HDC dc){
     vector<wstring> tipSources;
     // These two switches fetch tiles on camera changes, so only show a
     // spinner while a worker is running. There is no timed refresh.
-    const bool terrainBusy=contours && contours->active && !contours->ready();
-    const bool waterBusy=streets && streets->active && streets->camera.water && streets->busy();
+    const bool terrainBusy=details.contours && details.contours->active && !details.contours->ready();
+    const bool waterBusy=details.streets && details.streets->active && details.streets->camera.water && details.streets->busy();
     auto status=[&](int y,bool busy,Tick deadline,const Row& row){
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -1330,7 +1344,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_EXITSIZEMOVE:PostMessageW(host,mapEvent,SaveWindow,0);return 0;
     case WM_SIZE:
-        if(wp==SIZE_MINIMIZED){stopStreets();stopContours();KillTimer(window,1);pan={};map.reset();return 0;}
+        if(wp==SIZE_MINIMIZED){details.stop(window,manual);KillTimer(window,1);pan={};map.reset();return 0;}
         width=LOWORD(lp);height=HIWORD(lp);
         layout();InvalidateRect(window,nullptr,FALSE);
         SetTimer(window,1,90,nullptr);
@@ -1350,13 +1364,13 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
             RECT list{0,first,side,last};InvalidateRect(window,&list,FALSE);
         }
         if(wp==6){
-            if(!contours || readings || IsIconic(window)){KillTimer(window,6);return 0;}
-            if(contours->ready() && GetTickCount64()>=contours->start)PostMessageW(host,mapEvent,RedrawMap,0);
+            if(!details.contours || readings || IsIconic(window)){KillTimer(window,6);return 0;}
+            if(details.contours->ready() && GetTickCount64()>=details.contours->start)PostMessageW(host,mapEvent,RedrawMap,0);
             return 0;
         }
         if(wp==5){
-            if(!streets || readings || IsIconic(window)){KillTimer(window,5);return 0;}
-            if(streets->changed(manual.streets))PostMessageW(host,mapEvent,RedrawMap,0);
+            if(!details.streets || readings || IsIconic(window)){KillTimer(window,5);return 0;}
+            if(details.streets->changed(manual.streets))PostMessageW(host,mapEvent,RedrawMap,0);
             return 0;
         }
         if(wp==4){
@@ -1538,7 +1552,7 @@ LRESULT MapWindow::message(UINT msg,WPARAM wp,LPARAM lp){
     case WM_NCLBUTTONDOWN:stopSearch();dismiss();break;
     case widgetMapReady:
         if(readings)return 0;
-        if(!wp){stopStreets();stopContours();pan={};map.reset();}
+        if(!wp){details.stop(window,manual);pan={};map.reset();}
         else if(map.take()){
             const auto& next=map.image.picks;
             if(!panning && pan.destination.valid() && next.lat==pan.destination.lat &&

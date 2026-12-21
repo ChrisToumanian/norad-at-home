@@ -158,6 +158,7 @@ MapInk inks(const MapLayer& layer){
         case Skin::Evangelion:return {0xffa343,0xf6d89e,0x69f3bf,0x79c6e7,0x83b8c9};
         case Skin::Polar:return {0x73d5c9,0xd2e5f4,0x74b9ff,0x55c0d2,0x98c3d7};
         case Skin::FrutigerAero:return {0xb6ed71,0xd7f6ff,0x5cf4e1,0x5acaff,0x92d3ea};
+        case Skin::Quasar:return {0x8ebcd1,0xb8b8b8,0x58c9e8,0x0088a9,0x8ebcd1};
         case Skin::Amp:return {0xffd56a,0x94f786,0x70c8f6,0x77b9eb,0xa7adcc};
         default:return {0xdca05d,0xcac0f1,0x4fdbce,0x68c7e9,0x7ab7cf};
     }
@@ -601,7 +602,8 @@ bool MapLayer::prepare(const Place& place,int miles,int cell,bool satellite,int 
     Bitmap image(w,h,w*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
     Graphics canvas(&image);
     canvas.SetPageUnit(UnitPixel);
-    Color ocean=scope?(wall?Color(13,12,36):Color(63,53,45,141)):
+    Color ocean=palette==Skin::Quasar?(wall?Color(4,46,57):Color(99,0,89,114)):
+                scope?(wall?Color(13,12,36):Color(63,53,45,141)):
                       (wall?Color(5,30,46):Color(54,25,108,156));
     canvas.Clear(wire?Color(0,0,0,0):ocean);
     canvas.TranslateTransform(w*.5f,h*.5f);

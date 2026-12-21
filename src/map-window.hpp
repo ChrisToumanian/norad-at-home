@@ -1,6 +1,7 @@
 #pragma once
 #include "screensaver.hpp"
 #include "map-search.hpp"
+#include "map-details.hpp"
 
 namespace hud {
 constexpr UINT mapEvent=WM_APP+31;
@@ -8,15 +9,8 @@ enum MapAction { RefreshMap, CloseMap, MapSettings, MapSaver, MapQuit, ChangeRea
 
 // The tray owns the configuration and feeds. This window owns only its
 // navigation, transient focus and the renderer for the current view.
-struct StreetLoader;
-struct ContourLoader;
 struct MapWindow {
-    std::shared_ptr<StreetLoader> streets;
-    std::shared_ptr<ContourLoader> contours;
-    void stopContours();
-    void updateContours(const Config& c);
-    void stopStreets();
-    void updateStreets(const Config& c);
+    MapDetails details;
     HWND window=nullptr;
     WidgetMap map;
     wstring flightLedger;

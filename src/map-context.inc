@@ -64,7 +64,7 @@ struct Context {
     bool wall;
     MapLayer& map;
     const MapInk ink=inks(map);
-    const uint32_t landColor=map.scope?0xff030308:0xff050c12;
+    const uint32_t landColor=map.palette==Skin::Quasar?0xff111111:map.scope?0xff030308:0xff050c12;
     std::map<int,ReliefTile> relief;
     // Keep a local high point in each part of the patch. Otherwise a
     // single high range can evict every lower ridge before labeling.

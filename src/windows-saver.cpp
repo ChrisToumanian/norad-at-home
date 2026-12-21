@@ -146,7 +146,9 @@ int runPreview(HINSTANCE module,HWND parent){
     Preview preview;
     preview.parent=parent;
     auto& c=preview.config;
-    if(!loadConfig(settingsPath(false),c) && !loadConfig(settingsPath(true),c))c.color=c.skinPrimary();
+    if(!loadConfig(settingsPath(false),c))loadConfig(settingsPath(true),c);
+    c=c.saverView();
+    c.fullMap=false; // The tiny Control Panel sample uses sky readings only.
     c.setAllReadings(false);
     for(auto id:{StarChart,Planets,Moon,Sun})c.setReading(id,true);
     auto child=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_NOPARENTNOTIFY,wc.lpszClassName,L"",

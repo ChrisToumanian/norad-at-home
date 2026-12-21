@@ -4,6 +4,11 @@ Extract all files into a permanent folder you can write to. Keep the two
 programs and Skins folder together. Running from inside the ZIP prevents
 Windows from finding the same files the next time you sign in.
 
+UPDATES
+Open Settings > General > Check for updates to check GitHub on demand.
+Choose Download update to see progress. After verification, choose
+Install and restart. The app keeps your preferences and custom skins.
+
 WINDOWED MODE
 Open norad-at-home.exe. New installations open on Map. Drag to pan,
 scroll to zoom and click a marker for details. Click the city to go home.
@@ -42,6 +47,11 @@ icon and choose Map window for a temporary look. To return to the window
 by default, open Settings > Widget and turn Widget mode off.
 
 WINDOWS SCREEN SAVER
+New setups use Quasar for the screen saver and Default for the widget.
+Choose a separate skin, monitor and brightness in Settings > Screen Saver.
+Click Test to try it, then press Esc to return. To enable it in Windows,
+follow these steps.
+
 1. Open norad-at-home.exe. Right-click its tray icon and choose Install
    screen saver. Confirm the file location. This works even if AutoCAD
    opens .scr files. Your file associations stay the same.
@@ -54,8 +64,8 @@ Screen saver. Choose (None) or another screen saver before moving or
 deleting this folder. Windows manages sign-in and the idle timer.
 
 FULL SIZE MAP
-Full size map starts off. Turn it on in Settings > Widget for both the
-widget and the screen saver. The bars above it can still rotate.
+Full size map starts off. Turn it on separately under Widget and Screen
+Saver in Settings. The bars above it can still rotate.
 The tour starts near your city and widens as it changes categories.
 Set Per reading to 1-64 to choose how many contacts to highlight, nearest
 first. The default is eight. Extra markers stay visible.
@@ -81,13 +91,13 @@ norad-at-home.json in this folder, with a per-user fallback in LocalAppData.
 Use Settings in either program. The small Windows preview uses local sky
 calculations. The full screen uses your enabled readings, including live
 feeds. Turn off anything you don't want others to see while you're away.
-The selected monitor shows the wall. Other monitors go black. Move the
+The selected monitor shows the wall. Others use the skin background. Move the
 mouse or press Esc to leave. You can also start it manually from the tray.
 
 SKINS
-Select a skin in Widget to apply its primary color. Choose color overrides
-it and Reset restores it. Choose Default, Evangelion, Polar, Techtronic,
-Frutiger Aero, Amp or Jet.
+Choose Default, Quasar, Evangelion, Polar, Techtronic, Frutiger Aero,
+Amp or Jet separately in Widget and Screen Saver. Choose color sets a
+custom primary color. Reset restores the skin's primary color.
 Edit the matching JSON file in Skins to change the clock fonts, sizes,
 colors and screen saver background.
 Restart both programs. Missing or invalid files use built-in defaults.

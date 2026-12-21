@@ -516,7 +516,7 @@ static int testInstruments(){
         CHECK(selected.launches==(i==AllMode||i==SpaceMode) && selected.satelliteMap==(i==AllMode||i==SpaceMode));
         CHECK(selected.nowPlaying==(i==AllMode||i==SystemMode));
         CHECK(selected.graph==selected.nowPlaying && selected.meter==selected.nowPlaying);
-        CHECK(selected.publicIp==(i==AllMode||i==NetworkMode));
+        CHECK(selected.publicIp==(i==NetworkMode));
         CHECK(selected.aircraftMap==(i==AllMode||i==TrafficMode) && selected.aircraftMap==selected.marineMap);
     }
     {

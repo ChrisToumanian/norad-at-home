@@ -173,9 +173,7 @@ void EnergyMeter::save(){
     if(saveObject(path,data))dirty=false;
 }
 
-bool loadConfig(const wstring& path, Config& c){
-    Json obj;
-    if(!loadObject(path,obj))return false;
+static void loadDisplay(const Json& obj,DisplayOptions& c){
     auto integer=[&](const char* key,int def,int lo,int hi){
         auto val=num(obj,key,def);
         return val>=lo&&val<=hi?int(val):def;
@@ -187,6 +185,44 @@ bool loadConfig(const wstring& path, Config& c){
         const auto& list=skins();
         if(auto old=legacySkin(key))key=list[old].key;
         for(size_t i=0;i<list.size();++i)if(list[i].key==key){c.skin=i;break;}
+    }
+    // Earlier settings used orange as a sentinel. Keep literal orange available
+    // as a user override and follow edits to the skin when no override is set.
+    c.color=integer("primaryBGR",c.skinPrimary(),0,0xffffff);
+    bool useSkinPrimary=c.color==orange;
+    flag("useSkinPrimary",useSkinPrimary);
+    if(useSkinPrimary)c.color=c.skinPrimary();
+    c.brightness=integer("brightness",100,20,100);
+    c.scale=integer("scale",defaultScale,75,200);
+    if(std::find(std::begin(scales),std::end(scales),c.scale)==std::end(scales))c.scale=defaultScale;
+    auto interval=num(obj,"switchSeconds",defaultSwitchSeconds);
+    auto match=std::find(std::begin(switchIntervals),std::end(switchIntervals),interval);
+    c.switchSeconds=match==std::end(switchIntervals)?defaultSwitchSeconds:*match;
+    c.monitor=str(obj,"monitor");
+    flag("shuffle",c.shuffle);flag("animate",c.animate);
+    c.fullMap=obj.get("fullMap").is<bool>() && obj.get("fullMap").get<bool>();
+    c.mapHighlights=integer("mapHighlights",int(mapHighlightLimit),1,int(mapFeedLimit));
+}
+
+bool loadConfig(const wstring& path, Config& c){
+    Json obj;
+    if(!loadObject(path,obj))return false;
+    auto integer=[&](const char* key,int def,int lo,int hi){
+        auto val=num(obj,key,def);
+        return val>=lo&&val<=hi?int(val):def;
+    };
+    auto flag=[&](const char* key,bool& v){if(obj.get(key).is<bool>())v=obj.get(key).get<bool>();};
+    loadDisplay(obj,c);
+    if(obj.get("screenSaver").is<picojson::object>()){
+        loadDisplay(obj.get("screenSaver"),c.screenSaver);
+    }else{
+        // Import the previous monitor, brightness and timing without coupling
+        // a first-time screen saver selection to the desktop skin.
+        c.screenSaver=c;
+        if(c.skin!=Skin::Quasar){
+            c.screenSaver.skin=Skin::Quasar;
+            c.screenSaver.color=c.screenSaver.skinPrimary();
+        }
     }
     c.language=languageFromCode(str(obj,"language"));
     c.mask=integer("readings",c.mask,0,(1<<Count)-1);
@@ -202,24 +238,10 @@ bool loadConfig(const wstring& path, Config& c){
     if(savedCount<=Adapter && (c.on(Rx)||c.on(Tx)))c.mask|=bit(Adapter);
     if(savedCount<=Marine && c.on(Aircraft))c.mask|=bit(Marine);
     flag("publicIp",c.publicIp);
-    // Earlier settings used orange as a sentinel. Keep literal orange available
-    // as a user override and follow edits to the skin when no override is set.
-    c.color=integer("primaryBGR",c.skinPrimary(),0,0xffffff);
-    bool useSkinPrimary=c.color==orange;
-    flag("useSkinPrimary",useSkinPrimary);
-    if(useSkinPrimary)c.color=c.skinPrimary();
-    c.brightness=integer("brightness",100,20,100);
     c.corner=integer("corner",0,0,3);
-    c.scale=integer("scale",defaultScale,75,200);
-    if(std::find(std::begin(scales),std::end(scales),c.scale)==std::end(scales))c.scale=defaultScale;
     c.margin=integer("margin",20,0,120);
     c.columns=integer("columns",1,1,maxGrid);
     c.rows=integer("rows",1,1,maxGrid);
-    auto interval=num(obj,"switchSeconds",defaultSwitchSeconds);
-    auto match=std::find(std::begin(switchIntervals),std::end(switchIntervals),interval);
-    c.switchSeconds=match==std::end(switchIntervals)?defaultSwitchSeconds:*match;
-    c.monitor=str(obj,"monitor");
-    flag("shuffle",c.shuffle);flag("animate",c.animate);
     c.windowed=true;c.windowMaximized=false;
     flag("windowed",c.windowed);flag("windowMaximized",c.windowMaximized);
     c.windowDensity=integer("windowDensity",defaultDensity,10,maxDensity);
@@ -236,8 +258,6 @@ bool loadConfig(const wstring& path, Config& c){
     if(groups&(1u<<9))c.windowGroups|=(1u<<TrafficMode)|(1u<<EnvironmentMode); // Local maps
     c.windowWidth=integer("windowWidth",1400,810,16384);
     c.windowHeight=integer("windowHeight",866,520,16384);
-    c.fullMap=obj.get("fullMap").is<bool>() && obj.get("fullMap").get<bool>();
-    c.mapHighlights=integer("mapHighlights",int(mapHighlightLimit),1,int(mapFeedLimit));
     flag("nowPlaying",c.nowPlaying);
     flag("launches",c.launches);flag("spaceXOnly",c.spaceXOnly);flag("hideEmptyLaunches",c.hideEmptyLaunches);
     auto radius=num(obj,"launchRadius",500);
@@ -353,20 +373,29 @@ bool loadConfig(const wstring& path, Config& c){
     if(p.valid())c.place=p;
     return true;
 }
-bool saveConfig(const wstring& path,const Config& c){
-    if(path.empty())return false;
-    picojson::object obj;
+static void saveDisplay(picojson::object& obj,const DisplayOptions& c){
     obj["skin"]=Json(utf8(c.theme()?c.theme()->key:L"default"));
-    obj["language"]=Json(utf8(c.locale().code));
-    obj["readings"]=Json(double(c.mask));obj["readingCount"]=Json(double(Count));
     obj["primaryBGR"]=Json(double(c.color));
     obj["useSkinPrimary"]=Json(c.color==c.skinPrimary());
-    obj["brightness"]=Json(double(c.brightness));obj["corner"]=Json(double(c.corner));
-    obj["scale"]=Json(double(c.scale));obj["margin"]=Json(double(c.margin));
-    obj["columns"]=Json(double(c.columns));obj["rows"]=Json(double(c.rows));
+    obj["brightness"]=Json(double(c.brightness));
+    obj["scale"]=Json(double(c.scale));
     obj["switchSeconds"]=Json(double(c.switchSeconds));
     obj["monitor"]=Json(utf8(c.monitor));obj["shuffle"]=Json(c.shuffle);
     obj["animate"]=Json(c.animate);obj["fullMap"]=Json(c.fullMap);
+    obj["mapHighlights"]=Json(double(c.mapStopLimit()));
+}
+
+bool saveConfig(const wstring& path,const Config& c){
+    if(path.empty())return false;
+    picojson::object obj;
+    saveDisplay(obj,c);
+    picojson::object screenSaver;
+    saveDisplay(screenSaver,c.screenSaver);
+    obj["screenSaver"]=Json(screenSaver);
+    obj["language"]=Json(utf8(c.locale().code));
+    obj["readings"]=Json(double(c.mask));obj["readingCount"]=Json(double(Count));
+    obj["corner"]=Json(double(c.corner));obj["margin"]=Json(double(c.margin));
+    obj["columns"]=Json(double(c.columns));obj["rows"]=Json(double(c.rows));
     obj["windowed"]=Json(c.windowed);obj["windowMaximized"]=Json(c.windowMaximized);
     obj["windowDensity"]=Json(double(c.windowDensity));
     obj["windowMinutes"]=Json(double(c.windowMinutes));
@@ -376,7 +405,6 @@ bool saveConfig(const wstring& path,const Config& c){
     for(int i=0;i<ModeCount;++i)if(c.windowGroups&(1u<<i))groups|=1u<<sidebarBits[i];
     obj["windowGroups"]=Json(double(groups));
     obj["windowWidth"]=Json(double(c.windowWidth));obj["windowHeight"]=Json(double(c.windowHeight));
-    obj["mapHighlights"]=Json(double(c.mapStopLimit()));
     obj["nowPlaying"]=Json(c.nowPlaying);
     obj["launches"]=Json(c.launches);obj["spaceXOnly"]=Json(c.spaceXOnly);
     obj["hideEmptyLaunches"]=Json(c.hideEmptyLaunches);obj["launchRadius"]=Json(double(c.launchRadius));

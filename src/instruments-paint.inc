@@ -3,6 +3,7 @@
         Pen pen(tint,width);g.DrawEllipse(&pen,x-radius,y-radius,2*radius,2*radius);
     }
     void graph(const Instrument& v,float x,float y,float width,float height,double fixedHigh=-1){
+        if(quasar()){qGraph(v,x,y,width,height,fixedHigh);return;}
         for(int i=0;i<=3;i++)stroke(x,y+height*i/3,x+width,y+height*i/3,faded(ice,72),.65f);
         for(int i=0;i<=8;i++)stroke(x+width*i/8,y,x+width*i/8,y+height,faded(ice,54),.65f);
         if(isScope())scopeRule(x,y,width,height,hot);
@@ -183,6 +184,7 @@
         float zoom=1+moreY/102;
         constexpr float sizes[]={1.85f,2.3f,2.5f,2.f,3.3f,2.9f,2.4f,2.4f};
         if(v.points.size()!=std::size(sizes))return;
+        if(quasar()){qPlanets(v,focus);return;}
         if(skin)calibration(cx-40*zoom,cy-40*zoom,80*zoom,80*zoom);
         const Color gold(255,209,100);
         auto disk=[&](float x,float y,float r,Color color){
@@ -893,8 +895,8 @@
         }
         if(v.session){eventTerminal(*v.session);return;}
         if(newsReading(l.focus)){headlines(v,focus);return;}
-        if(v.airField){pollutionPanel(v);return;}
-        if(skin && !v.offline){
+        if(v.airField){if(quasar())qField(v);else pollutionPanel(v);return;}
+        if(skin && !quasar() && !v.offline){
             if(v.kind==Instrument::Lunar||v.kind==Instrument::Jovian||v.kind==Instrument::Solar)
                 calibration(17,38,154+moreX,80+moreY);
             if(v.kind==Instrument::StarDome||v.kind==Instrument::World)
@@ -926,7 +928,7 @@
             region(v,focus);
             if(!v.times.empty())line2=config.timeLabel(v.times[(model.viewUtc-v.stamp)%v.times.size()]);
             break;
-        case Instrument::Lunar:diskOfMoon(v.phase);break;
+        case Instrument::Lunar:if(quasar())qLunar(v.phase);else diskOfMoon(v.phase);break;
         case Instrument::Solar:case Instrument::Map:region(v,focus);break;
         case Instrument::Table:{
             auto n=v.points.size();
@@ -951,6 +953,7 @@
             Color palette[]{hot,ice,mint,faded(hot,184),faded(ice,172),faded(hot,99)};
             double total=0;for(auto mw:v.trace)total+=mw;
             if(v.trace.size()!=6 || !(total>0))break;
+            if(quasar()){qMix(v,total);break;}
             float x=10;
             for(int i=0;i<6;++i){
                 double share=v.trace[i]/total;

@@ -17,6 +17,7 @@ END
 12 RCDATA "Skins/Frutiger Aero.json"
 13 RCDATA "Skins/Amp.json"
 14 RCDATA "Skins/Jet.json"
+23 RCDATA "Skins/Quasar.json"
 15 RCDATA "third_party/maps/borders.bin"
 16 RCDATA "third_party/maps/transport.bin"
 17 RCDATA "third_party/maps/marnet.bin"
@@ -26,8 +27,8 @@ END
 21 RCDATA "third_party/maps/news-places.bin"
 22 RCDATA "third_party/maps/towns.bin"
 1 VERSIONINFO
-FILEVERSION 1,28,1,0
-PRODUCTVERSION 1,28,1,0
+FILEVERSION 1,29,0,0
+PRODUCTVERSION 1,29,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -36,9 +37,9 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "FileDescription", "NORAD@home\0"
-   VALUE "FileVersion", "1.28.1\0"
+   VALUE "FileVersion", "1.29.0\0"
    VALUE "ProductName", "NORAD@home\0"
-   VALUE "ProductVersion", "1.28.1\0"
+   VALUE "ProductVersion", "1.29.0\0"
    VALUE "OriginalFilename", "norad-at-home.exe\0"
   END
  END

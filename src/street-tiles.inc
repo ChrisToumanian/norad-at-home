@@ -1,4 +1,4 @@
-// Windowed close-up detail. Only one download runs at a time. The
+// Close-up map detail. Only one download runs at a time. The
 // worker owns decoded tiles and publishes immutable, screen-sized masks.
 namespace street {
 struct Line { int16_t x,y,xx,yy;unsigned char weight;bool water,area=false,ocean=false; };
@@ -303,7 +303,7 @@ struct StreetLoader {
     }
 };
 
-void MapWindow::stopStreets(){
+void MapDetails::stopStreets(HWND window,ManualMap& manual){
     if(window)KillTimer(window,5);
     manual.streets.reset();
     if(streets && streets->active){
@@ -311,14 +311,12 @@ void MapWindow::stopStreets(){
         std::atomic_store(&streets->result,std::shared_ptr<const StreetRaster>{});
     }
 }
-void MapWindow::updateStreets(const Config& c){
-    auto plot=plotRect();
-    int w=plot.right-plot.left,h=plot.bottom-plot.top;
+void MapDetails::updateStreets(HWND window,ManualMap& manual,const Config& c,int w,int h){
     bool roads=c.on(Roads) && manual.miles<=detailMapMiles;
     bool water=c.waterways && manual.miles<=detailMapMiles;
-    if(!c.browsingMap || (!roads && !water) || !c.place.valid() ||
+    if((!roads && !water) || !c.place.valid() ||
        w<=0 || h<=0 || std::abs(c.place.lat)>=85){
-        stopStreets();
+        stopStreets(window,manual);
         if(streets && !streets->busy())streets.reset();
         return;
     }
@@ -332,7 +330,7 @@ void MapWindow::updateStreets(const Config& c){
            (manual.streets && !manual.streets->overlaps(c.place,manual.miles)))manual.streets.reset();
         ++loader.generation;loader.active=true;loader.camera=next;
         loader.settle=now+180; // Wheel and pan gestures often cross several tile levels.
-        SetTimer(window,5,80,nullptr);
+        if(window)SetTimer(window,5,80,nullptr);
     }
     if(loader.settle){
         if(now<loader.settle || loader.busy())return;
@@ -343,12 +341,12 @@ void MapWindow::updateStreets(const Config& c){
         try{
             loader.worker=std::async(std::launch::async,&StreetLoader::render,&loader,next,
                                      loader.generation.load(),bool(manual.streets));
-        }catch(...){KillTimer(window,5);}
+        }catch(...){if(window)KillTimer(window,5);}
     }
     bool done=!loader.busy();
     manual.streets=std::atomic_load(&loader.result);
     if(done){
-        KillTimer(window,5);
+        if(window)KillTimer(window,5);
         if(loader.worker.valid())try{loader.worker.get();}catch(...){}
     }
 }

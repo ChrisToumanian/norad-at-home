@@ -50,8 +50,7 @@ struct LastFix {
     std::shared_ptr<const Contact> item;
 };
 using RecentFixes=std::shared_ptr<const vector<LastFix>>;
-// The map window shares an immutable coverage mask with the render thread.
-// It is never requested by the desktop widget or the screen saver.
+// Full-size maps share immutable coverage masks with the tile workers.
 struct StreetRaster {
     int width=0,height=0;
     vector<unsigned char> ink;
@@ -76,9 +75,9 @@ struct RasterView {
     void bind(std::shared_ptr<const StreetRaster> raster,const Place& place,int width,int height,double miles);
     unsigned char sample(double x,double y)const;
     unsigned char at(int x,int y)const;
-    unsigned shoreColor(unsigned rgb,unsigned char value)const;
-    unsigned tint(unsigned rgb,unsigned char value)const;
-    unsigned streetColor(unsigned rgb,unsigned char value)const;
+    unsigned shoreColor(unsigned rgb,unsigned char value,size_t palette=Skin::Default)const;
+    unsigned tint(unsigned rgb,unsigned char value,size_t palette=Skin::Default)const;
+    unsigned streetColor(unsigned rgb,unsigned char value,size_t palette=Skin::Default)const;
 };
 // One session per interactive window. Only its renderer thread touches
 // this ledger. Recreating a renderer for resize or minimize preserves it.

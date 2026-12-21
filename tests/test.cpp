@@ -57,7 +57,12 @@ static int testSkins(){
         CHECK(!parseSkin(bad,custom));
     CHECK(!parseSkin(std::string(65537,' '),custom) && !parseSkin(std::string(1000,'['),custom));
     CHECK(custom.name==L"Vector");
-    CHECK(skins().size()>=7);
+    CHECK(skins().size()>=8);
+    const auto& quasar=skins()[Skin::Quasar];
+    CHECK(quasar.name==L"Quasar" && quasar.key==L"Quasar.json" && quasar.quasar);
+    CHECK(quasar.colors[Skin::Primary]==RGB(0,136,169) && quasar.colors[Skin::Guide]==RGB(255,68,0));
+    CHECK(quasar.screensaver.background==0x111111 && quasar.screensaver.utc.color==0x61d9f8);
+    CHECK(quasar.layouts[Aircraft][0]==Skin::Track && quasar.layouts[Satellites][0]==Skin::Track);
     const auto& scope=skins()[Skin::Jet];
     CHECK(scope.name==L"Jet" && scope.key==L"Jet.json" && scope.scope);
     CHECK(scope.colors[Skin::Primary]==RGB(255,255,255));
@@ -816,12 +821,66 @@ static int testFullMap(){
         Model demo;demo.air.select(desk.place);demo.air.feed.ok=true;
         demo.air.feed.planes.push_back({L"TKR23",2,50,86,3500,112,0});
         demo.air.feed.planes[0].identify(L"",L"DC-10",L"DC10",false);
+        {
+            // The Quasar sweep is a separate animation. Erasing it must
+            // restore every pixel, even without a fresh sample.
+            Config q=desk;q.skin=Skin::Quasar;q.color=q.skinPrimary();
+            q.fullMap=false;q.animate=true;
+            Model radar=demo;radar.layout.grid=SaverFrame::gridFor(1280,720);
+            radar.layout.focus=Aircraft;radar.arrange(q);
+            SaverFrame view;view.atlas.motion.live=true;
+            CHECK(view.render(radar,q,1280,720,utc) && view.featured==Aircraft);
+            CHECK(std::count_if(view.motion.tracks.begin(),view.motion.tracks.end(),
+                                [](auto& t){return t.kind==MotionLayer::Rotate;})>=2);
+            auto base=view.pixels;
+            view.motion.paint(view.pixels.data(),view.width,view.height,5500,view.brightness);
+            CHECK(view.pixels!=base);
+            view.motion.restore(view.pixels.data(),view.width);
+            CHECK(view.pixels==base);
+            q.animate=false;
+            CHECK(view.render(radar,q,1280,720,utc+1) && view.motion.tracks.empty());
+        }
+        {
+            // Inject completed layers so the offline suite exercises exactly
+            // the same binding path as a live widget, without fetching tiles.
+            Config q=desk;q.skin=Skin::Quasar;q.setReading(Roads,true);
+            q.topography=q.waterways=true;
+            SaverFrame widget;widget.widget=true;
+            auto& v=widget.survey;
+            CHECK(widget.render(demo,q,800,450,utc,1000));
+            CHECK(v.radius<=detailMapMiles && !v.streetView.source);
+            auto mask=std::make_shared<StreetRaster>();
+            mask->center=q.place;mask->width=v.mapWidth;mask->height=v.mapHeight;mask->radius=v.radius;
+            mask->ink.resize(size_t(v.mapWidth)*v.mapHeight,50);
+            auto shore=std::make_shared<StreetRaster>(*mask);
+            shore->ink.assign(shore->ink.size(),1);
+            mask->shore=shore;
+            v.manual.streets=mask;v.manual.contours=shore;
+            auto offline=widget.pixels;
+            CHECK(widget.render(demo,q,800,450,utc,1000));
+            CHECK(v.streetView.source==mask && v.shoreView.source==shore && v.contourView.source==shore);
+            CHECK((v.base.transport&MapLayer::FineShore) && !(v.base.transport&MapLayer::Highways));
+            CHECK(widget.pixels!=offline);
+            CHECK(v.shoreView.shoreColor(0x111111,129,q.skin)==0x042e39);
+            CHECK(v.shoreView.shoreColor(0x042e39,1,q.skin)==0x111111);
+            CHECK(v.contourView.tint(0x042e39,160,q.skin)!=0x042e39);
+            q.waterways=q.topography=false;
+            CHECK(widget.render(demo,q,800,450,utc,1000));
+            CHECK(v.streetView.source && !v.shoreView.source && !v.contourView.source);
+            q.setReading(Roads,false);
+            CHECK(widget.render(demo,q,800,450,utc,1000));
+            CHECK(!v.streetView.source && !(v.base.transport&MapLayer::FineShore));
+            q.waterways=q.topography=true;
+            mask->center.lat+=10;shore->center.lat+=10;
+            CHECK(widget.render(demo,q,800,450,utc,1000));
+            CHECK(!v.streetView.source && !v.shoreView.source && !v.contourView.source);
+        }
         for(auto grid:{Grid{240,1,1},Grid{400,1,1},Grid{400,2,1},Grid{400,2,2},Grid{320,4,1}}){
             demo.layout.grid=grid;
             demo.arrange(desk);
             auto w=grid.width(),h=grid.height();
             vector<uint32_t> plain;
-            for(auto style:{Skin::Default,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet}){
+            for(auto style:{Skin::Default,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet,Skin::Quasar}){
                 desk.skin=style;desk.color=desk.skinPrimary();
                 SaverFrame widget;widget.widget=true;
                 CHECK(widget.render(demo,desk,w,h,utc,1000));
@@ -860,6 +919,7 @@ static int testFullMap(){
     // and resuming it must leave the underlying tour intact.
     {
         Config opt;opt.setAllReadings(false);opt.fullMap=true;opt.switchSeconds=10;
+        CHECK(!opt.shuffle);
         opt.setReading(Aircraft,true);
         Model m;m.layout.grid=Grid{400,1,1};m.air.select(opt.place);m.air.feed.ok=true;
         m.air.feed.planes.push_back({L"PLANE",4,90,40,2500,135,0});
@@ -1203,6 +1263,14 @@ static int testSaver(){
         CHECK(spacing());
         CHECK(wall.width==3440 && wall.height==1440 && wall.bandSlot==0);
         CHECK(wall.featured==Moon && wall.sides.size()==8);
+        {
+            Config q=space;q.skin=Skin::Quasar;q.color=q.skinPrimary();
+            SaverFrame flat;
+            CHECK(flat.render(sky,q,1920,1080,utc));
+            CHECK(flat.featured==Moon && flat.sides.size()>4 && flat.sides.size()<=12);
+            for(auto id:flat.sides)CHECK(flat.displayed[id] && id!=Moon);
+            CHECK(std::set<Metric>(flat.sides.begin(),flat.sides.end()).size()==flat.sides.size());
+        }
         CHECK(std::find(wall.sides.begin(),wall.sides.end(),wall.featured)==wall.sides.end());
         CHECK(std::set<Metric>(wall.sides.begin(),wall.sides.end()).size()==8);
         {
@@ -1224,7 +1292,9 @@ static int testSaver(){
         CHECK(wall.render(sky,space,1280,720,wall.changeAt+1));
         CHECK(wall.sides==before && wall.featured==Moon);
         layout.held=false;
+        space.shuffle=false;
         CHECK(wall.render(sky,space,1280,720,wall.changeAt+2) && wall.featured!=Moon);
+        space.shuffle=true;
         std::set<Metric> plots;
         for(int i=0;i<12;i++){
             plots.insert(wall.chooseFeature(sky,space,wall.changeAt).focus);
@@ -1259,6 +1329,36 @@ static int testSaver(){
         CHECK(wall.render(graph,pc,960,540,utc) && wall.featured==Cpu && wall.sides.empty());
         CHECK(std::none_of(wall.atlas.pixels,wall.atlas.pixels+wall.atlas.pixelCount(),[](auto pixel){return pixel!=0;}));
         CHECK(std::any_of(wall.pixels.begin()+960*200,wall.pixels.begin()+960*400,[](auto p){return p!=0;}));
+    }
+    {
+        // Quasar reflects the lower edge of the wall and map. The reflection
+        // fades back to charcoal before the bottom edge.
+        Config q;q.setAllReadings(false);q.skin=Skin::Quasar;q.color=q.skinPrimary();
+        q.setReading(PollutionMap,true);
+        Model demo;demo.viewUtc=utc;demo.layout.grid=SaverFrame::gridFor(1280,720);
+        auto field=std::make_shared<AirField>();
+        field->values.fill(32);field->peak=31;field->values[field->peak]=116;
+        auto& air=demo.instruments[PollutionMap];air.kind=Instrument::AirMap;air.airField=field;
+        air.aqi=32;air.unit=L"US AQI";air.stamp=utc;
+        demo.sample.extraViews={PollutionMap};demo.arrange(q);
+        SaverFrame frame;
+        CHECK(frame.render(demo,q,1280,720,utc));
+        CHECK(frame.featured==PollutionMap && frame.displayed[PollutionMap]);
+        auto lit=[](unsigned pixel){return (pixel&0xffffff)!=0x111111;};
+        CHECK(std::none_of(frame.flat.begin()+1280*646,frame.flat.end(),lit));
+        CHECK(std::any_of(frame.pixels.begin()+1280*646,frame.pixels.begin()+1280*708,lit));
+        CHECK((frame.pixels.back()&0xffffff)==0x111111);
+        auto first=frame.pixels;
+        field->values[field->peak]=190;
+        CHECK(frame.render(demo,q,1280,720,utc));
+        CHECK(!std::equal(first.begin()+1280*220,first.begin()+1280*570,frame.pixels.begin()+1280*220));
+        q.fullMap=true;
+        CHECK(frame.render(demo,q,1280,720,utc));
+        int edge=frame.survey.mapHeight+frame.survey.top;
+        CHECK(edge>635 && edge<660);
+        CHECK(std::any_of(frame.pixels.begin()+1280*(edge+16),frame.pixels.end(),
+                          [](unsigned p){return (p&0xffffff)!=0x111111;}));
+        CHECK((frame.pixels.back()&0xffffff)==0x111111);
     }
     // A black background and ticking clock remain with all readings disabled.
     c.setAllReadings(false);
@@ -1315,6 +1415,12 @@ static int testSaver(){
     c.animate=false;saver.update(m,c);
     CHECK(pumpUntil([&]{return !saver.ticking;}));
     CHECK(saver.image.motion.tracks.empty());
+    // The wall fades only on a real reading change, and its timer stops
+    // again when the transition ends on a static clock-only wall.
+    c.setAllReadings(false);c.animate=true;c.skin=Skin::Default;
+    m.layout.focus=Count;m.arrange(c);saver.update(m,c);
+    CHECK(pumpUntil([&]{return saver.ticking && saver.image.displayed.none();}));
+    CHECK(pumpUntil([&]{return !saver.ticking;}));
     // One submission must produce multiple intermediate frames without
     // additional feed samples, and closing mid-zoom must wake the worker.
     c.fullMap=true;c.skin=Skin::Default;c.setAllReadings(false);c.setReading(Quakes,true);
@@ -1480,7 +1586,8 @@ static int testObjectDetails(){
 
 static int testReadingWindow(){
     MapWindow window;
-    Config prefs;
+    Config prefs;CHECK(!prefs.shuffle);
+    prefs.shuffle=true;
     prefs.setAllReadings(false);
     prefs.setReading(Planets,true);
     prefs.setReading(Satellites,true);
@@ -2169,10 +2276,15 @@ static int testHiddenSettings(){
         dialog.open(nullptr,config,false);
         CHECK(dialog.window && !IsWindowVisible(dialog.window));
         CHECK(dialog.tab==Settings::GeneralPage && config.windowed);
+        if(!cycle){
+            CHECK(config.skin==Skin::Default && config.screenSaver.skin==Skin::Quasar);
+            CHECK(config.screenSaver.color==skins()[Skin::Quasar].colors[Skin::Primary]);
+        }
         auto button=[&](const wchar_t* name){return FindWindowExW(dialog.window,nullptr,L"BUTTON",name);};
         CHECK(button(L"Run at startup") && button(L"°C") && !button(L"Windowed mode") && !button(L"Widget mode"));
         CHECK(!button(L"Reset") && !button(L"Full size map"));
-        CHECK(Settings::PageCount==3 && button(L"General") && button(L"Readings") && button(L"Widget"));
+        CHECK(button(L"Check for updates") && !button(L"Automatically check for updates"));
+        CHECK(Settings::PageCount==4 && button(L"Screen Saver") && button(L"General") && button(L"Readings") && button(L"Widget"));
         CHECK(!button(L"Location") && !button(L"Launches") && !button(L"Aircraft") && !button(L"Marine") && !button(L"Satellites"));
         CHECK(button(L"Search") && FindWindowExW(dialog.window,nullptr,L"EDIT",nullptr));
         auto utc=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Use UTC (Zulu)");
@@ -2187,12 +2299,16 @@ static int testHiddenSettings(){
         do{
             selector=FindWindowExW(dialog.window,selector,L"COMBOBOX",nullptr);
             CHECK(selector);
-        }while(SendMessageW(selector,CB_FINDSTRINGEXACT,-1,LPARAM(L"Evangelion"))!=1);
+        }while(SendMessageW(selector,CB_FINDSTRINGEXACT,-1,LPARAM(L"Quasar"))!=1);
+        CHECK(SendMessageW(selector,CB_FINDSTRINGEXACT,-1,LPARAM(L"Default"))==0);
+        CHECK(SendMessageW(selector,CB_FINDSTRINGEXACT,-1,LPARAM(L"Evangelion"))==2);
         auto resetColor=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Reset");
         CHECK(resetColor);
-        for(int i:{1,2,3,0}){
+        for(size_t i:{Skin::Quasar,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet,Skin::Default}){
             config.color=RGB(42,151,161);
-            SendMessageW(selector,CB_SETCURSEL,i,0);
+            auto row=SendMessageW(selector,CB_FINDSTRINGEXACT,-1,LPARAM(skins()[i].name.c_str()));
+            CHECK(row>=0);
+            SendMessageW(selector,CB_SETCURSEL,row,0);
             dialog.action(GetDlgCtrlID(selector),CBN_SELCHANGE);
             CHECK(config.skin==size_t(i) && config.color==skins()[i].colors[Skin::Primary]);
             config.color=RGB(42,151,161);
@@ -2202,10 +2318,36 @@ static int testHiddenSettings(){
             dialog.action(GetDlgCtrlID(selector),CBN_SELENDOK);
             CHECK(config.color==config.skinPrimary());
         }
+        SendMessageW(button(L"Screen Saver"),BM_CLICK,0,0);
+        CHECK(dialog.tab==Settings::SaverPage && button(L"Test") && !button(L"Widget mode"));
+        CHECK(!FindWindowExW(dialog.window,nullptr,L"STATIC",L"Anchor corner"));
+        CHECK(!FindWindowExW(dialog.window,nullptr,L"STATIC",L"Width"));
+        CHECK(!FindWindowExW(dialog.window,nullptr,L"STATIC",L"Height"));
+        auto findSkin=[&]{
+            HWND box=nullptr;
+            while((box=FindWindowExW(dialog.window,box,L"COMBOBOX",nullptr))){
+                if(SendMessageW(box,CB_FINDSTRINGEXACT,-1,LPARAM(L"Quasar"))==1)return box;
+            }
+            return HWND(nullptr);
+        };
+        auto picker=findSkin();
+        CHECK(picker);
+        SendMessageW(picker,CB_SETCURSEL,1,0);
+        dialog.action(GetDlgCtrlID(picker),CBN_SELCHANGE);
+        CHECK(config.screenSaver.skin==Skin::Quasar && config.screenSaver.color==skins()[Skin::Quasar].colors[Skin::Primary]);
+        CHECK(config.skin==Skin::Default && config.color==config.skinPrimary());
+        auto oldMap=config.screenSaver.fullMap;
+        SendMessageW(button(L"Full size map"),BM_CLICK,0,0);
+        CHECK(config.screenSaver.fullMap!=oldMap && !config.fullMap);
+        SendMessageW(button(L"Widget"),BM_CLICK,0,0);
+        CHECK(findSkin() && SendMessageW(findSkin(),CB_GETCURSEL,0,0)==0);
+        SendMessageW(button(L"Screen Saver"),BM_CLICK,0,0);
+        CHECK(findSkin() && SendMessageW(findSkin(),CB_GETCURSEL,0,0)==1);
+        SendMessageW(button(L"Widget"),BM_CLICK,0,0);
         CHECK(!FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Let clicks pass through the HUD"));
         auto shuffle=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Shuffle sections");
         auto automatic=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Automatic shuffle");
-        CHECK(shuffle && automatic && config.shuffle);
+        CHECK(shuffle && automatic && !config.shuffle);
         RECT bar{},switchRect{};
         CHECK(GetWindowRect(shuffle,&bar) && GetWindowRect(automatic,&switchRect));
         CHECK(bar.right<=switchRect.left && bar.top==switchRect.top && switchRect.right-switchRect.left>=dialog.px(58));
@@ -2220,13 +2362,13 @@ static int testHiddenSettings(){
         CHECK(SetWindowSubclass(dialog.window,probe,1,reinterpret_cast<DWORD_PTR>(&events)));
         dialog.owner=dialog.window;
         SendMessageW(shuffle,BM_CLICK,0,0);
-        CHECK(config.shuffle && events.once==1 && events.changed==0);
+        CHECK(!config.shuffle && events.once==1 && events.changed==0);
         SendMessageW(automatic,BM_CLICK,0,0);
-        CHECK(!config.shuffle && events.once==1 && events.changed==1);
+        CHECK(config.shuffle && events.once==1 && events.changed==1);
         SendMessageW(shuffle,BM_CLICK,0,0);
-        CHECK(!config.shuffle && events.once==2 && events.changed==1);
+        CHECK(config.shuffle && events.once==2 && events.changed==1);
         SendMessageW(automatic,BM_CLICK,0,0);
-        CHECK(config.shuffle && events.once==2 && events.changed==2);
+        CHECK(!config.shuffle && events.once==2 && events.changed==2);
         dialog.owner=nullptr;
         CHECK(RemoveWindowSubclass(dialog.window,probe,1));
         auto map=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Full size map");
@@ -2285,6 +2427,7 @@ static int testHiddenSettings(){
             auto celsius=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"°C");
             auto fahrenheit=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"°F");
             CHECK(bool(button(L"Widget mode"))==(tab==Settings::WidgetPage));
+            CHECK(bool(button(L"Test"))==(tab==Settings::SaverPage));
             CHECK(!button(L"Windowed mode"));
             if(tab!=Settings::GeneralPage){CHECK(!celsius && !fahrenheit);continue;}
             CHECK(celsius && fahrenheit);
@@ -2363,7 +2506,7 @@ static int testHiddenSettings(){
             CHECK(dialog.checked(GetDlgCtrlID(reading(channel(Moon).name)))==(next==AllMode));
             CHECK(config.on(Cpu)==(next==AllMode));
             CHECK(dialog.checked(GetDlgCtrlID(reading(L"Flight map")))==(next!=TimeMode));
-            if(next==AllMode)CHECK(config.on(Latency) && config.on(Battery) && config.publicIp);
+            if(next==AllMode)CHECK(config.on(Latency) && config.on(Battery) && !config.publicIp);
         }
         auto all=FindWindowExW(dialog.window,nullptr,L"BUTTON",L"Clear all");
         CHECK(all);
@@ -2488,14 +2631,15 @@ static int testHiddenSettings(){
         dialog.tab=Settings::ReadingsPage;dialog.build();
         auto adapter=reading(L"Network adapter");
         auto ip=reading(L"Public IP");
-        CHECK(adapter && ip && dialog.checked(GetDlgCtrlID(ip)));
+        CHECK(adapter && ip && !dialog.checked(GetDlgCtrlID(ip)));
+        SendMessageW(ip,BM_CLICK,0,0);
+        CHECK(config.publicIp && config.on(Adapter));
         SendMessageW(ip,BM_CLICK,0,0);
         CHECK(!config.publicIp && config.on(Adapter));
         SendMessageW(adapter,BM_CLICK,0,0);
         CHECK(!config.on(Adapter) && !IsWindowEnabled(ip));
         SendMessageW(adapter,BM_CLICK,0,0);
         CHECK(config.on(Adapter) && IsWindowEnabled(ip) && !config.publicIp);
-        SendMessageW(ip,BM_CLICK,0,0);
         for(auto key:{L"Flight grid",L"Satellite grid",L"Marine traffic",L"Hide stationary vessels"})
             SendMessageW(reading(key),BM_CLICK,0,0);
         CHECK(config.on(Marine) && !config.hideStationary);
@@ -3273,7 +3417,8 @@ static int testNetwork(){
     CHECK(choose(42000,true,true)==Band::Network && choose(62000,true)==Band::Graph);
     CHECK(choose(82000,true)==Band::Cooling && choose(102000,true)==Band::Network);
     CHECK(choose(102001,false,true)==Band::Cooling);
-    c.mask=bit(Adapter);
+    CHECK(!c.publicIp);
+    c.mask=bit(Adapter);c.publicIp=true;
     Sample sample;sample.adapter=lan;
     Model m;m.update(c,sample,1000);m.showNetwork=true;
     Surface frame;
@@ -3551,7 +3696,7 @@ static int testMaps(){
     CHECK(state>0 && state<=76 && nation>state && nation<=114);
     // Compare each transport overlay against the same coast, even when a skin
     // changes with no movement. Counting changed pixels alone misses faint lines.
-    for(size_t style=Skin::Default;style<=Skin::Jet;++style){
+    for(size_t style=Skin::Default;style<=Skin::Quasar;++style){
         const auto& skin=skins()[style];
         Place harbor{L"Long Beach",33.764,-118.2};
         auto draw=[&](unsigned layers){
@@ -3603,7 +3748,7 @@ static int testMaps(){
 static int testClockAlignment(){
     // The world clocks show minutes. Only the rightmost UTC seconds
     // may change in this pair of renders, before bloom or projection.
-    for(auto style:{Skin::Default,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet}){
+    for(auto style:{Skin::Default,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet,Skin::Quasar}){
         Config c;c.setAllReadings(false);c.skin=style;c.animate=false;
         c.setReading(Weather,true);
         Model m;m.layout.grid=SaverFrame::gridFor(1280,720);
@@ -3626,7 +3771,7 @@ static int testClockAlignment(){
         }
         CHECK(changed>0);
     }
-    for(auto style:{Skin::Default,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet})
+    for(auto style:{Skin::Default,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet,Skin::Quasar})
     for(bool zulu:{false,true})for(bool combined:{false,true}){
         Config c;c.setAllReadings(false);c.skin=style;c.animate=false;c.useUtc=zulu;
         c.mask=bit(Clock)|(combined?bit(LocalDate)|bit(Uptime):0);
@@ -3644,7 +3789,7 @@ static int testClockAlignment(){
             CHECK(next!=initial);
             // Some skins center the clock, others set it flush right.
             // Keep the hours steady, even on a minute rollover.
-            bool centered=style==Skin::Default || style==Skin::FrutigerAero || style==Skin::Amp || style==Skin::Jet;
+            bool centered=style==Skin::Default || style==Skin::FrutigerAero || style==Skin::Amp || style==Skin::Jet || style==Skin::Quasar;
             int mid=centered?(combined?257:160):255;
             int left=frame.grid.px(combined?219:centered?94:180);
             int end=frame.grid.px(mid-(t==60?8:0));
@@ -3656,7 +3801,7 @@ static int testClockAlignment(){
     }
     // Compare unchanged pixels of a proportional countdown and player.
     // The 1 and 8 have particularly different widths in Impact.
-    for(auto style:{Skin::Default,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet})
+    for(auto style:{Skin::Default,Skin::Evangelion,Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet,Skin::Quasar})
     for(bool music:{false,true}){
         Config c;c.setAllReadings(false);c.skin=style;c.animate=false;
         Model m;m.layout.grid=Grid{400};
@@ -3837,7 +3982,7 @@ static int testCompactLayout(){
 static int testStacks(){
     // Test both axes, independent side columns and the clip regions used
     // for delayed updates. Use sample addresses only.
-    Config c;c.mask=bit(Cpu)|bit(Ram)|bit(Gpu)|bit(Audio)|bit(Adapter)|bit(Temperatures);
+    Config c;c.shuffle=true;c.mask=bit(Cpu)|bit(Ram)|bit(Gpu)|bit(Audio)|bit(Adapter)|bit(Temperatures);
     c.graph=c.meter=false; // Exercise large fallback readings without equivalent stats bars.
     Sample data;
     for(auto id:{Cpu,Ram,Gpu,Audio}){
@@ -4007,7 +4152,7 @@ static int testLocks(){
     return 0;
 }
 static int testGrid(){
-    Config c;c.setReading(Satellites,true); // Exercise all six large views.
+    Config c;c.shuffle=true;c.setReading(Satellites,true); // Exercise all six large views.
     // Large-to-small, small-to-small and large-to-large gaps must match
     // across column boundaries, including after a flip or corner change.
     for(int columns=1;columns<=maxGrid;++columns)for(int corner=0;corner<4;++corner)for(bool flip:{false,true}){
@@ -4285,6 +4430,27 @@ int main(int argc,char** argv){
         restored.selectMode(AllMode);
         CHECK(restored.place.name==L"Los Angeles" && restored.windowDensity==40 && restored.on(Satellites));
     }
+    {
+        auto f=_wfopen(path.c_str(),L"wb");CHECK(f);
+        fputs(R"({"skin":"Quasar.json","monitor":"screen A","brightness":91,"fullMap":true,"mapHighlights":7})",f);
+        fclose(f);
+        Config original,restored;
+        CHECK(loadConfig(path,original));
+        CHECK(original.screenSaver.skin==Skin::Quasar && original.screenSaver.color==original.skinPrimary());
+        original.screenSaver.skin=Skin::Default;original.screenSaver.color=original.screenSaver.skinPrimary();
+        CHECK(saveConfig(path,original) && loadConfig(path,restored));
+        CHECK(restored.screenSaver.skin==Skin::Default && restored.skin==Skin::Quasar);
+        CHECK(original.screenSaver.fullMap && original.screenSaver.brightness==91 && original.screenSaver.monitor==L"screen A");
+        auto& saver=original.screenSaver;
+        saver.skin=Skin::Polar;saver.color=RGB(7,8,9);saver.monitor=L"screen B";saver.brightness=67;
+        saver.shuffle=true;saver.animate=false;saver.fullMap=false;saver.mapHighlights=4;saver.switchSeconds=45;saver.scale=100;
+        CHECK(saveConfig(path,original) && loadConfig(path,restored));
+        auto view=restored.saverView();
+        CHECK(view.skin==Skin::Polar && view.color==RGB(7,8,9) && view.monitor==L"screen B" && view.brightness==67);
+        CHECK(view.shuffle && !view.animate && !view.fullMap && view.mapHighlights==4 && view.switchSeconds==45 && view.scale==100);
+        CHECK(restored.skin==Skin::Quasar && restored.fullMap && restored.mapHighlights==7 && restored.monitor==L"screen A");
+        CHECK(view.place.name==restored.place.name && view.mask==restored.mask && view.enabled==restored.enabled);
+    }
     for(auto value:{24*60,48*60,72*60}){
         Config age,restored;age.windowMinutes=value;
         CHECK(saveConfig(path,age) && loadConfig(path,restored));
@@ -4372,7 +4538,7 @@ int main(int argc,char** argv){
         CHECK(saveConfig(path,restored) && loadConfig(path,restored));
         CHECK(!restored.on(FlightRestrictions) && !restored.on(Marine));
         restored.selectMode(AllMode);
-        CHECK(restored.enabled==defaultChannels() && restored.mask==defaults && restored.publicIp);
+        CHECK(restored.enabled==defaultChannels() && restored.mask==defaults && !restored.publicIp);
         CHECK(!restored.on(Fires) && restored.on(Wildfires));
         restored.setReading(Fires,true);
         CHECK(saveConfig(path,restored) && loadConfig(path,restored) && restored.on(Fires));
@@ -4460,7 +4626,7 @@ int main(int argc,char** argv){
         CHECK(saved.selectedSkin().key==L"Jet.json");
         Skin legacy;
         CHECK(parseSkin(R"({"version":1,"name":"Retro","style":"scope"})",legacy) && legacy.scope);
-        for(auto idx:{Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet}){
+        for(auto idx:{Skin::Polar,Skin::Techtronic,Skin::FrutigerAero,Skin::Amp,Skin::Jet,Skin::Quasar}){
             prefs.skin=idx;prefs.color=prefs.skinPrimary();
             CHECK(saveConfig(path,prefs) && loadConfig(path,saved));
             CHECK(saved.skin==idx && saved.color==prefs.color);
@@ -4598,6 +4764,16 @@ int main(int argc,char** argv){
     }
     applyWeather(input,w,c,w.fetched);
     {
+        Layout fixed;
+        CHECK(!c.shuffle);
+        fixed.rng.seed(42);
+        fixed.update(c,input,1000);
+        auto first=fixed.focus;
+        CHECK(!fixed.update(c,input,fixed.moveAt));
+        CHECK(fixed.update(c,input,fixed.focusAt));
+        CHECK(first!=fixed.focus && !fixed.flip && !fixed.bands);
+        // Opt into automatic placement changes to test their own timers.
+        c.shuffle=true;
         Layout timed;
         timed.rng.seed(42);
         Tick now=1000;
@@ -4622,7 +4798,7 @@ int main(int argc,char** argv){
             timed.held=false;
             now+=12*unit;
         }
-        c=Config{};
+        c=Config{};c.shuffle=true;
     }
     Model m;
     m.layout.rng.seed(123);

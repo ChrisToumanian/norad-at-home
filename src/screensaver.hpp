@@ -45,6 +45,8 @@ struct SaverFrame : SaverImage {
 
 // Draw directly in wall coordinates. The chrome stays in the same logical
 // units as a normal panel, while the plot has a larger viewport.
+void drawQuasarBanks(Gdiplus::Graphics& g,SaverFrame& frame,const Model& model,const Config& config,
+                     const Panel& panel,float margin,float top,float height,float unit);
 void drawFeature(Gdiplus::Graphics& g,Surface& atlas,MapLayer& map,const Model& model,
                  const Config& settings,const Panel& panel);
 

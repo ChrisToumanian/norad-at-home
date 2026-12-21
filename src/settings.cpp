@@ -1,4 +1,5 @@
 #include "hud.hpp"
+#include "updater.hpp"
 #include <commdlg.h>
 #include <shellapi.h>
 #include <commctrl.h>
@@ -10,15 +11,15 @@ namespace hud {
 namespace {
 constexpr COLORREF bg=RGB(22,23,27),panel=RGB(39,41,47),fg=RGB(237,238,241),muted=RGB(176,182,191);
 enum Control {
-    GeneralTab=100, Readings, WidgetTab, Done, ColorPick, Bright, Level, Corner, Monitor, Scale, Margin,
+    GeneralTab=100, Readings, WidgetTab, SaverTab, Done, ColorPick, Bright, Level, Corner, Monitor, Scale, Margin,
     Shuffle, Animate, Meter, Graph, UnitC, UnitF, City, Search, Matches, Selected, Status, DefaultColor,
     Warning, SwitchInterval, TrackLaunches, SpaceXOnly, HideEmpty, Radius, LanguagePick, Startup, NowPlaying,
     GridWidth, GridHeight, WidthValue, HeightValue, HideStarlink, HideNorad, PublicIp, AirMap,
     GovernmentOnly, SatelliteMap, MarineMap, HideStationary, MarineCredit, ReadingList, ModePick,
     Priority, Sounds, ToggleReadings, UseUtc, ShuffleNow, SkinPick, FullMap, MapHighlights, WidgetMode, AlertsOnly,
-    CategoryFirst=170, HeadingFirst=190, ModesFirst=230, BandsFirst=234, MetricStart=400, InspectStart=600
+    CheckUpdates, TabRule, TestSaver, LocationHeading, CategoryFirst=170, HeadingFirst=190, ModesFirst=230, BandsFirst=234, MetricStart=400, InspectStart=600
 };
-static_assert(AlertsOnly<CategoryFirst);
+static_assert(LocationHeading<CategoryFirst);
 constexpr UINT refreshLanguage=WM_APP+22,refreshStartup=WM_APP+23;
 constexpr wchar_t settingsClass[]=L"norad-at-home.Settings";
 // The control coordinates below use this compact layout as their reference.
@@ -248,7 +249,8 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
         auto dc=HDC(wp);
         bool field=msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX;
-        SetBkColor(dc,field?panel:bg);SetTextColor(dc,field?fg:muted);
+        bool emphasis=msg==WM_CTLCOLORSTATIC && (GetDlgCtrlID(HWND(lp))==Selected || GetDlgCtrlID(HWND(lp))==LocationHeading);
+        SetBkColor(dc,field?panel:bg);SetTextColor(dc,(field || emphasis)?fg:muted);
         return LRESULT(field?s->input:s->background);
     }
     case WM_DRAWITEM:
@@ -270,19 +272,19 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_HSCROLL:
         if(lp){
             int id=GetDlgCtrlID(HWND(lp));
-            int* value=id==Bright?&s->cfg->brightness:id==GridWidth?&s->cfg->columns:id==GridHeight?&s->cfg->rows:nullptr;
+            int* value=id==Bright?&s->display().brightness:id==GridWidth?&s->cfg->columns:id==GridHeight?&s->cfg->rows:nullptr;
             if(!value)return 0;
             int pos=int(SendMessageW(HWND(lp),TBM_GETPOS,0,0));
             if(pos==*value)return 0;
             *value=pos;
             InvalidateRect(HWND(lp),nullptr,FALSE); // Refresh the filled portion of the rail too.
-            s->sync();SendMessageW(s->owner,changedMsg,0,0);
+            s->sync();SendMessageW(s->owner,changedMsg,s->tab==Settings::SaverPage,0);
         }
         return 0;
     case WM_COMMAND:
         if(LOWORD(wp)==IDCANCEL||LOWORD(wp)==Done){DestroyWindow(hwnd);return 0;}
         if(LOWORD(wp)==IDOK){
-            if(s->tab==Settings::WidgetPage && GetFocus()==GetDlgItem(hwnd,MapHighlights)){
+            if((s->tab==Settings::WidgetPage || s->tab==Settings::SaverPage) && GetFocus()==GetDlgItem(hwnd,MapHighlights)){
                 s->action(MapHighlights,EN_KILLFOCUS);
                 SendDlgItemMessageW(hwnd,MapHighlights,EM_SETSEL,0,-1);
                 return 0;
@@ -333,7 +335,7 @@ void Settings::open(HWND parent,Config& settings,bool show,HWND dialogOwner){
     // Use the extra spacing only where it fits above the taskbar.
     int borderX=frame.right-frame.left,borderY=frame.bottom-frame.top;
     int w=borderX+std::clamp<int>(a.right-a.left-borderX,px(layoutWidth),px(700));
-    int h=borderY+std::clamp<int>(a.bottom-a.top-borderY,px(layoutHeight),px(626));
+    int h=borderY+std::clamp<int>(a.bottom-a.top-borderY,px(layoutHeight),px(674));
     int x=a.left+std::max(0L,(a.right-a.left-w)/2);
     int y=a.top+std::max(0L,(a.bottom-a.top-h)/2);
     CreateWindowExW(0,settingsClass,L"NORAD@home",style,x,y,w,h,dialogOwner,nullptr,instance,this);
@@ -551,12 +553,19 @@ void Settings::build(){
         for(const auto& p:lookup.results)populate(cities,p.name+p.region);
         choose(cities,0);
     };
-    const wchar_t* sections[]={L"General",L"Readings",L"Widget"};
-    static_assert(std::size(sections)==PageCount && WidgetTab-GeneralTab+1==PageCount);
+    const wchar_t* sections[]={L"General",L"Readings",L"Widget",L"Screen Saver"};
+    static_assert(std::size(sections)==PageCount && SaverTab-GeneralTab+1==PageCount);
     for(int i=0;i<PageCount;++i){
         int span=(layoutWidth-16)/PageCount;
         button(GeneralTab+i,tr(sections[i]),8+i*span,10,span);
     }
+    // Keep rules one physical pixel thick, including at fractional display scales.
+    auto divider=[&](int inset,int y,int extra=0){
+        auto rule=child(L"STATIC",TabRule,L"",inset,y,layoutWidth-2*inset,1,SS_OWNERDRAW);
+        SetWindowPos(rule,nullptr,horizontal(inset),MulDiv(y,client.bottom,layoutHeight)+extra,
+                     horizontal(layoutWidth-inset)-horizontal(inset),1,SWP_NOZORDER|SWP_NOACTIVATE);
+    };
+    divider(8,10,px(37));
     if(tab==GeneralPage){
         runAtStartup=startup.enabled();
         auto startupButton=button(Startup,tr(L"Run at startup"),20,63,205,34);
@@ -570,16 +579,24 @@ void Settings::build(){
         button(UnitC,L"°C",245,154,95,34);
         button(UnitF,L"°F",345,154,95,34);
         button(AlertsOnly,tr(L"Alerts only"),20,196,420,32);
-        text(tr(L"Current location"),20,240,155);
-        text(L"",178,240,262,22,Selected);
-        text(tr(L"Weather, launches, aircraft, satellites and vessels share this location."),20,265,420,42);
+        divider(20,237);
+        auto section=child(L"STATIC",LocationHeading,tr(L"Current location"),20,249,158,22,SS_NOPREFIX);
+        auto place=child(L"STATIC",Selected,L"",180,249,260,22,SS_RIGHT|SS_NOPREFIX|SS_ENDELLIPSIS);
+        for(HWND label:{section,place})SendMessageW(label,WM_SETFONT,WPARAM(heading),0);
+        text(tr(L"Weather, launches, aircraft, satellites and vessels share this location."),20,271,420,38);
         text(tr(L"Find a city or postal code"),20,307,420);
-        locationSearch(331);
-        text(L"",20,414,420,40,Status);
-        text(tr(L"Open-Meteo receives searches and weather coordinates, adsb.lol receives flight coordinates and Open Waters receives the marine search area. Launch and satellite distances stay local."),20,456,420,73);
-    }else if(tab==WidgetPage){
-        button(WidgetMode,tr(L"Widget mode"),20,56,420,32);
-        offset=42;
+        locationSearch(329);
+        text(L"",20,407,420,40,Status);
+        divider(20,449);
+        text(tr(L"Open-Meteo receives searches and weather coordinates, adsb.lol receives flight coordinates and Open Waters receives the marine search area. Launch and satellite distances stay local."),20,460,420,70);
+        if(update::available()){
+            button(CheckUpdates,tr(L"Check for updates"),20,534,175,34);
+            text(update::currentVersion(),204,542,120);
+        }
+    }else if(tab==WidgetPage || tab==SaverPage){
+        const bool saver=tab==SaverPage;
+        if(!saver)button(WidgetMode,tr(L"Widget mode"),20,56,420,32);
+        offset=saver?10:42;
         text(tr(L"Primary color"),20,58,155);
         button(ColorPick,tr(L"Choose color"),20,78,134,36);
         button(DefaultColor,tr(L"Reset"),160,78,72,36);
@@ -587,64 +604,94 @@ void Settings::build(){
         text(L"",398,58,48,22,Level);
         auto track=child(TRACKBAR_CLASSW,Bright,L"",240,81,204,32,WS_TABSTOP|TBS_HORZ|TBS_NOTICKS);
         SendMessageW(track,TBM_SETRANGE,TRUE,MAKELPARAM(20,100));
-        SendMessageW(track,TBM_SETPOS,TRUE,cfg->brightness);
-        text(tr(L"Monitor"),20,118,180);text(tr(L"Anchor corner"),245,118,182);
+        SendMessageW(track,TBM_SETPOS,TRUE,display().brightness);
+        if(saver)offset=22;
+        text(tr(L"Monitor"),20,118,180);
         displays=screens();
-        auto mon=combo(Monitor,20,138,204);populate(mon,tr(L"Primary display"));
+        auto mon=combo(Monitor,20,138,saver?420:204);populate(mon,tr(L"Primary display"));
         int selected=0;
         for(size_t i=0;i<displays.size();i++){
             auto& s=displays[i];
             populate(mon,format(tr(L"Display %u   ·   %ld × %ld"),unsigned(i+1),s.work.right-s.work.left,s.work.bottom-s.work.top));
-            if(s.id==cfg->monitor)selected=int(i)+1;
+            if(s.id==display().monitor)selected=int(i)+1;
         }
         choose(mon,selected);
-        auto corner=combo(Corner,245,138,195);
-        for(auto label:corners)populate(corner,tr(label));
-        choose(corner,cfg->corner);
-        text(tr(L"HUD size"),20,169,180);text(tr(L"Edge margin"),245,169,182);
-        auto size=combo(Scale,20,189,204);
-        int pos=0;
-        for(auto scale:scales){
-            populate(size,format(L"%d%%    ·    %d px",scale,320*scale/100));
-            if(scale==cfg->scale)choose(size,pos);
-            pos++;
+        if(!saver){
+            text(tr(L"Anchor corner"),245,118,182);
+            auto corner=combo(Corner,245,138,195);
+            for(auto label:corners)populate(corner,tr(label));
+            choose(corner,cfg->corner);
+            text(tr(L"HUD size"),20,169,180);text(tr(L"Edge margin"),245,169,182);
+            auto margin=combo(Margin,245,189,195);
+            for(int v=0;v<=120;v+=5)populate(margin,format(L"%d px",v));
+            choose(margin,cfg->margin/5);
+            auto dimension=[&](int id,int readout,const wchar_t* label,int x,int w,int value){
+                text(label,x,220,54,20);
+                child(L"STATIC",readout,L"",x+54,220,w-54,20,SS_RIGHT|SS_NOPREFIX|SS_CENTERIMAGE);
+                auto slider=child(TRACKBAR_CLASSW,id,label,x-4,240,w+8,25,WS_TABSTOP|TBS_HORZ|TBS_AUTOTICKS);
+                SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELPARAM(1,maxGrid));
+                SendMessageW(slider,TBM_SETPAGESIZE,0,1);
+                SendMessageW(slider,TBM_SETPOS,TRUE,value);
+            };
+            dimension(GridWidth,WidthValue,tr(L"Width"),20,204,cfg->columns);
+            dimension(GridHeight,HeightValue,tr(L"Height"),245,195,cfg->rows);
         }
-        auto margin=combo(Margin,245,189,195);
-        for(int v=0;v<=120;v+=5)populate(margin,format(L"%d px",v));
-        choose(margin,cfg->margin/5);
-        auto dimension=[&](int id,int readout,const wchar_t* label,int x,int w,int value){
-            text(label,x,220,54,20);
-            child(L"STATIC",readout,L"",x+54,220,w-54,20,SS_RIGHT|SS_NOPREFIX|SS_CENTERIMAGE);
-            auto slider=child(TRACKBAR_CLASSW,id,label,x-4,240,w+8,25,WS_TABSTOP|TBS_HORZ|TBS_AUTOTICKS);
-            SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELPARAM(1,maxGrid));
-            SendMessageW(slider,TBM_SETPAGESIZE,0,1);
-            SendMessageW(slider,TBM_SETPOS,TRUE,value);
+        auto addScale=[&](int x,int y,int width){
+            auto size=combo(Scale,x,y,width);
+            int pos=0;
+            for(auto scale:scales){
+                populate(size,format(L"%d%%    ·    %d px",scale,320*scale/100));
+                if(scale==display().scale)choose(size,pos);
+                pos++;
+            }
         };
-        dimension(GridWidth,WidthValue,tr(L"Width"),20,204,cfg->columns);
-        dimension(GridHeight,HeightValue,tr(L"Height"),245,195,cfg->rows);
+        if(saver)offset=-57;
+        else addScale(20,189,204);
         text(tr(L"Switching pace"),20,271,204);
         auto interval=combo(SwitchInterval,245,266,195);
         for(int i=0;i<int(std::size(switchIntervals));++i){
             int seconds=switchIntervals[i];
             populate(interval,seconds==originalSwitchSeconds?tr(L"~4 s per shuffle (original)"):
                      seconds<60?format(tr(L"~%d s per shuffle"),seconds):format(tr(L"~%d min per shuffle"),seconds/60));
-            if(seconds==cfg->switchSeconds)choose(interval,i);
+            if(seconds==display().switchSeconds)choose(interval,i);
         }
-        // Separate native buttons keep mouse, touch and keyboard activation
-        // independent. Reserve the same switch width at every monitor DPI.
-        int switchWidth=MulDiv(px(60),layoutWidth,client.right);
-        button(ShuffleNow,tr(L"Shuffle sections"),20,300,420-switchWidth-3,32);
-        button(Shuffle,tr(L"Automatic shuffle"),440-switchWidth,300,switchWidth,32);
+        if(saver){
+            offset=-40;
+            button(Shuffle,tr(L"Shuffle sections"),20,300,420,32);
+        }else{
+            // Separate native buttons keep mouse, touch and keyboard activation
+            // independent. Reserve the same switch width at every monitor DPI.
+            int switchWidth=MulDiv(px(60),layoutWidth,client.right);
+            button(ShuffleNow,tr(L"Shuffle sections"),20,300,420-switchWidth-3,32);
+            button(Shuffle,tr(L"Automatic shuffle"),440-switchWidth,300,switchWidth,32);
+        }
+        if(saver)offset=-26;
         button(Animate,tr(L"Fade between readings"),20,338,420,32);
+        if(saver)offset=-12;
         button(FullMap,tr(L"Full size map"),20,376,204,32);
         text(wstring(tr(L"Per reading"))+format(L" (1–%d)",int(mapFeedLimit)),245,383,144);
-        auto count=child(L"EDIT",MapHighlights,std::to_wstring(cfg->mapStopLimit()),
+        auto count=child(L"EDIT",MapHighlights,std::to_wstring(display().mapStopLimit()),
                          390,380,50,24,ES_CENTER|ES_NUMBER|WS_BORDER|WS_TABSTOP);
         SendMessageW(count,EM_SETLIMITTEXT,2,0);
+        if(saver){
+            offset=0;
+            text(tr(L"Map bar size"),20,419,204);
+            addScale(245,414,195);
+            offset=50;
+        }
         text(tr(L"Skin"),20,419,204);
         auto skin=combo(SkinPick,245,414,195);
-        for(const auto& option:skins())populate(skin,tr(option.name.c_str()));
-        choose(skin,int(cfg->skin));
+        // Keep stored skin IDs and custom skins independent of the menu order.
+        const auto& options=skins();
+        auto addSkin=[&](size_t index){
+            auto row=SendMessageW(skin,CB_ADDSTRING,0,LPARAM(tr(options[index].name.c_str())));
+            if(row<0)return;
+            SendMessageW(skin,CB_SETITEMDATA,row,index);
+            if(display().skin==index)choose(skin,int(row));
+        };
+        addSkin(Skin::Default);
+        addSkin(Skin::Quasar);
+        for(size_t i=1;i<options.size();++i)if(i!=Skin::Quasar)addSkin(i);
     }else if(tab==ReadingsPage){
         text(tr(L"Operating mode"),14,69,105);
         auto mode=combo(ModePick,123,65,104);
@@ -659,6 +706,7 @@ void Settings::build(){
         text(L"",14,532,310,42,Warning);
     }
     offset=0;
+    if(tab==SaverPage)button(TestSaver,tr(L"Test"),20,534,106,34);
     button(Done,tr(L"Done"),334,534,106,34);
     sync();
     if(visible){
@@ -689,9 +737,9 @@ bool Settings::checked(int id)const{
     case Startup:return runAtStartup;
     case NowPlaying:return cfg->nowPlaying;
     case PublicIp:return cfg->publicIp && cfg->on(Adapter);
-    case Shuffle:return cfg->shuffle;
-    case Animate:return cfg->animate;
-    case FullMap:return cfg->fullMap;
+    case Shuffle:return display().shuffle;
+    case Animate:return display().animate;
+    case FullMap:return display().fullMap;
     case Meter:return cfg->meter;
     case Graph:return cfg->graph;
     case WidgetMode:return !cfg->windowed;
@@ -728,7 +776,7 @@ void Settings::sync(){
         for(auto& spec:channels)InvalidateRect(GetDlgItem(readingList,InspectStart+spec.id),nullptr,FALSE);
         return;
     }
-    title(window,Level,format(L"%d%%",cfg->brightness));
+    title(window,Level,format(L"%d%%",display().brightness));
     if(tab==WidgetPage && !displays.empty()){
         auto target=displays.front();
         for(const auto& display:displays)if(display.id==cfg->monitor)target=display;
@@ -769,6 +817,14 @@ void Settings::found(Report reply){
     }
 }
 void Settings::action(int id,int code){
+    if(id==TestSaver && code==BN_CLICKED){
+        PostMessageW(owner,testSaverMsg,0,0);
+        return;
+    }
+    if(id==CheckUpdates && code==BN_CLICKED){
+        update::show(window,owner,*cfg);
+        return;
+    }
     if(id==MapHighlights){
         if(code!=EN_CHANGE && code!=EN_KILLFOCUS)return;
         auto field=GetDlgItem(window,id);
@@ -778,12 +834,12 @@ void Settings::action(int id,int code){
         if(!value.empty() && value.size()<=2 && value.find_first_not_of(L"0123456789")==wstring::npos){
             int n=int(wcstol(value.c_str(),nullptr,10));
             if(code==EN_KILLFOCUS)n=std::clamp(n,1,int(mapFeedLimit));
-            if(n>=1 && n<=int(mapFeedLimit) && n!=cfg->mapHighlights){
-                cfg->mapHighlights=n;
-                SendMessageW(owner,changedMsg,0,0);
+            if(n>=1 && n<=int(mapFeedLimit) && n!=display().mapHighlights){
+                display().mapHighlights=n;
+                SendMessageW(owner,changedMsg,tab==SaverPage,0);
             }
         }
-        if(code==EN_KILLFOCUS)title(window,id,std::to_wstring(cfg->mapStopLimit()));
+        if(code==EN_KILLFOCUS)title(window,id,std::to_wstring(display().mapStopLimit()));
         return;
     }
     if(id==ShuffleNow && code==BN_CLICKED){
@@ -805,7 +861,7 @@ void Settings::action(int id,int code){
             lockLimit=!cfg->toggleLock(reading,grid.capacity(),grid.columns*grid.lanes());
         }else if(!row || !enabled)cfg->setReading(reading,!enabled);
         sync();
-        SendMessageW(owner,changedMsg,0,0);
+        SendMessageW(owner,changedMsg,tab==SaverPage,0);
         if(owner && cfg->readingOn(reading))PostMessageW(owner,previewMsg,reading,0);
         RedrawWindow(readingList,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
         return;
@@ -813,7 +869,7 @@ void Settings::action(int id,int code){
     if(id==City&&code==EN_CHANGE){
         lookup.query=caption(GetDlgItem(window,City));return;
     }
-    if(id>=GeneralTab&&id<=WidgetTab&&code==BN_CLICKED){
+    if(id>=GeneralTab&&id<=SaverTab&&code==BN_CLICKED){
         tab=id-GeneralTab;build();SetFocus(GetDlgItem(window,id));return;
     }
     // Windows also sends SELENDOK when the user clicks the current item.
@@ -826,8 +882,9 @@ void Settings::action(int id,int code){
         switch(id){
         case ModePick:lockLimit=false;if(selected<ModeCount)cfg->selectMode(Mode(selected));break;
         case SkinPick:
+            selected=int(SendDlgItemMessageW(window,id,CB_GETITEMDATA,selected,0));
             if(size_t(selected)>=skins().size())return;
-            cfg->skin=size_t(selected);cfg->color=cfg->skinPrimary();break;
+            display().skin=size_t(selected);display().color=display().skinPrimary();break;
         case LanguagePick:
             if(selected>=int(std::size(locales))||selected==int(cfg->language))return;
             cfg->language=Language(selected);
@@ -835,11 +892,11 @@ void Settings::action(int id,int code){
             PostMessageW(window,refreshLanguage,0,0);
             break;
         case Corner:cfg->corner=selected;break;
-        case Scale:cfg->scale=scales[selected];break;
-        case SwitchInterval:cfg->switchSeconds=switchIntervals[selected];break;
+        case Scale:display().scale=scales[selected];break;
+        case SwitchInterval:display().switchSeconds=switchIntervals[selected];break;
         case Radius:cfg->launchRadius=launchRadii[selected];break;
         case Margin:cfg->margin=selected*5;break;
-        case Monitor:cfg->monitor=selected?displays.at(selected-1).id:L"";break;
+        case Monitor:display().monitor=selected?displays.at(selected-1).id:L"";break;
         case Matches:
             if(!selected||selected>int(lookup.results.size()))return;
             lookup.notice.clear();
@@ -857,12 +914,12 @@ void Settings::action(int id,int code){
         case Sounds:cfg->tones=!cfg->tones;break;
         case ColorPick:{
             static COLORREF colors[16]{orange,RGB(255,174,42),RGB(129,228,242),RGB(114,252,160),RGB(242,76,52)};
-            CHOOSECOLORW c{};c.lStructSize=sizeof(c);c.hwndOwner=window;c.rgbResult=cfg->color;
+            CHOOSECOLORW c{};c.lStructSize=sizeof(c);c.hwndOwner=window;c.rgbResult=display().color;
             c.lpCustColors=colors;c.Flags=CC_RGBINIT|CC_FULLOPEN;
             if(!ChooseColorW(&c))return;
-            cfg->color=c.rgbResult;break;
+            display().color=c.rgbResult;break;
         }
-        case DefaultColor:cfg->color=cfg->skinPrimary();break;
+        case DefaultColor:display().color=display().skinPrimary();break;
         case Startup:{
             const bool requested=!runAtStartup;
             const bool changed=startup.setEnabled(requested);
@@ -873,10 +930,10 @@ void Settings::action(int id,int code){
                             L"NORAD@home",MB_OK|MB_ICONWARNING);
             return;
         }
-        case Shuffle:cfg->shuffle=!cfg->shuffle;break;
-        case Animate:cfg->animate=!cfg->animate;break;
+        case Shuffle:display().shuffle=!display().shuffle;break;
+        case Animate:display().animate=!display().animate;break;
         case WidgetMode:cfg->windowed=!cfg->windowed;break;
-        case FullMap:cfg->fullMap=!cfg->fullMap;break;
+        case FullMap:display().fullMap=!display().fullMap;break;
         case PublicIp:cfg->publicIp=!cfg->publicIp;break;
         case UnitC:case UnitF:
             if(checked(id))return;
@@ -908,22 +965,23 @@ void Settings::action(int id,int code){
             return;
         }
     }else return;
-    sync();SendMessageW(owner,changedMsg,0,0);
+    sync();SendMessageW(owner,changedMsg,tab==SaverPage,0);
     RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 void Settings::paintItem(const DRAWITEMSTRUCT& item){
     auto dc=item.hDC;auto r=item.rcItem;
     int id=item.CtlID;
+    if(id==TabRule){fill(dc,r,RGB(65,67,73));return;}
     bool category=id>=CategoryFirst && id<CategoryFirst+categoryCount;
     bool headingRow=item.CtlType==ODT_STATIC && id>=HeadingFirst && id<=HeadingFirst+categoryCount;
-    bool tabButton=id>=GeneralTab&&id<=WidgetTab,active=tabButton&&id==GeneralTab+tab;
+    bool tabButton=id>=GeneralTab&&id<=SaverTab,active=tabButton&&id==GeneralTab+tab;
     if(category)active=id==CategoryFirst+activeCategory;
     if(id==UnitC||id==UnitF)active=checked(id);
     bool toggle=(id>=HideStarlink&&id<=HideStationary)||id==NowPlaying||id==Startup||id==UseUtc||id==AlertsOnly||id==FullMap||id==WidgetMode||(id>=Shuffle&&id<=Graph)||(id>=TrackLaunches&&id<=HideEmpty)||(id>=MetricStart&&id<InspectStart)||id==Priority||id==Sounds||(id>=ModesFirst&&id<BandsFirst+3);
     bool readingRow=id>=InspectStart && id<InspectStart+ReadingEnd;
     auto metric=readingRow?Metric(id-InspectStart):Count;
     bool locked=readingRow && cfg->locks[metric];
-    bool solid=id==Done||id==Search||id==ToggleReadings||id==ColorPick||
+    bool solid=id==TestSaver||id==CheckUpdates||id==Done||id==Search||id==ToggleReadings||id==ColorPick||
                id==DefaultColor||id==ShuffleNow||id==UnitC||id==UnitF;
     constexpr COLORREF accent=fg;
     fill(dc,r,bg);
@@ -945,7 +1003,7 @@ void Settings::paintItem(const DRAWITEMSTRUCT& item){
             paint.rounded(x-px(6),y-px(3),px(12),px(10),px(2),accent);
             paint.rounded(x-px(1),y,px(2),px(4),px(1),bg);
         }else if(id==ColorPick){
-            paint.rounded(px(10),px(7),px(28),r.bottom-2*px(7),px(3),cfg->color);
+            paint.rounded(px(10),px(7),px(28),r.bottom-2*px(7),px(3),display().color);
         }
     }
     auto old=SelectObject(dc,solid||active||headingRow?heading:ui);
@@ -976,7 +1034,7 @@ void Settings::paintItem(const DRAWITEMSTRUCT& item){
             DrawTextW(dc,message.c_str(),-1,&status,flags|DT_END_ELLIPSIS);
             SetTextColor(dc,ink);
         }
-    }else if(id==Shuffle || switchReading(id)!=Count){
+    }else if((id==Shuffle && tab==WidgetPage) || switchReading(id)!=Count){
         // The native name labels the switch for accessibility.
         label.clear();
     }else if(id==ShuffleNow){
@@ -984,11 +1042,11 @@ void Settings::paintItem(const DRAWITEMSTRUCT& item){
     }else if(toggle){
         flags&=~DT_CENTER;r.left+=px(12);r.right=switchX-px(4);
     }else if(id==ColorPick){
-        auto c=cfg->color;
+        auto c=display().color;
         r.left=px(35);label=format(L"#%02X%02X%02X",GetRValue(c),GetGValue(c),GetBValue(c));
     }
     HFONT fitted=nullptr;
-    if(readingRow || tabButton || toggle || category || id==ToggleReadings || id==ShuffleNow){
+    if(id==CheckUpdates || readingRow || tabButton || toggle || category || id==ToggleReadings || id==ShuffleNow){
         SIZE bounds{};
         GetTextExtentPoint32W(dc,label.c_str(),int(label.size()),&bounds);
         int available=r.right-r.left-px(6);

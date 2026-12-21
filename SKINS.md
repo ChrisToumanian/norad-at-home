@@ -1,6 +1,6 @@
 # Make a NORAD@home skin
 
-Choose **Settings → Widget → Skin**. Windows Map and Readings use their own neutral theme. All seven designs are built into the executable. **Default** keeps the original HUD. **Evangelion** is the working example of a JSON skin, with original vector graphics and typography inspired by [sudoStef’s reference compilation](https://www.youtube.com/watch?v=k0oQr7ZVtBQ).
+Choose **Settings → Widget → Skin** for the desktop and **Settings → Screen Saver → Skin** for the screen saver. Use **Test** to see the screen saver full screen. Windows Map and Readings use their own neutral theme. All eight designs are built into the executable. **Default** keeps the original HUD. **Evangelion** is the working example of a JSON skin, with original vector graphics and typography inspired by [sudoStef’s reference compilation](https://www.youtube.com/watch?v=k0oQr7ZVtBQ).
 
 ![Sample desktop with two full-width maps and two split instruments](docs/evangelion.png)
 
@@ -11,7 +11,17 @@ Choose **Settings → Widget → Skin**. Windows Map and Readings use their own 
 3. Change `layouts` → `Flight grid` from `"track"` to `"stack"`. Remove the `Flight grid` entry under `blocks` to use the standard stacked fields. Or keep the wide map and edit just the `TRACK` dial.
 4. Quit the tray app, start it again and choose **My Console**. The app remembers the filename. If that file disappears or does not load, it falls back to **Default**.
 
-The ZIP includes [Default.json](Skins/Default.json), [Evangelion.json](Skins/Evangelion.json), [Polar.json](Skins/Polar.json), [Techtronic.json](Skins/Techtronic.json), [Frutiger Aero.json](Skins/Frutiger%20Aero.json), [Amp.json](Skins/Amp.json) and [Jet.json](Skins/Jet.json). Edit a file in place, keeping its filename and display name, then restart the widget and screen saver. A missing or invalid file falls back to the corresponding built-in design. **Default** keeps the native layout and accepts only the primary color and screen saver overrides. Make a backup before extracting a newer ZIP.
+The ZIP includes [Default.json](Skins/Default.json), [Evangelion.json](Skins/Evangelion.json), [Polar.json](Skins/Polar.json), [Techtronic.json](Skins/Techtronic.json), [Frutiger Aero.json](Skins/Frutiger%20Aero.json), [Amp.json](Skins/Amp.json), [Jet.json](Skins/Jet.json) and [Quasar.json](Skins/Quasar.json). Edit a file in place, keeping its filename and display name, then restart the widget and screen saver. A missing or invalid file falls back to the corresponding built-in design. **Default** keeps the native layout and accepts only the primary color and screen saver overrides. Make a backup before extracting a newer ZIP.
+
+## Quasar
+
+Keep `"style": "quasar"` in [Quasar.json](Skins/Quasar.json) for thin instrument rules, a flat screen saver and compact clock faces. The screen saver uses `#111111` for its background. The desktop widget stays transparent. Set `colors.primary` for teal traces and `colors.guide` for highlighted contacts and peak markers.
+
+- The radar shows headings, with a speed comparison in the large view when available. A blank column means the source supplied no speed.
+- Air pollution uses one block per sample. Height represents AQI relative to the highest value in the grid. The orange block marks the peak. The inset locates it relative to your city. **Full size map** keeps the geographic overlay.
+- The front edge of a perspective history plot ends at the latest sample. The strip underneath shows the whole interval. The planet diagram uses calculated longitudes and schematic orbit spacing.
+
+When the screen has room, contact lists and extra charts appear beside the main readings. They use data from the visible instruments without polling more sources.
 
 ## Jet
 

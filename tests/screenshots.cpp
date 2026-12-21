@@ -134,7 +134,8 @@ bool captureStacks(){
     m.arrange(c);
     return captureHud(m,c,L"docs/stacks-alert.png");
 }
-bool captureAdapter(Model example,const Config& config){
+bool captureAdapter(Model example,Config config){
+    config.publicIp=true;
     // Only use documentation addresses, even when the capture PC is online.
     example.strip={};example.showSong=false;example.showCooling=false;
     example.showNetwork=true;example.layout.bands=false;
@@ -359,7 +360,7 @@ bool captureTracking(){
     return true;
 }
 // Entirely synthetic screen. No window capture, network or user settings.
-bool captureSaver(bool alternate=false){
+bool captureSaver(size_t style=Skin::Default){
     Config c;c.setAllReadings(true);c.fahrenheit=false;c.useUtc=true;
     c.place={L"Tokyo",35.6895,139.6917};
     c.mask&=~(bit(Clock)|bit(LocalDate)|bit(Uptime));
@@ -374,7 +375,7 @@ bool captureSaver(bool alternate=false){
     m.instruments[CrewStations]=followStation(m.satellites.sky,m.viewUtc);
     m.instruments[StarChart]=starChart(c.place,m.viewUtc);
     sampleAircraft(m,c);
-    if(alternate){c.skin=Skin::Evangelion;c.color=c.skinPrimary();m.air.stamp=m.viewUtc;m.marine.stamp=m.viewUtc;}
+    if(style!=Skin::Default){c.skin=style;c.color=c.skinPrimary();m.air.stamp=m.viewUtc;m.marine.stamp=m.viewUtc;}
     MarineFeed fleet;fleet.ok=true;
     fleet.nearest={{1,L"DAWN",5,177,138,14.2,136,218,70},{2,L"KELP",7,112,23,4.1,32,83,52},
                    {3,L"BLUE HOUR",11,137,44,9,33,65,60},{4,L"ORCHID",13,164,92,6,91,102,70}};
@@ -393,6 +394,11 @@ bool captureSaver(bool alternate=false){
     DsnLink link;link.station=L"GOLDSTONE";link.dish=L"DSS 14";link.craft=L"VGR 1";link.band=L"X";
     link.elevation=42;link.azimuth=127;link.receiving=true;link.rate=160;link.power=-148;
     dish.links.push_back(link);
+    if(style==Skin::Quasar){
+        c.brightness=100;
+        m.instruments[AirQuality].aqi=42;
+        m.marine.stamp=m.viewUtc;
+    }
     auto& aq=m.instruments[AirQuality];aq.headline=L"42";aq.unit=L"AQI";aq.caption=L"GOOD";aq.legend=L"TOKYO";
     aq.add(L"PM 2.5",L"6.5");aq.add(L"PM 10",L"18");aq.add(L"OZONE",L"52");
     auto& sample=m.sample;
@@ -428,7 +434,8 @@ bool captureSaver(bool alternate=false){
     if(!frame.render(m,c,w,h,m.viewUtc))return false;
     Gdiplus::Bitmap image(frame.width,frame.height,frame.width*4,PixelFormat32bppRGB,
                            reinterpret_cast<BYTE*>(frame.pixels.data()));
-    if(!alternate)return image.Save(L"docs/screensaver.png",&png,nullptr)==Gdiplus::Ok;
+    if(style==Skin::Quasar)return image.Save(L"docs/quasar.png",&png,nullptr)==Gdiplus::Ok;
+    if(style==Skin::Default)return image.Save(L"docs/screensaver.png",&png,nullptr)==Gdiplus::Ok;
     if(image.Save(L"docs/evangelion-screensaver.png",&png,nullptr)!=Gdiplus::Ok)return false;
     c.columns=c.rows=2;c.scale=125;
     l.grid=Grid{400,2,2};l.sources={Aircraft,Weather,CrewStations,Planets};
@@ -544,7 +551,8 @@ int render(){
     ok&=captureCompactSky();
     ok&=captureTracking();
     ok&=captureSaver();
-    ok&=captureSaver(true);
+    ok&=captureSaver(Skin::Evangelion);
+    ok&=captureSaver(Skin::Quasar);
     ok&=captureEnergy();
     ok&=captureWideRow();
     ok&=captureEnvironment();

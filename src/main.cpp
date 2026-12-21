@@ -1,4 +1,5 @@
 #include "instruments.hpp"
+#include "updater.hpp"
 #include "desktop.hpp"
 #include "screensaver.hpp"
 #include "map-window.hpp"
@@ -30,6 +31,7 @@ class Worker {
     std::thread thread;
 public:
     void start(HWND receiver){
+        if(thread.joinable())return;
         thread=std::thread([this,receiver]{
             Sampler sampler;
             for(;;){
@@ -93,7 +95,7 @@ struct App {
     bool beforeMapHidden=false,wasWindowed=false;
     bool mapping() const {return monitor.window && !saver.window;}
     bool readingWindow() const {return mapping() && monitor.readings;}
-    Config activeView() const {return mapping()?monitor.selection(config):config.active();}
+    Config activeView() const {return saver.window?config.saverView():mapping()?monitor.selection(config):config.active();}
     // Keep per-city deadlines when a user switches back and forth. Only the
     // selected city's last response and attempt time are persisted.
     std::map<std::pair<double,double>,WeatherCache> forecasts;
@@ -819,19 +821,30 @@ struct App {
         pollPackets();
     }
     void startSaver(){
-        if(!saver.open(host,workArea,model,hidden,config.active().saverStyle()))return;
+        auto view=config.saverView();
+        auto list=screens();
+        if(list.empty())return;
+        auto target=list.front();
+        for(auto& item:list)if(item.id==view.monitor)target=item;
+        if(!saver.open(host,target.work,model,hidden,view.saverStyle()))return;
+        displayId=target.id;
+        if(mode==SaverCommand::Configure)worker.start(host);
         widget.reset();
         monitor.map.reset();
         KillTimer(host,Marquee);
-        saver.liveMotion=anim;
+        BOOL motion=TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0);
+        saver.liveMotion=motion && view.animate;
         hidden=false;update();
-        if(saver.wasHidden && config.anyReading())worker.request(config.active(),displayId);
+        if(config.anyReading())worker.request(view,displayId,true);
     }
     void endSaver(){
         if(!saver.window)return;
         saver.close(model);
         hidden=saver.wasHidden;
         model.layout.settle(GetTickCount64());
+        if(settings.window && settings.tab==Settings::SaverPage)SetForegroundWindow(settings.window);
+        if(mode==SaverCommand::Configure)return;
         place();
         if(!hidden)update();
     }
@@ -917,7 +930,7 @@ struct App {
         else if(cmd==Notice){
             auto module=GetModuleHandleW(nullptr);
             auto res=FindResourceW(module,MAKEINTRESOURCEW(2),RT_RCDATA);
-            wstring credits=L"NORAD@home   /   1.28.1   /   ZIPFX\n";
+            wstring credits=L"NORAD@home   /   1.29.0   /   ZIPFX\n";
             credits+=L"Independent project. No affiliation with or endorsement by NORAD.\n";
             credits+=L"github.com/ChrisToumanian/norad-at-home\n\n";
             credits+=L"FairGazette · GDACS · NASA EONET · Caltrans · DriveBC · IMF PortWatch · World Bank\n";
@@ -995,7 +1008,7 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
     case WM_TIMER:
         if(wp==OneSecond){
-            if(a.mode==SaverCommand::Configure){
+            if(a.mode==SaverCommand::Configure && !a.saver.window){
                 if(a.ready(a.cityTask))a.settings.found(a.cityTask.get());
                 return 0;
             }
@@ -1009,7 +1022,7 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(a.mapping() && !a.monitor.readings){a.update();return 0;}
             // The clock row keeps ticking even when the desktop has no readings.
             if(!a.hidden && a.config.anyReading())a.worker.request(a.activeView(),a.displayId);
-            else if(a.saver.window)a.saver.update(a.model,a.config.active());
+            else if(a.saver.window)a.saver.update(a.model,a.config.saverView());
         }else if(wp==SaveSoon)a.save();
         else if(wp==Fade)a.frame();
         else if(wp==Reveal)a.reveal();
@@ -1020,7 +1033,7 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(a.hud&&!a.placing){
             a.place();a.draw();
             if(msg==WM_DISPLAYCHANGE && !a.hidden && a.config.on(SystemInfo))
-                a.worker.request(a.config.active(),a.displayId,true);
+                a.worker.request(a.activeView(),a.displayId,true);
         }
         return 0;
     case WM_POWERBROADCAST:
@@ -1047,7 +1060,9 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             a.startSaver();return LRESULT(a.saver.window);
         }
         if(wp==SaverCommand::Configure){
-            a.settings.open(hwnd,a.config);return LRESULT(a.settings.window);
+            a.settings.open(hwnd,a.config);
+            if(a.settings.window){a.settings.tab=Settings::SaverPage;a.settings.build();}
+            return LRESULT(a.settings.window);
         }
         return 0;
     case exitSaverMsg:
@@ -1125,7 +1140,13 @@ static LRESULT CALLBACK hostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             a.settings.open(hwnd,a.config);
         }
         return 0;
-    case changedMsg:a.change();if(a.config.tones)sound(0);return 0;
+    case changedMsg:
+        // Editing an inactive screen saver should not reload the map or widget.
+        if(wp){a.dirty=true;SetTimer(hwnd,SaveSoon,400,nullptr);}
+        else a.change();
+        if(a.config.tones)sound(0);
+        return 0;
+    case testSaverMsg:a.startSaver();return 0;
     case previewMsg:if(a.mode==SaverCommand::Tray)a.preview(Metric(wp));return 0;
     case shuffleMsg:a.model.shuffleOnce(a.config.active());a.draw(true);return 0;
     case searchMsg:
@@ -1198,8 +1219,10 @@ static int run(HINSTANCE module,const SaverCommand& command,const wchar_t* args,
     if(configure){
         a.settings.open(a.host,a.config,true,command.parent);
         if(!a.settings.window)return 1;
+        a.settings.tab=Settings::SaverPage;
+        a.settings.build();
     }else{
-        const auto active=a.config.active();
+        const auto active=tray?a.config.active():a.config.saverView();
         if(tray){
             wc.lpszClassName=hudName;wc.lpfnWndProc=hudProc;
             if(!RegisterClassW(&wc))return 1;
@@ -1231,6 +1254,7 @@ static int run(HINSTANCE module,const SaverCommand& command,const wchar_t* args,
         if(tray && (wcsstr(args,L"--settings")||!a.icon))a.settings.open(a.host,a.config);
     }
     SetTimer(a.host,OneSecond,1000,nullptr);
+    if(tray)update::restarted(args);
     MSG msg{};
     while((!configure || a.settings.window) && GetMessageW(&msg,nullptr,0,0)>0){
         if(msg.message==WM_KEYDOWN && a.settings.readingList && IsChild(a.settings.readingList,msg.hwnd)){
@@ -1292,5 +1316,5 @@ int WINAPI wWinMain(HINSTANCE module,HINSTANCE,LPWSTR args,int){
     int code=hud::run(module,command,args,modulePath);
     Gdiplus::GdiplusShutdown(token);
     if(single)CloseHandle(single);
-    return code;
+    return hud::update::finish(code);
 }

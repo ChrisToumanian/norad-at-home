@@ -43,8 +43,8 @@ Keep the same ID for successive observations of a run and assign a fresh ID for 
 
 | Reading | What you can find |
 | --- | --- |
-| Topography | [Land and seabed contours](#map-backgrounds) in Windowed Map. |
-| Waterways | [Rivers and lakes](#map-backgrounds) in Windowed Map, independent of roads. |
+| Topography | [Land and seabed contours](#map-backgrounds) in Windowed Map and the full-size desktop widget. |
+| Waterways | [Rivers and lakes](#map-backgrounds) in Windowed Map and the full-size desktop widget, independent of roads. |
 | Weather alerts | Active US warnings and advisories, severity, affected area, issuer and expiration. The map draws available warning boundaries. |
 | Earthquakes | Magnitude, depth, scale, review status, felt report count, intensity, network and event code. |
 | Fire hotspots | Detection time, confidence, infrared brightness, scan and track dimensions, and day or night pass. |
@@ -83,7 +83,7 @@ Keep the same ID for successive observations of a run and assign a fresh ID for 
 
 ## Map backgrounds
 
-Open **Map → Environment** in Windowed mode. **Topography** and **Waterways** start on. Each switch saves independently. Choose **Mode → Default** to restore both. They change the map background without adding a card to the Readings grid.
+Open **Map → Environment** in Windowed mode. **Topography** and **Waterways** start on. Each switch saves independently. Choose **Mode → Default** to restore both. They change the map background without adding a card to the Readings grid. The full-size desktop widget uses the same switches and tile sources at the saved location. It requests detail when the camera stops and keeps the offline atlas visible while waiting. The small reading maps and the screen saver use the offline atlas.
 
 | Switch | What appears | Map radius |
 | --- | --- | --- |

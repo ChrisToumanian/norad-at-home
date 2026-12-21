@@ -22,7 +22,7 @@ Windows 10 and 11 x64.
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.28.1 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.28.1)** includes [News mode](READINGS.md#news). Pan to a town and click a newspaper to read a local headline, see when it was published and open the source. Zoom out for stories from across the map. Other readings cover global disasters, aircraft emergency signals, maritime chokepoints and California traffic cameras. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.29.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.29.0)** adds the [Quasar skin](Skins/Quasar.json), separate settings for the widget and screen saver, and a manual updater in **Settings → General**. In [News mode](READINGS.md#news), pan to a town and click a newspaper to read a local headline, see when it was published and open the source. Zoom out for stories from across the map. Other readings cover global disasters, aircraft emergency signals, maritime chokepoints and California traffic cameras. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview skins](https://www.zipfx.net/norad-at-home.html#skins).
 
 Explore the new layers in the desktop widget, screen saver or interactive map with [scrollable object details](MAP-DETAILS.md) and a **Readings** view.
 
@@ -56,7 +56,7 @@ To use the desktop instead, open **Settings → Widget** and turn on **Widget mo
 - Under **Traffic**, use **Highway incidents** for reported crashes, closures and roadwork. **Roads** controls the road lines independently. Enable **Traffic cams** in California and select a camera to open its latest public image. Try **Maritime chokepoints** for daily ship counts and **Aircraft emergencies** for recent regional transponder signals.
 - Each enabled map layer has a clock. Hover for its source and estimated next check. The clock changes to a spinning arc during a refresh, even when the map is still. A folded category shows the earliest check or an active fetch. Local layers such as Parks work offline.
 - Select a marker to open its report. New details appear automatically, including public records for identifiable aircraft, ships, satellites, space stations and places. Use the wheel over the right panel, its scrollbar, or **Page Up** and **Page Down** to read longer reports. See [map details and coverage](MAP-DETAILS.md) for each layer and what gets sent.
-- The window uses a dedicated monochrome interface and the Default map palette. Skin choices in Settings still apply to the desktop and screen saver.
+- The window uses a dedicated monochrome interface and the Default map palette. Choose separate skins in **Settings → Widget** and **Settings → Screen Saver**.
 - **Map → Environment** has separate **Topography** and **Waterways** switches, both on by default. At 30 miles or closer the offline atlas adds small towns worldwide. At the same zoom, **Traffic → Roads** adds local street detail and **Waterways** adds rivers, lakes and detailed coastlines. Turning off Waterways restores the offline shoreline. [Map backgrounds and tile sources](MAP-DETAILS.md#map-backgrounds)
 - **Mode → Alerts only** filters enabled map layers for hazards and response roles. It’s also in **Settings → General**. A rescue boat can appear even when the report gives no current assignment. [What the filter includes](MAP-DETAILS.md#alerts-only)
 - At the top of **Mode**, check **Event priority** or **Sound effects** to switch each option on or off. **Clear all** turns off every reading. When none are enabled, the command changes to **Turn all on**.
@@ -152,7 +152,11 @@ The next two examples use **2×2** in **Settings → Widget**. This Traffic exam
 
 ## Upgrading
 
-Quit the previous version from its tray icon. Back up your edited files in the `Skins` folder. Extract the new ZIP into the same folder or replace just the EXE if you only use the widget. Keep the previous files until you’ve confirmed your settings.
+Open **Settings → General → Check for updates** to check the latest stable GitHub release. NORAD@home only checks when you ask. If an update is available, review the version and release notes, then choose **Download update**. The bar shows the bytes received. Once the download and publisher signature are verified, choose **Install and restart**. Cancelling before installation discards the download.
+
+The updater needs a writable folder. It replaces the app and its companion screen saver in place, keeping your preferences and edited skins. If you only have the app, the screen saver stays uninstalled.
+
+To update manually, quit the previous version from its tray icon. Back up your edited files in the `Skins` folder. Extract the new ZIP into the same folder or replace just the EXE if you only use the widget. Keep the previous files until you’ve confirmed your settings.
 
 - Your green terminal skin selection carries over to **Techtronic**. If you edited that skin, transfer your changes to [Techtronic.json](Skins/Techtronic.json) after extracting the ZIP.
 - When no new profile exists, the widget imports the former `EvangelionHUD.json` settings. It also copies existing weather, satellite and energy files to their new names without replacing newer files.
@@ -163,12 +167,12 @@ Quit the previous version from its tray icon. Back up your edited files in the `
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
-**Verify your download.** The Windows package from [GitHub v1.28.1](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.28.1) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
+**Verify your download.** The Windows package from [GitHub v1.29.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.29.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
 
 | File | SHA-256 |
 | --- | --- |
-| `norad-at-home.zip` | `9b433c4926a99250140c5b7a95f017a7283934f77378a32114f46218eddf1462` |
-| `norad-at-home.exe` and `NORAD@home.scr` | `0ef86752cbb5864876f14f126bc4abdd4d80cf683834f526cc495580a2b65a6d` |
+| `norad-at-home.zip` | `01442683eb0d66e23d10990c8b3cb26e6d3efd9af82b1b63bd3498f2e86a79f1` |
+| `norad-at-home.exe` and `NORAD@home.scr` | `64c32a643679a8e6c4a1b0409e697b8e15d9dae11500637689e816458befe83a` |
 
 1. Extract the ZIP into a folder you can write to. Keep the two programs and the `Skins` folder together. If you downloaded source code, [build it first](#build-from-source).
 2. Double-click the executable to open the map. Choose **Readings** in the sidebar to explore the widget panels in the same window.
@@ -203,7 +207,11 @@ Choose **Hold layout** to keep the summary visible while the list scrolls. Turn 
 
 ### Choose a skin
 
-In **Settings → Widget → Skin**, choose **Default**, **Evangelion**, **Polar**, **Techtronic**, **Frutiger Aero**, **Amp** or **Jet**. The choice applies to the desktop and screensaver and saves automatically. Your readings, locks and feed settings carry over. Selecting a skin applies its primary color. Use **Choose color** for a saved override or **Reset** to restore the skin’s color.
+Choose a skin independently in **Settings → Widget** and **Settings → Screen Saver**. Both menus list **Default**, **Quasar**, **Evangelion**, **Polar**, **Techtronic**, **Frutiger Aero**, **Amp** and **Jet**. Each choice saves automatically. Your readings, locks and feed settings carry over. Selecting a skin applies its primary color. Use **Choose color** for a saved override or **Reset** to restore the skin’s color.
+
+**[Quasar](Skins/Quasar.json)** pairs a charcoal screen saver with fine teal charts and vermilion markers. Watch flights sweep across the radar, follow the Moon through its phases or compare regional air quality in a field of raised blocks. The desktop widget keeps its transparent background.
+
+![Quasar screen saver with simulated Tokyo traffic and system readings](docs/quasar.png)
 
 **[Jet](Skins/Jet.json)** takes its cues from compact air traffic and radio displays. White outlines group the readings, blue lines trace the coast and turquoise marks the selected contact. Aircraft labels show altitude and ground speed when the feed provides them and space allows.
 
@@ -253,7 +261,7 @@ Launch names stay in English as supplied by the feed. The system color picker fo
 
 ### Widget
 
-Use **Widget mode** to switch between the desktop overlay and the window. Click the swatch to choose a primary color. **Reset** restores the selected skin’s original color. The clock digits follow the primary color. Blue guides and the green status indicator keep their own colors. Red highlights warnings. Brightness only affects the overlay.
+Use **Widget mode** to switch between the desktop overlay and the window. Click the swatch to choose a primary color. **Reset** restores the selected skin’s original color. The clock digits follow the primary color. Blue guides and the green status indicator keep their own colors. Red highlights warnings. Each display has its own brightness setting.
 
 ![Widget settings with the skin picker, 400 px size, color, width, height and switching pace](docs/evangelion-settings.png)
 
@@ -264,7 +272,7 @@ Use **Widget mode** to switch between the desktop overlay and the window. Click 
 - Expanded grids group each large reading with related details, such as network peaks and averages, drive space or aircraft telemetry. Groups close up when a side column is empty. Each horizontal strip stays one column wide. The date, uptime and clock share one of these strips.
 - Stacked rows share the space for meters, graphs, temperatures, fan speeds, network addresses, launches and music. **Height** sets the maximum number of instrument rows. At 400 px per block and 100% Windows scaling, a full 5×2 layout measures 2,000 × 513 px. Empty rows collapse. Any unused cells in a partial row stay transparent.
 - **Switching pace** ranges from 4 seconds to 5 minutes. At the default 20-second pace, an expanded grid swaps one pair of groups every 10–15 seconds, swaps two horizontal strips every 20–30 seconds, and cycles one large reading every 25–35 seconds if another reading is available. The meter and history graph change sources about every 40–60 and 45–65 seconds respectively. When timers coincide, the HUD spaces out the changes. Live readings keep updating on their own schedule.
-- Click **Shuffle sections** to rearrange the visible sections once. Only the switch on the right changes automatic shuffling. With that switch off, the new arrangement stays in place as readings refresh. **Fade between readings** controls the short transition.
+- Click **Shuffle sections** to rearrange the visible sections once. Automatic shuffling starts off. Waiting readings still rotate into the available slots. Use **Hold layout** to pause rotation. **Fade between readings** controls the short transition.
 - Clicks always pass through the HUD. It stays visible on the desktop below normal application windows. Choose a corner clear of desktop icons.
 
 A full **2×2** grid fits two large instruments and two horizontal strips in each column. The large instrument and its tall side column can trade sides independently. Whole groups swap mostly left to right and sometimes vertically. Individual strips can trade places with neighboring instruments. When a row packs several narrow instruments together, the columns stay aligned to avoid overlap. **Hold layout** pauses these moves.
@@ -509,7 +517,7 @@ The feed refreshes hourly. A last-minute delay may reach the HUD after the count
 
 The additional instruments have [separate feed, privacy and refresh details](INSTRUMENTS.md#privacy-and-optional-inputs). A fresh setup uses Tokyo, Japan and Fahrenheit. New installs and **Default** enable Satellite grid. The readings that start off are AM / FM radio, APRS traffic, Air pollution map, Airport weather, Amateur passes, Antipode, Cell towers, Coordinates, Fire hotspots, GPS week, Grid locator, HAM repeaters, HF propagation, Highway incidents, Lightning, National economies, Ocean buoys, Parks, Power plants, Radiation, Reservoirs, Sidereal time, Starlink trains, Subsea cables, Traffic cams, Trains, Weather radar, Weather radio and Weather stations. Review **Top processes**, **Audio spectrum**, **Network latency** and **Local inference** before sharing your screen. Saved switches take precedence when you upgrade.
 
-**Network adapter** and **Public IP** start on. The HUD requests a plain-text IP address from [ipify](https://www.ipify.org/) over HTTPS when a route is available. It refreshes every 30 minutes, retries after five minutes on failure and checks again when the adapter or local address changes. The request contains no adapter name, local IP or sensor data. Addresses stay in memory and the HUD never writes them to its settings file.
+**Network adapter** starts on and **Public IP** starts off. When you enable Public IP, the HUD requests a plain-text IP address from [ipify](https://www.ipify.org/) over HTTPS when a route is available. It refreshes every 30 minutes, retries after five minutes on failure and checks again when the adapter or local address changes. The request contains no adapter name, local IP or sensor data. Addresses stay in memory and the HUD never writes them to its settings file.
 
 **Now playing** reads playback details and output levels locally. It does not record audio, save a listening history, send track details to a service or require a streaming account connection. The title and artist are visible to anyone who can see your desktop.
 
@@ -527,13 +535,15 @@ The satellite grid requests the global active satellite catalog from [CelesTrak]
 
 ## Screensaver
 
-Right-click the NORAD@home tray icon and choose **Screensaver**. Move the mouse, click, or press a key such as **Esc** to return to your desktop. Your widget keeps its original size, position and visibility.
+Open **Settings → Screen Saver** to choose the skin, color, brightness, monitor, switching pace, shuffle, fade and full-size map. The screen saver starts with **Quasar** and the widget starts with **Default**. Your saved skin choices take precedence. Changes on this tab leave the widget alone.
+
+Click **Test** or right-click the NORAD@home tray icon and choose **Screensaver**. Move the mouse, click, or press a key such as **Esc** to return to your desktop. Your widget keeps its original size, position and visibility.
 
 ![Sample full-screen view with a red world clock above curved, glowing instruments and a soft floor reflection on black](docs/screensaver.png)
 
-The full-screen view sizes and centers your enabled readings on the widget’s monitor. The clock row keeps UTC in the center and fits additional cities across the available width. The default is red on black. [Customize clock fonts, sizes, colors and the solid background](SKINS.md#screen-saver-clocks-and-background) in the skin file. Other monitors use the same background. Windows supplies the time zones, including seasonal clock changes. The screenshot uses simulated readings.
+The full-screen view sizes and centers your enabled readings on the monitor chosen under **Screen Saver**. The clock row keeps UTC in the center and fits additional cities across the available width. The default is red on black. [Customize clock fonts, sizes, colors and the solid background](SKINS.md#screen-saver-clocks-and-background) in the skin file. Other monitors use the same background. Windows supplies the time zones, including seasonal clock changes. The screenshot uses simulated readings.
 
-One enabled map, chart, history graph or astronomy view takes the center of the screensaver. It spans two rows and two columns, including its sidebar. The plot expands while labels, borders and sidebar text keep their usual sizes. With shuffle on, the featured reading rotates at the selected switching pace. **Hold layout** keeps it in place.
+One enabled map, chart, history graph or astronomy view takes the center of the screensaver. It spans two rows and two columns, including its sidebar. The plot expands while labels, borders and sidebar text keep their usual sizes. The featured reading rotates at the selected switching pace even when automatic shuffling is off. **Hold layout** keeps it in place.
 
 A 16:9 screen fits two smaller panels per side. Ultrawide screens (2:1 or wider) fit four per side. Extra readings rotate through those positions, with room for additional locked readings if needed. Only wide bars can cross above or below the feature. When no eligible plot is available, the regular layout fills the space.
 
@@ -543,7 +553,7 @@ A 16:9 screen fits two smaller panels per side. Ultrawide screens (2:1 or wider)
 
 [Watch the simulated map tour on ZIPFX](https://www.zipfx.net/norad-at-home.html#full-map).
 
-Full size map starts off. Turn on **Settings → Widget → Full size map** on Windows to use the same animated map in both places. Both the desktop widget and the screen saver stay on the map until you turn it off. Only the long bars above the map rotate. Use **Hold layout** to pause bar rotation. The top row keeps the normal desktop bar sizes and columns. Without any bars the map fills the widget. Choose **Evangelion** for a sector reticle and a striped telemetry panel.
+Full size map starts off. Enable it separately under **Settings → Widget** and **Settings → Screen Saver**. **Map bar size** adjusts the strip above the screen saver map. Only the long bars above the map rotate. Use **Hold layout** to pause bar rotation. The top row keeps the normal desktop bar sizes and columns. Without any bars the map fills the widget. Choose **Evangelion** for a sector reticle and a striped telemetry panel.
 
 The regular map stays centered on your city. It starts with the densest nearby group, then adjusts the zoom to fit the nearest highlights in each category. The camera holds steady as those highlights cycle. Enter **1–64** in **Per reading** next to **Full size map** to choose how many contacts to highlight at each stop. The default is **8**. The widget and screen saver share this setting. Each reading shows up to the chosen number of available contacts. The air pollution map gets one view. Highlights start closest to your city and work outward. Extra markers appear when they fit the view, including aircraft. They do not affect the zoom. The separate [Air Traffic panel](#flight-grid) keeps its flight priority rules. One contact gets ten seconds, two get five seconds each, and larger groups get four seconds per contact. Long APRS comments get extra time. The sidebar shows the next three categories when space allows. After the geographic stops, the map visits **Orbitals → Juno dashboard → Planets** in that order. It skips disabled or unavailable views, then starts a fresh local view without zooming back through the earlier stops.
 
@@ -579,13 +589,13 @@ Choose **Screensaver** from the tray to start the full-screen view immediately. 
 
 If Windows recognizes the .scr file, you can also right-click it and choose **Install** under **Show more options**.
 
-The desktop and screen saver share the same saved settings and editable skins. When the widget is running on the same Windows desktop from the same folder, it supplies the live readings. Otherwise the screen saver can run on its own. The small Windows preview shows a local sky sample without contacting data providers. **Preview** opens the full wall with your readings. Anyone looking at the screen can see enabled readings, including addresses or media titles.
+The desktop and screen saver share readings, location and the library of editable skins. When the widget is running on the same Windows desktop from the same folder, it supplies the live readings. Otherwise the screen saver can run on its own. The small Windows preview shows a local sky sample without contacting data providers. **Preview** opens the full wall with your readings. Anyone looking at the screen can see enabled readings, including addresses or media titles.
 
 ## Tray shortcuts
 
 | Command | Effect |
 | --- | --- |
-| **Settings** | Open General, Readings, Location, Widget, Launches, Aircraft, Satellites and Marine |
+| **Settings** | Open General, Readings, Widget and Screen Saver |
 | **Screensaver** | Open the full-screen view. Move the mouse or press a key to exit |
 | **Install screen saver…** | Select NORAD@home in Windows Screen Saver Settings. Available with the screen saver from the ZIP |
 | **Operating mode** | Apply a reading preset |
@@ -613,7 +623,7 @@ The build script compiles the manifest, icon and credits with `windres`, compile
 | Command | Purpose |
 | --- | --- |
 | ` .\build.ps1 ` | Build without tests |
-| ` .\build.ps1 -Package ` | Build the desktop EXE, Windows screen saver and portable ZIP with all seven editable skins. To package a signed EXE afterward, run `.\tools\package.ps1` against the signed file in `dist`. Both programs in the archive use the same bytes. |
+| ` .\build.ps1 -Package ` | Build the desktop EXE, Windows screen saver and portable ZIP with all eight editable skins. To package a signed EXE afterward, run `.\tools\package.ps1` against the signed file in `dist`. Both programs in the archive use the same bytes. |
 | ` .\build.ps1 -Test ` | Check Settings visibility, startup shortcuts in a test folder, all seven languages, saved preferences, placement, drive rotation, network formatting, aircraft timing, vessel filtering and telemetry, satellite positions and filtering, cache backoff, time bar controls, sensor rotation, music rotation and scrolling, launch alerts, forecast parsing and transparent rendering offline |
 | ` .\build.ps1 -TestWeather ` | Also test Tokyo lookup and forecast retrieval over HTTPS |
 | ` .\build\tests.exe --network ` | Check the active adapter and live public IP lookup without printing either address |
@@ -673,7 +683,7 @@ See the [instrument source directory](INSTRUMENTS.md#where-the-readings-come-fro
 | --- | --- | --- |
 | Current weather and seven-day forecast | [Open-Meteo](https://open-meteo.com/) · [Forecast API](https://open-meteo.com/en/docs) | The HUD rounds temperatures, converts units, draws symbols from weather codes and shows the highest hourly precipitation chance for each day. |
 | City and postal code search | [Open-Meteo Geocoding API](https://open-meteo.com/en/docs/geocoding-api) · [GeoNames](https://www.geonames.org/) | Place names, regions and coordinates for the shared weather, aircraft, vessel, satellite and launch location. |
-| Windowed map detail | [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) · [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | [Land and ocean contours, waterways and close-up streets](MAP-DETAILS.md#map-backgrounds). |
+| Windowed and full-size widget map detail | [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) · [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | [Land and ocean contours, waterways and close-up streets](MAP-DETAILS.md#map-backgrounds). |
 | Offline maps | [Natural Earth](https://www.naturalearthdata.com/) · [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) · [OurAirports](https://ourairports.com/data/) | The [atlas](third_party/maps/README.md) contains city names, coastlines, country and state borders, region labels, terrain, major roads and summits. The [station catalog](third_party/stations/README.md) adds airports, US peaks and lookout sites. |
 | Aircraft positions, flight IDs and telemetry | [adsb.lol](https://www.adsb.lol/) · [ADS-B API](https://www.adsb.lol/docs/open-data/api) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | The HUD filters airborne reports, converts nautical miles to miles and reads the selected aircraft’s altitude, ground speed, vertical speed and track from the same snapshot. |
 | Vessel positions and details | Data: [AISHub contributors](https://www.aishub.net/) · [Terms](https://www.aishub.net/terms) · [Open Waters AIS](https://openwaters.io/api/ais/) | Anonymous snapshots for personal, noncommercial use. Distance, bearing and type labels are calculated locally. |

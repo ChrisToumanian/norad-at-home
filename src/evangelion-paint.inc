@@ -40,7 +40,7 @@
     }
     void type(const wstring& s,float x,float y,float width,float size,Color color,Skin::Face face,int align=0){
         if(s.empty()||width<=0)return;
-        int style=faceStyle(face);
+        int style=quasar()?FontStyleRegular:faceStyle(face);
         label(s,x,y,width,size,color,align==2,skin->fonts[face].c_str(),true,align==1,style);
     }
     void field(Skin::Field f,const wstring& text,float limit,float x=0,float y=0, bool alert=false){
@@ -136,6 +136,7 @@
         if(layer==Skin::PanelArt)if(auto b=block())marks(b->art,layer,x,y,width,height);
     }
     void bandArt(float top=229){
+        if(quasar())qBand(top);
         if(amp())ampBand(top);
         if(aero())aero::body(g,{l.left()+.4f,top+1,l.right()-l.left()-.8f,44},10,ink(Skin::Dark),hot,true);
         art(Skin::BarArt,l.left(),top,l.right()-l.left(),46);
@@ -160,6 +161,7 @@
             art(Skin::PlotArt,8,cy-radius,172+moreX,2*radius);
             return;
         }
+        if(quasar()){qScope(cx,cy,radius);return;}
         if(amp()){ampScope(cx,cy,radius);return;}
         if(aero()){aeroScope(cx,cy,radius);return;}
         if(skin->terminal){terminalScope(cx,cy,radius);return;}
@@ -198,6 +200,7 @@
     // Size the two ends of the header using the fonts that will actually
     // draw them. The old fixed chip width wasted most of a wide map's rail.
     void masthead(const wstring& title,const wstring& tag,Color tagColor,const wchar_t* family,float size){
+        if(quasar()){qHead(title,tag,tagColor);return;}
         if(isScope()){scopeHeader(title,tag,tagColor);return;}
         if(amp()){ampHeader(title,tag,tagColor);return;}
         if(aero()){aeroHeader(title,tag,tagColor);return;}
@@ -237,6 +240,7 @@
         if(skin->terminal){terminalReadout(r,weather);return;}
         if(aero()){aeroReadout(r,weather);return;}
         if(isScope()){scopeReadout(r,weather);return;}
+        if(quasar()){qReadout(r,weather);return;}
         if(amp()){ampReadout(r,weather);return;}
         if(weather)type(config.place.name,9,38,170,13,mint,Skin::Body,2);
         art(Skin::ReadoutArt,0,0,188,165);
@@ -352,6 +356,7 @@
             auto clip=g.Save();
             g.SetClip(rect,CombineModeIntersect);
             const float x=rect.X,y=rect.Y,w=rect.Width,b=x+w;
+            if(quasar()){qCard(x,y,w,d,true);g.Restore(clip);return;}
             if(isScope()){scopeCard(x,y,w,d,true);g.Restore(clip);return;}
             if(amp()){ampCard(x,y,w,i,d,true);g.Restore(clip);return;}
             if(aero()){
@@ -407,8 +412,10 @@
 #include "aero-paint.inc"
 #include "amp-paint.inc"
 #include "scope-paint.inc"
+#include "quasar-paint.inc"
     void sidePanel(Skin::Arrangement mode,float x,float y,float w,int i,Card d){
         if(aero()){aeroBank(x,y,w,i,d);return;}
+        if(quasar()){qCard(x,y,w,d,false);return;}
         if(isScope()){scopeCard(x,y,w,d,false);return;}
         if(amp()){ampCard(x,y,w,i,d,false);return;}
         if(skin->terminal){terminalCell(x,y,w,i,d);return;}
@@ -511,6 +518,7 @@
     void capacity(const Reading& r,bool secondary){
         if(aero()){aeroMeter(r,secondary);return;}
         if(isScope()){scopeMeter(r,secondary);return;}
+        if(quasar()){qMeter(r,secondary);return;}
         if(amp()){ampMeter(r,secondary);return;}
         if(skin->terminal){terminalMeter(r,secondary);return;}
         const float x=l.left(),right=l.right();
@@ -532,6 +540,7 @@
     void telemetry(Metric source){
         if(aero()){aeroTrace(source);return;}
         if(isScope()){scopeTrace(source);return;}
+        if(quasar()){qTrace(source);return;}
         if(amp()){ampTrace(source);return;}
         if(skin->terminal){terminalTrace(source);return;}
         const auto& r=model.sample[source];
@@ -643,6 +652,12 @@
     }
     void clockCell(const wstring& title,const wstring& text,float x,float w,int slot,bool clock){
         if(isScope()){scopeClock(title,text,x,w,clock);return;}
+        if(quasar()){
+            if(!slot)qBand(229);
+            qText(qUpper(title),x+3,242,w-6,10,ice,1);
+            type(text,x+3,260,w-6,clock?19:14,qPaper(),Skin::Display,1);
+            return;
+        }
         if(amp()){ampClock(title,text,x,w,slot,clock);return;}
         if(aero()){
             if(!slot)bandArt();
@@ -679,6 +694,7 @@
         }
     }
     void summary(const Instrument& v,const wstring& content,const wstring& unit){
+        if(quasar()){qSummary(v,content,unit);return;}
         auto color=v.warning&&l.focus!=AirQuality?red:ink(Skin::Paper);
         float w=170+moreX;
         type(content,9,72,w,v.offline?18:v.headline.size()<6?53:32,color,

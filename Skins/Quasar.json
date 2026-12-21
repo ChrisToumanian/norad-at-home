@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "name": "Quasar",
+  "style": "quasar",
+  "colors": {
+    "primary": "#0088A9",
+    "paper": "#ECECEC",
+    "guide": "#FF4400",
+    "signal": "#8EBCD1",
+    "dark": "#111111"
+  },
+  "fonts": {
+    "title": "Consolas",
+    "body": "Bahnschrift Light Condensed",
+    "digits": "Consolas",
+    "display": "Segoe UI Light",
+    "serif": "Segoe UI Light"
+  },
+  "screensaver": {
+    "background": "#111111",
+    "clock": { "font": "Segoe UI Light", "color": "#CCCCCC", "size": 0.86 },
+    "utc": { "color": "#61D9F8", "size": 0.97 },
+    "labels": { "font": "Consolas", "color": "#9ED0E7", "size": 1.02 }
+  },
+  "layouts": {
+    "*": "stack",
+    "Flight grid": "track",
+    "Marine traffic": "track",
+    "Satellite grid": "track"
+  }
+}

@@ -135,6 +135,11 @@ bool Model::customBars(const Config& c) const{
         if(c.locks[i] && c.wideReading(Metric(i)))return true;
     return std::any_of(sample.extraViews.begin(),sample.extraViews.end(),compactInstrument);
 }
+void Layout::mixWaiting(vector<Panel>& bars,size_t visible)const{
+    if(bars.size()<=visible+1)return;
+    std::minstd_rand order(rotationSeed);
+    std::shuffle(bars.begin()+visible,bars.end(),order);
+}
 void Model::chooseBars(const Config& c,Channels& used){
     auto& bars=layout.strips;
     const auto& grid=layout.grid;
@@ -207,6 +212,9 @@ void Model::chooseBars(const Config& c,Channels& used){
     const size_t free=capacity-bars.size();
     layout.overflow=free && rotating.size()>free;
     if(layout.overflow){
+        // Mix only the waiting list. Each tick still replaces a single
+        // unlocked bar and never changes the order of the visible slots.
+        if(!grid.dashboard())layout.mixWaiting(rotating,free);
         const auto& next=rotating[(layout.overflowStep+free)%rotating.size()];
         layout.nextBar=next.network?Adapter:next.auxiliary;
     }

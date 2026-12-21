@@ -185,21 +185,19 @@ struct ContourLoader {
     }
 };
 
-void MapWindow::stopContours(){
+void MapDetails::stopContours(HWND window,ManualMap& manual){
     if(window)KillTimer(window,6);
     manual.contours.reset();
     if(contours && contours->active){++contours->generation;contours->active=false;}
 }
-void MapWindow::updateContours(const Config& c){
+void MapDetails::updateContours(HWND window,ManualMap& manual,const Config& c,int w,int h){
     if(!c.topography){
-        stopContours();
+        stopContours(window,manual);
         if(contours && contours->ready())contours.reset();
         return;
     }
-    auto r=plotRect();
-    int w=r.right-r.left,h=r.bottom-r.top;
-    if(!c.browsingMap || !c.place.valid() || w<=0 || h<=0 || std::abs(c.place.lat)>84 ||
-       manual.miles>500){stopContours();return;}
+    if(!c.place.valid() || w<=0 || h<=0 || std::abs(c.place.lat)>84 ||
+       manual.miles>500){stopContours(window,manual);return;}
     if(!contours)contours=std::make_shared<ContourLoader>();
     auto& layer=*contours;
     double factor=std::min({1.,2400./w,1400./h});
@@ -210,7 +208,7 @@ void MapWindow::updateContours(const Config& c){
             manual.contours.reset();
         ++layer.generation;layer.active=true;layer.camera=next;
         layer.start=now+420;
-        SetTimer(window,6,110,nullptr);
+        if(window)SetTimer(window,6,110,nullptr);
     }
     if(!layer.ready() || now<layer.start)return;
     if(layer.job.valid()){
@@ -223,6 +221,6 @@ void MapWindow::updateContours(const Config& c){
         layer.start=0;
         try{
             layer.job=std::async(std::launch::async,&ContourLoader::draw,&layer,next,layer.generation.load());
-        }catch(...){KillTimer(window,6);}
-    }else KillTimer(window,6);
+        }catch(...){if(window)KillTimer(window,6);}
+    }else if(window)KillTimer(window,6);
 }

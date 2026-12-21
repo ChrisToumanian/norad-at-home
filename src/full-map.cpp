@@ -7,6 +7,7 @@
 #include "aero.hpp"
 #include "amp.hpp"
 #include "scope.hpp"
+#include "quasar.hpp"
 #include <set>
 #include <atomic>
 #include <cstring>
@@ -86,31 +87,39 @@ unsigned char RasterView::at(int x,int y)const{
     int a=s.padX+(w==dw?x:x*dw/w),b=s.padY+(h==dh?y:y*dh/h);
     return s.ink[size_t(b)*s.width+a];
 }
-unsigned RasterView::shoreColor(unsigned rgb,unsigned char value)const{
+unsigned RasterView::shoreColor(unsigned rgb,unsigned char value,size_t palette)const{
     // Outside the detailed patch keep the offline atlas. The low seven
     // bits hold shoreline coverage, the high bit identifies the sea.
     if(!value)return rgb;
     unsigned base=rgb&0xffffff;
     bool ocean=value&128;
-    if(ocean && (base&255)<=31 && ((base>>8)&255)<24)rgb=0x051e2e;
-    if(!ocean && base==0x051e2e)rgb=0x050c12;
+    // The detailed and bundled shorelines must use the same water fill.
+    const bool quasar=palette==Skin::Quasar,jet=palette==Skin::Jet;
+    const unsigned sea=quasar?0x042e39:jet?0x0d0c24:0x051e2e;
+    if(ocean && palette!=Skin::Techtronic && (base&255)<=31 && ((base>>8)&255)<24)rgb=sea;
+    if(!ocean && base==sea)rgb=quasar?0x111111:jet?0x030308:0x050c12;
     int edge=(value&127)-1;
-    return edge>0?mixRgb(rgb,0x68c7e9,edge*3/2):rgb;
+    return edge>0?mixRgb(rgb,quasar?0x00b2d1:jet?0x9189fa:0x68c7e9,edge*3/2):rgb;
 }
-unsigned RasterView::tint(unsigned rgb,unsigned char value)const{
+unsigned RasterView::tint(unsigned rgb,unsigned char value,size_t palette)const{
     // Only tint bare terrain. Keep the stronger coastline and route colors.
     unsigned base=rgb&0xffffff;
-    if((value&128) && base==0x051e2e)return mixRgb(base,0x357692,value&127);
-    if(value && !(value&128) && (base&255)<=27 && ((base>>8)&255)<21)return mixRgb(base,0x729581,value);
+    const bool quasar=palette==Skin::Quasar;
+    if(value&128){
+        if(base==(quasar?0x042e39u:palette==Skin::Jet?0x0d0c24u:0x051e2eu))
+            return mixRgb(base,quasar?0x24b1cc:0x357692,value&127);
+    }else if(value && (base&255)<=27 && ((base>>8)&255)<(quasar?25:21))
+        return mixRgb(base,quasar?0x71b4c5:0x729581,quasar?value*5/4:value);
     return rgb;
 }
-unsigned RasterView::streetColor(unsigned rgb,unsigned char value)const{
-    if(value&128)return mixRgb(rgb,0x428fbd,(value&127)*2);
+unsigned RasterView::streetColor(unsigned rgb,unsigned char value,size_t palette)const{
+    const bool quasar=palette==Skin::Quasar;
+    if(value&128)return mixRgb(rgb,quasar?0x00a6c8:0x428fbd,(value&127)*2);
     // Waterways share the image but retain their own contrast.
     double fade=std::clamp((detailMapMiles-radius)/(detailMapMiles-4.),0.,1.);
     // Give major routes a little more contrast at regional scales.
     const double strength=.64+1.36*fade+std::max(0,int(value)-54)*.045*(1-fade);
-    return mixRgb(rgb,0xb3a083,unsigned(std::min(255.,value*strength)));
+    return mixRgb(rgb,quasar?0x81aabb:0xb3a083,unsigned(std::min(255.,value*strength)));
 }
 
 namespace {
@@ -1622,11 +1631,13 @@ void FullMapView::prepareSpace(){
 float FullMapView::opacity(Metric type)const{
     if(windowed)return .78f;
     float weight=featured==Count?1:type==featured?fade:type==previousType?1-fade:0;
-    if(type==Satellites)return (.36f+.64f*weight)*(1-worldFade());
+    // Keep the secondary contacts legible through Quasar's translucent plot.
+    const float quiet=widget && config.skin==Skin::Quasar?.49f:.36f;
+    if(type==Satellites)return (quiet+(1-quiet)*weight)*(1-worldFade());
     if(type==CrewStations)weight=std::max(weight,worldFade());
     if(type==Fires)return .55f+.45f*weight;
     if(type==Wildfires)return .82f+.18f*weight;
-    return .36f+.64f*weight;
+    return quiet+(1-quiet)*weight;
 }
 
 
@@ -1654,7 +1665,7 @@ struct Plot {
     float width,height,cx,cy,scale,u;
     Color hot;
     const Skin* theme=nullptr;
-    bool terminal=false,aero=false,amp=false,scope=false;
+    bool terminal=false,aero=false,amp=false,scope=false,quasar=false;
     Color ice{144,216,246},signal{102,255,201},paper{239,249,250};
     std::vector<RectF> reserved;
     // A dense map uses the same two label sizes dozens of times per frame.
@@ -1662,16 +1673,27 @@ struct Plot {
     Plot(Graphics& graphics,const FullMapView& v,MapPicks* hitMap=nullptr):g(graphics),view(v),picks(hitMap),c(v.config),
         width(float(v.mapWidth)),height(float(v.mapHeight)),cx(width/2),cy(height/2),
         scale(float(cy/v.radius)),u(v.unit),hot(GetRValue(c.color),GetGValue(c.color),GetBValue(c.color)){
-        if(auto skin=c.theme();skin && (skin->tacticalMap || skin->terminal || skin->aero || skin->amp || skin->scope)){
+        if(auto skin=c.theme();skin && (skin->tacticalMap || skin->terminal || skin->aero || skin->amp || skin->scope || skin->quasar)){
             terminal=skin->terminal;
             aero=skin->aero;
             amp=skin->amp;
             scope=skin->scope;
-            if(!terminal && !aero && !amp && !scope)theme=skin;
+            quasar=skin->quasar;
+            if(!terminal && !aero && !amp && !scope && !quasar)theme=skin;
             auto ink=[&](Skin::Ink i){
                 auto rgb=skin->colors[i];return Color(GetRValue(rgb),GetGValue(rgb),GetBValue(rgb));
             };
             ice=ink(Skin::Signal);signal=ink(Skin::Guide);paper=ink(Skin::Paper);
+        }
+    }
+    Color tint(Metric id,Color primary)const{
+        if(!quasar)return hud::tint(id,primary);
+        switch(id){
+        case Fires:case Wildfires:case Alerts:case Lightning:case Volcano:case Quakes:case FlightRestrictions:return signal;
+        case Satellites:case CrewStations:case LaunchBar:return Color(237,231,175);
+        case Marine:case Ocean:case Water:return Color(88,201,232);
+        case Aircraft:return ice;
+        default:return primary;
         }
     }
     Color layer(Metric type,Color ink,int alpha=255)const{
@@ -1690,13 +1712,14 @@ struct Plot {
                bool right=false,bool mono=false,bool wrap=false){
         if(value.empty() || w<=0)return;
         auto face=c.language==Language::Japanese || c.language==Language::Korean || c.language==Language::Chinese?
-            c.locale().font:(theme || terminal || aero || amp || scope)?c.selectedSkin().fonts[mono?Skin::Digits:Skin::Body].c_str():
+            c.locale().font:(theme || terminal || aero || amp || scope || quasar)?c.selectedSkin().fonts[mono?Skin::Digits:Skin::Body].c_str():
             mono?L"Consolas":L"Bahnschrift";
         if(scope && !wrap){
             // Consolas is monospaced. Fit complete radio identifiers and
             // frequencies before GDI+ applies its ellipsis trimming.
             if(value.size()>2)size=std::min(size,std::max(7.f,(w-1)/(value.size()*.59f)));
         }
+        if(quasar)ink=quasarText(ink);
         if(!wrap && mono && drawCounter(g,value,face,FontStyleRegular,size,x,y,w,right?2:0,ink))return;
         auto& font=fonts.try_emplace(std::make_pair(mono,size),face,size,FontStyleRegular,UnitPixel).first->second;
         StringFormat fmt;
@@ -2490,32 +2513,28 @@ struct Plot {
         }))addCredit(shipCredit(ShipSource::Aishub));
         if(auto* active=view.current();active && active->type==Marine && active->item.shipSource!=ShipSource::Aishub)
             addCredit(shipCredit(active->item.shipSource));
-        if((view.windowed && view.manual.streets && (c.on(Roads) || c.waterways)) ||
+        if(view.streetView.source ||
            (c.on(Parks) && std::any_of(view.targets.begin(),view.targets.end(),[](const auto& t){return t.type==Parks;})))
             addCredit(L"OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors");
         if(c.on(Rail) && finnishRail(c.place))addCredit(L"Fintraffic / digitraffic.fi · CC BY 4.0");
-        if(view.windowed && view.manual.contours)addCredit(L"Mapzen Terrain");
+        if(view.contourView.source)addCredit(L"Mapzen Terrain");
         if(view.cloudOpacity()>0)addCredit(L"Open-Meteo");
         if(!view.radar.empty() && view.radarRange>0)addCredit(L"RainViewer");
         if(!view.cables.empty())addCredit(L"TeleGeography");
-        if(view.widget && w<550){
-            if(!attribution.empty()){
-                box(0,h-24,w,24,Color(195,1,10,16));
-                label(attribution,4,h-12,w-8,8.8f,ice,false,false,true);
-            }else{
-                label(format(L"%+.3f°  %+.3f°  ↑ N",c.place.lat,c.place.lon),6,h-10,w-12,9.6f,legend,true,true);
-            }
+        if(view.widget && w<550 && attribution.empty()){
+            label(format(L"%+.3f°  %+.3f°  ↑ N",c.place.lat,c.place.lon),6,h-10,w-12,9.6f,legend,true,true);
             g.Restore(state);return;
         }
-        if(view.windowed && !attribution.empty()){
+        if((view.windowed || view.widget) && !attribution.empty()){
             // Keep every provider visible alongside the scale and coordinates.
             // A narrow plot gets a separate row just above the two legends.
             const bool narrow=w<650;
             float span=std::max(1.f,w-(narrow?12.f:370.f));
             float center=narrow?w*.5f:w*.5f-23;
-            float bottom=h-(narrow?31.f:1.f);
-            auto& face=fonts.try_emplace(std::make_pair(false,10.2f),
-                L"Segoe UI",10.2f,FontStyleRegular,UnitPixel).first->second;
+            float bottom=h-(narrow && !(view.widget && w<550)?31.f:1.f);
+            const float creditSize=view.widget?8.6f:10.2f;
+            auto& face=fonts.try_emplace(std::make_pair(false,creditSize),
+                L"Segoe UI",creditSize,FontStyleRegular,UnitPixel).first->second;
             StringFormat fmt;
             fmt.SetAlignment(StringAlignmentCenter);
             fmt.SetLineAlignment(StringAlignmentCenter);
@@ -2526,6 +2545,7 @@ struct Plot {
             box(center-back*.5f,bottom-rows,back,rows,Color(200,1,10,16));
             SolidBrush text(ice);
             g.DrawString(attribution.c_str(),-1,&face,RectF(center-span*.5f,bottom-rows,span,rows),&fmt,&text);
+            if(view.widget && w<550){g.Restore(state);return;}
         }else if(!attribution.empty()){
             float span=std::min(w-385,12+float(attribution.size())*5.5f);
             if(span>0){
@@ -2676,7 +2696,10 @@ struct Plot {
         auto title=upper(c.tr(id!=Count?readingName(id):L"Regional map"));
         PointF ribbon[]={{0,0},{w,0},{w-9,21},{0,21}};
         SolidBrush ink(hot);
-        if(scope){
+        if(quasar){
+            line(0,20,w,20,dim(paper,92),.6f);
+            line(0,20,w*.18f,20,signal,1.5f);
+        }else if(scope){
             box(0,0,w,20,hot);
         }else if(amp){
             deck::rail(g,-2,10,9);
@@ -2695,12 +2718,12 @@ struct Plot {
         float room=w-17-(progress?39:0);
         if(amp && !progress)deck::rail(g,w-48,10,46);
         if(amp)room=w-60;
-        label(title,amp?10:aero?6:4,aero?12:10,room,std::clamp(room*1.65f/std::max<size_t>(1,title.size()),8.7f,12.f),aero||amp?paper:(theme || terminal)?hot:Color(0,0,0));
+        label(title,amp?10:aero?6:4,aero?12:10,room,std::clamp(room*1.65f/std::max<size_t>(1,title.size()),8.7f,12.f),quasar||aero||amp?paper:(theme || terminal)?hot:Color(0,0,0));
         if(progress){
             unsigned total=view.position+unsigned(std::count_if(view.targets.begin(),view.targets.end(),
                 [&](auto& t){return t.queued && t.type==id && (view.moving || view.inFrame(t));}));
             if(view.isScene(id))total=unsigned(std::min(view.subjects().size(),c.mapStopLimit()));
-            label(format(L"%02u/%02u",view.position,total),w-(amp?48:54),aero?12:10,39,10.3f,amp?hot:aero?signal:(theme || terminal)?paper:Color(0,0,0),true,true);
+            label(format(L"%02u/%02u",view.position,total),w-(amp?48:54),aero?12:10,39,10.3f,amp?hot:(quasar || aero)?signal:(theme || terminal)?paper:Color(0,0,0),true,true);
         }
         float shift=(view.widget && h<310 && id==Aprs)?0:queueRows(w,id);
         const auto& place=c.place;
@@ -2741,7 +2764,16 @@ struct Plot {
                 label(upper(c.tr(field.title)),theme?4:0,y+step*.46f,w*.47f-2,9.4f,ice,false,true);
                 if(!unit.empty())text+=L" "+unit;
                 float size=std::clamp((w*.53f-3)*1.65f/std::max<size_t>(1,text.size()),8.8f,11.f);
-                label(text,w*.47f,y+step*.46f,w*.53f,size,theme?paper:hot,true,true);
+                label(text,w*.47f,y+step*.46f,w*.53f,size,theme || quasar?paper:hot,true,true);
+                y+=step;
+                continue;
+            }
+            if(quasar){
+                label(upper(c.tr(field.title)),1,y+6,w-2,9.4f,dim(paper,193),false,true);
+                float pad=unit.empty()?0:std::max(24.f,7.f*unit.size()+4);
+                label(text,1,y+step*.64f,w-pad-3,std::min(19.f,step*.46f),paper);
+                if(pad)label(unit,w-pad,y+step*.64f,pad,10,ice,true,true);
+                line(0,y+step-2,w,y+step-2,dim(paper,55),.65f);
                 y+=step;
                 continue;
             }
@@ -2817,9 +2849,20 @@ struct Plot {
         if(view.featured!=Planets && view.featured!=Juno)surround();
         g.Restore(saved);
         if(view.windowed){side(now);return;}
-        Pen border(dim(hot,156),1);
+        Pen border(quasar?dim(ice,120):dim(hot,156),1);
         if(!aero && !amp)g.DrawRectangle(&border,0.f,0.f,width,height);
-        if(amp){
+        if(quasar){
+            for(int i=1;i<80;i++){
+                float x=width*i/80,y=height*i/80;
+                float d=(i%5?2.f:5.f)*u;
+                Color c=i==40?signal:dim(ice,145);
+                line(x,0,x,d,c,.65f*u);line(x,height,x,height-d,c,.65f*u);
+                if(i%2==0){
+                    line(0,y,d,y,c,.65f*u);line(width,y,width-d,y,c,.65f*u);
+                }
+            }
+            brackets(0,0,width,height,7*u,1.1f*u,ice);
+        }else if(amp){
             deck::bevel(g,0,0,width,height,Color(132,134,161),Color(61,64,98),2*u);
             deck::bevel(g,2*u,2*u,width-4*u,height-4*u,Color(21,21,32),Color(113,115,148),u);
             deck::rail(g,6*u,3*u,std::min(width*.22f,132*u));
@@ -2952,8 +2995,8 @@ static void terrainRows(const FullMapView& v,vector<uint32_t>& dst,int first,int
                 auto t=(sx>>8)&255;
                 row[x]=mixRgb(mixRgb(p[0],p[1],t),mixRgb(p[b.width],p[b.width+1],t),sy&255);
             }
-            if(v.windowed && v.shoreView.source)row[x]=v.shoreView.shoreColor(row[x],v.shoreView.at(x,y));
-            if(v.windowed && v.contourView.source)row[x]=v.contourView.tint(row[x],v.contourView.at(x,y));
+            if(v.shoreView.source)row[x]=v.shoreView.shoreColor(row[x],v.shoreView.at(x,y),b.palette);
+            if(v.contourView.source)row[x]=v.contourView.tint(row[x],v.contourView.at(x,y),b.palette);
             if(glass)row[x]=mixRgb(row[x],sky,111);
         }
     }
@@ -3095,11 +3138,11 @@ void FullMapView::prepareTerrain(bool aheadOnly){
     if(radius<=detailMapMiles)range=std::min(range,detailMapMiles);
     const bool wire=config.selectedSkin().terminal,pixelMap=config.selectedSkin().scope;
     unsigned networks=MapLayer::layers(config);
-    if(windowed && shoreView.source)networks|=MapLayer::FineShore;
+    if(shoreView.source)networks|=MapLayer::FineShore;
     // Once local streets cover the plot, avoid drawing the older, displaced
     // highway a second time along it.
-    if(windowed && manual.streets && config.on(Roads) && (radius<=10 || shoreView.source) &&
-       radius<=manual.streets->radius*1.25 && manual.streets->radius<=detailMapMiles)
+    if(streetView.source && config.on(Roads) && (radius<=10 || shoreView.source) &&
+       radius<=streetView.source->radius*1.25 && streetView.source->radius<=detailMapMiles)
         networks=(networks&~MapLayer::Highways)|MapLayer::HideRoads;
     auto matches=[&](const MapLayer& b){
         return b.width==mapWidth && b.height==mapHeight && b.lat==config.place.lat &&
@@ -3182,19 +3225,23 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
     if(featured!=Planets && featured!=Juno)prepareSpace();
     if(!isScene(featured)){
         prepareRoutes();
-        if(windowed){
-            // Only a complete set of matching Waterways tiles may replace
-            // the atlas. Partial first loads keep the offline shoreline.
-            auto shore=config.waterways && manual.streets && radius<=detailMapMiles &&
-                radius<=manual.streets->radius*1.25?manual.streets->shore:nullptr;
-            shoreView.bind(shore,config.place,mapWidth,mapHeight,radius);
-        }
+        // A widget may have cached a local stop before a long zoom. Never
+        // stamp that small patch onto a regional map or a new home city.
+        auto covers=[&](const auto& layer,double limit){
+            if(!layer || radius>limit)return false;
+            return windowed || (widget && layer->center.lat==config.place.lat &&
+                layer->center.lon==config.place.lon && radius<=layer->radius*1.2 && radius>=layer->radius*.5);
+        };
+        auto streets=(config.on(Roads) || config.waterways) && covers(manual.streets,detailMapMiles)
+            ?manual.streets:nullptr;
+        auto contours=config.topography && covers(manual.contours,500)?manual.contours:nullptr;
+        // Only complete Waterways coverage replaces the offline shore.
+        auto shore=config.waterways && streets && radius<=streets->radius*1.25?streets->shore:nullptr;
+        shoreView.bind(shore,config.place,mapWidth,mapHeight,radius);
+        streetView.bind(streets,config.place,mapWidth,mapHeight,radius);
+        contourView.bind(contours,config.place,mapWidth,mapHeight,radius);
         prepareTerrain(false);
-        if(windowed){
-            contourView.bind(manual.contours,config.place,mapWidth,mapHeight,radius);
-            streetView.bind(manual.streets,config.place,mapWidth,mapHeight,radius);
-            if(picks)prepareVicinity(*picks);
-        }
+        if(windowed && picks)prepareVicinity(*picks);
     }
     pixels.resize(size_t(width)*height);
     std::copy(header.begin(),header.end(),pixels.begin());
@@ -3207,12 +3254,12 @@ void FullMapView::paint(vector<uint32_t>& pixels,Tick now,MapPicks* picks){
             std::copy_n(image.pixels.data()+j*image.width,image.width,pixels.data()+(y+j)*width+x);
     }else if(!isScene(featured)){
         terrain(*this,pixels);
-        if(windowed && manual.streets && (config.on(Roads) || config.waterways)){
+        if(streetView.source){
             for(int j=0;j<mapHeight;++j){
                 auto* dst=pixels.data()+size_t(j+top)*width+left;
                 for(int i=0;i<mapWidth;++i)
                     if(auto alpha=streetView.at(i,j);alpha && ((alpha&128)?config.waterways:config.on(Roads)))
-                        dst[i]=streetView.streetColor(dst[i],alpha);
+                        dst[i]=streetView.streetColor(dst[i],alpha,base.palette);
             }
         }
         if(moving)zoomRoutes(*this,pixels);

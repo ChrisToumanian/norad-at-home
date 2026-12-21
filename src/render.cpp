@@ -9,6 +9,7 @@
 #include "aero.hpp"
 #include "amp.hpp"
 #include "scope.hpp"
+#include "quasar.hpp"
 
 namespace hud {
 using namespace Gdiplus;
@@ -203,6 +204,7 @@ struct Painter {
     bool terminal() const {return skin && skin->terminal;}
     bool aero() const {return skin && skin->aero;}
     bool isScope() const {return skin && skin->scope;}
+    bool quasar() const {return skin && skin->quasar;}
     bool amp() const {return skin && skin->amp;}
     Painter forReading(const Reading& r) const {
         Painter p=*this;
@@ -216,7 +218,7 @@ struct Painter {
         SolidBrush brush(color);g.FillRectangle(&brush,x,y,w,h);
     }
     const wchar_t* resolveFace(const wstring& text,const wchar_t* family,int& style) const {
-        if(skin && (skin->terminal || skin->scope) && !wcscmp(family,L"Segoe UI"))family=skin->fonts[Skin::Body].c_str();
+        if(skin && (skin->terminal || skin->scope || skin->quasar) && !wcscmp(family,L"Segoe UI"))family=skin->fonts[Skin::Body].c_str();
         if(skin && !wcscmp(family,L"Bahnschrift"))family=skin->fonts[Skin::Body].c_str();
         if(skin && !wcscmp(family,L"Consolas"))family=skin->fonts[Skin::Digits].c_str();
         if(wcscmp(family,L"Yu Gothic") &&
@@ -241,6 +243,7 @@ struct Painter {
     void label(const wstring& text,float x,float y,float width,float size,Color color,
                bool right=false,const wchar_t* family=L"Bahnschrift",bool fitText=false,bool center=false,int style=FontStyleRegular){
         if(text.empty()||width<=0)return;
+        if(quasar())color=quasarText(color);
         family=resolveFace(text,family,style);
         Font face(family,size,style,UnitPixel);
         Font fallback(L"Segoe UI",size,FontStyleRegular,UnitPixel);
@@ -254,7 +257,7 @@ struct Painter {
         fmt.SetAlignment(center?StringAlignmentCenter:right?StringAlignmentFar:StringAlignmentNear);
         fmt.SetLineAlignment(StringAlignmentCenter);
         RectF rect(x,y-size,width,2*size);
-        if(fitText || (skin && (skin->terminal || skin->scope)) || (config.language!=Language::English && text.size()>=4)){
+        if(fitText || (skin && (skin->terminal || skin->scope || skin->quasar)) || (config.language!=Language::English && text.size()>=4)){
             RectF bounds;
             g.MeasureString(text.c_str(),int(text.size()),font,PointF(0,0),&fmt,&bounds);
             // Reserve ink overhang and pixel rounding at fractional display scales.
@@ -397,6 +400,7 @@ struct Painter {
                 type(day.rain<0?L"—":format(L"%d%%",day.rain),144,y,32,12,hot,Skin::Digits,2);
                 continue;
             }
+            if(quasar()){qForecast(day,weekday,y);continue;}
             if(amp()){ampDay(int(i),y,weekday,day);continue;}
             if(skin){
                 type(weekday,9,y,28,12,mint,Skin::Title);
@@ -571,6 +575,7 @@ struct Painter {
                        cy-radius*float(std::cos(contacts[i].bearing*radians))};
         }
         if(mapped)cityLabels(map,marine,points.data(),contacts.size());
+        if(quasar())qVectors(contacts,points,selected);
         if constexpr(!marine)if(isScope())scopeFlights(contacts,points,selected);
         if constexpr(!marine){
             const auto& plane=contacts[selected];
@@ -593,7 +598,7 @@ struct Painter {
             }
             auto saved=g.Save();
             g.TranslateTransform(points[i].X,points[i].Y);
-            Color tint=contact.emergencyService()?red:active?(isScope()?mint:terminal()?red:ice):hot;
+            Color tint=contact.emergencyService()?red:active?(isScope()||quasar()?mint:terminal()?red:ice):hot;
             if(isScope())g.SetSmoothingMode(SmoothingModeNone);
             if(active){
                 SolidBrush shade(Color(192,12,22,30));
@@ -723,7 +728,7 @@ struct Painter {
             auto saved=g.Save();
             g.TranslateTransform(points[i].X,points[i].Y);
             bool selected=i==active;
-            auto tint=selected?(terminal()?red:ice):hot;
+            auto tint=selected?(quasar()?mint:terminal()?red:ice):hot;
             bool dense=false;
             for(size_t j=0;j<points.size();++j)if(i!=j){
                 float dx=points[i].X-points[j].X,dy=points[i].Y-points[j].Y;
@@ -775,6 +780,7 @@ struct Painter {
             if(it!=model.instruments.end() && it->second.caution(model.viewUtc))edge=red;
         }
         if(skin){
+            if(quasar())qFrame(width,height);
             if(skin->terminal)terminalFrame(width,height);
             if(aero())aeroFrame(width,height);
             if(amp())ampFrame(width,height);
@@ -1265,6 +1271,45 @@ struct Painter {
 };
 }
 
+void drawQuasarBanks(Gdiplus::Graphics& g,SaverFrame& f,const Model& model,const Config& config,
+                     const Panel& panel,float margin,float top,float height,float unit){
+    const float scale=std::min(unit,margin/186.f);
+    if(scale<.8f || height/scale<245)return;
+    Painter p(g,f.atlas,model,config,panel);
+    auto visible=[&](Metric id){return config.on(id) && (id==panel.focus ||
+        std::find(f.sides.begin(),f.sides.end(),id)!=f.sides.end());};
+    vector<Metric> contacts,meters;
+    if(visible(Aircraft) && !model.cardFlights().empty())contacts.push_back(Aircraft);
+    if(visible(Marine) && !model.cardShips().empty())contacts.push_back(Marine);
+    if(visible(Satellites) && !model.cardSatellites().empty())contacts.push_back(Satellites);
+    for(auto& bar:model.layout.strips){
+        Metric id=bar.graph!=Count?bar.graph:bar.meter;
+        if(id<Count && id!=panel.focus && config.on(id) && model.history[id].size()>=8 &&
+           std::find(meters.begin(),meters.end(),id)==meters.end())meters.push_back(id);
+    }
+    for(auto list:{&contacts,&meters}){
+        bool left=list==&contacts;
+        int n=std::min(int(list->size()),int(height/scale/(left?225:156)));
+        if(n==0)continue;
+        float step=std::min(left?269.f:221.f,height/scale/n);
+        auto saved=g.Save();
+        float offset=(margin-166*scale)/2;
+        g.TranslateTransform(left?offset:f.width-margin+offset,top+(height-step*scale*n)/2);
+        g.ScaleTransform(scale,scale);
+        for(int i=0;i<n;i++){
+            Metric id=(*list)[i];
+            float y=i*step,h=step-8;
+            switch(id){
+            case Aircraft:p.qRegister(id,model.cardFlights(),model.air.index,y,h);break;
+            case Marine:p.qRegister(id,model.cardShips(),model.marine.index,y,h);break;
+            case Satellites:p.qRegister(id,model.cardSatellites(),model.satellites.index,y,h);break;
+            default:p.qHistory(id,y,h);break;
+            }
+        }
+        g.Restore(saved);
+    }
+}
+
 void drawFeature(Graphics& g,Surface& atlas,MapLayer& map,const Model& model,const Config& config,const Panel& panel){
     Painter p(g,atlas,model,config,panel);
     bool separate=panel.sideCount()&&!panel.widePlot;
@@ -1328,7 +1373,7 @@ void Surface::render(const Model& m,const Config& c,uint32_t* output,bool deskto
             if(!panels.empty())instruments[i].record(panel.focus,panel.mainLeft(),origin.y);
             auto saved=g.Save();
             g.TranslateTransform(float(origin.x/size*320),float(origin.y)*320/size);
-            if(desktopShadow && panel.focus==PollutionMap){
+            if(desktopShadow && panel.focus==PollutionMap && !c.selectedSkin().quasar){
                 auto view=m.instruments.find(PollutionMap);
                 if(view!=m.instruments.end() && view->second.airField){
                     // A solid raster needs no contrast shadow at its outside
