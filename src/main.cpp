@@ -587,8 +587,7 @@ struct App {
                 // Keep the density slider independent from the search
                 // radius when a wide view needs the full regional query.
                 int requestedDensity=manualAir && localNewsMiles(active)>250?maxDensity:active.windowDensity;
-                int reach=std::clamp(FlightGrid::regionalRadius+(requestedDensity-defaultDensity)/2,
-                                     FlightGrid::regionalRadius,250);
+                int reach=FlightGrid::regionalReach(requestedDensity);
                 aircraftRequest=flightSweep.next(active,Aircraft,reach);
                 regionalRequest=active.browsingMap || (full && air.feed.mapPlanes.size()<=FlightGrid::contextLimit);
                 aircraftTask=std::async(std::launch::async,fetchMapAircraft,aircraftRequest,regionalRequest,
@@ -918,7 +917,7 @@ struct App {
         else if(cmd==Notice){
             auto module=GetModuleHandleW(nullptr);
             auto res=FindResourceW(module,MAKEINTRESOURCEW(2),RT_RCDATA);
-            wstring credits=L"NORAD@home   /   1.28.0   /   ZIPFX\n";
+            wstring credits=L"NORAD@home   /   1.28.1   /   ZIPFX\n";
             credits+=L"Independent project. No affiliation with or endorsement by NORAD.\n";
             credits+=L"github.com/ChrisToumanian/norad-at-home\n\n";
             credits+=L"FairGazette · GDACS · NASA EONET · Caltrans · DriveBC · IMF PortWatch · World Bank\n";

@@ -7,11 +7,12 @@ Windows from finding the same files the next time you sign in.
 WINDOWED MODE
 Open norad-at-home.exe. New installations open on Map. Drag to pan,
 scroll to zoom and click a marker for details. Click the city to go home.
-Choose Readings to browse all categories. Resize the window or increase
+Choose Readings to browse all categories. Resize the window or adjust
 Density to fit more panels. The switches are shared across views.
 Press Ctrl+F on Map to find a town, flight, ship or other enabled reading.
 Choosing a result with a position centers the map at a 25-mile radius.
-New installations start in Los Angeles, CA with temperatures in Fahrenheit.
+New installations start in Tokyo, Japan with temperatures in Fahrenheit.
+Density starts at 512 and Satellite grid is on.
 Updated within starts at 24 hours and goes up to 72 hours. Search can find
 reports up to 48 hours old. APRS has a 15-minute limit.
 

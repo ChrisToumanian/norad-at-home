@@ -22,7 +22,7 @@ Windows 10 and 11 x64.
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.28.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.28.0)** adds [News mode](READINGS.md#news). Pan to a town and click a newspaper to read a local headline, see when it was published and open the source. Zoom out for stories from across the map. New readings cover global disasters, aircraft emergency signals, maritime chokepoints and California traffic cameras. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.28.1 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.28.1)** includes [News mode](READINGS.md#news). Pan to a town and click a newspaper to read a local headline, see when it was published and open the source. Zoom out for stories from across the map. Other readings cover global disasters, aircraft emergency signals, maritime chokepoints and California traffic cameras. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview all six alternate skins](https://www.zipfx.net/norad-at-home.html#skins).
 
 Explore the new layers in the desktop widget, screen saver or interactive map with [scrollable object details](MAP-DETAILS.md) and a **Readings** view.
 
@@ -41,7 +41,7 @@ To use the desktop instead, open **Settings → Widget** and turn on **Widget mo
 - Press **Ctrl+F** or click **Search** beside Density. Try a town and state like **Mariposa, CA**, a city, airport code, flight, ship or park. Built-in places and reports from enabled layers appear first, including matches outside the current view. After you pause typing, the map also checks the same online place search as Settings. Use **↑** and **↓** then **Enter**, or click a result. A result with a position centers the map once at a 25-mile radius and leaves your saved city unchanged. **Esc** closes the dropdown.
 - With **Marine traffic** on, try **Princess** to find ships whose names contain it. A spinner shows when more matches are loading. Online aircraft and vessel results depend on recent reports and provider limits. See [search coverage and privacy](MAP-DETAILS.md#map-search).
 - **Updated within** filters dated reports on the live map. It starts at **24 hours**. Shorten it to as little as 5 minutes or extend it to **48** or **72 hours**. It applies to notices and dated [search results](MAP-DETAILS.md#map-search). In quiet areas, News can fill a short queue with stories up to 30 days old. Each popup shows the publication date. Sources can expire sooner, including APRS after 15 minutes. Changing the slider reuses reports already in memory.
-- **Density** sets the maximum per reading, from 10 to 512. It starts at 40. Zoom out and leave the map open to see reports build up across the view. The app checks different areas in turn, including coastlines for vessels. Crowded markers become small clickable dots. The widget stays local.
+- **Density** sets the maximum per reading, from 10 to 512. It starts at 512. Zoom out and leave the map open to see reports build up across the view. The app checks different areas in turn, including coastlines for vessels. Crowded markers become small clickable dots. The widget stays local.
 - Left-click a category to expand or collapse it. Right-click to turn off all its readings on the current page. If they’re all off, right-click to turn them all on. **Map** changes only the layers listed there.
 - On **Map**, click a name to isolate that layer and enable it if needed. **Map** shows the enabled geographic layers together. Use **Readings** for Planets, Juno and Orbitals.
 - Hover to highlight a marker without covering its normal label. Click to mark the object with a white circle and name tag and pin its details as reports update. Dragging keeps the selection. **Cached** identifies the last report if the selected object leaves feed coverage. Click empty map space or press **Esc** to clear the selection.
@@ -163,12 +163,12 @@ Quit the previous version from its tray icon. Back up your edited files in the `
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
-**Verify your download.** The Windows package from [GitHub v1.28.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.28.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
+**Verify your download.** The Windows package from [GitHub v1.28.1](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.28.1) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
 
 | File | SHA-256 |
 | --- | --- |
-| `norad-at-home.zip` | `0d32b7374613aa06ad16f70354ed728c3f980d97e8b45e02f7ce4fde53c57f61` |
-| `norad-at-home.exe` and `NORAD@home.scr` | `312e3ad2d174be559107cb9e1fc1082a233de24a86c330bb0c3860eb3c765858` |
+| `norad-at-home.zip` | `9b433c4926a99250140c5b7a95f017a7283934f77378a32114f46218eddf1462` |
+| `norad-at-home.exe` and `NORAD@home.scr` | `0ef86752cbb5864876f14f126bc4abdd4d80cf683834f526cc495580a2b65a6d` |
 
 1. Extract the ZIP into a folder you can write to. Keep the two programs and the `Skins` folder together. If you downloaded source code, [build it first](#build-from-source).
 2. Double-click the executable to open the map. Choose **Readings** in the sidebar to explore the widget panels in the same window.
@@ -287,7 +287,7 @@ If you move the executable, turn the switch back on from its new location. If Wi
 
 ### Readings
 
-**Battery is on by default** and appears when Windows reports a battery. **Satellite grid**, **Highway incidents**, **Traffic cams**, **Sound effects**, **Ocean buoys** and **Fire hotspots** start off. **Roads**, **Aircraft emergencies**, **Maritime chokepoints**, **Global disasters**, **Natural events** and all four **News** readings start on. **Active fires** starts on. The widget remembers your selection when you upgrade. Enabled switches have a light track with the knob on the right. On upgrade, the weekly forecast starts on only if you already had weather enabled. When upgrading from a version without Marine traffic or Satellite grid, each new map initially follows your Flight grid switch.
+**Battery is on by default** and appears when Windows reports a battery. **Highway incidents**, **Traffic cams**, **Sound effects**, **Ocean buoys** and **Fire hotspots** start off. **Satellite grid**, **Roads**, **Aircraft emergencies**, **Maritime chokepoints**, **Global disasters**, **Natural events** and all four **News** readings start on. **Active fires** starts on. The widget remembers your selection when you upgrade. Enabled switches have a light track with the knob on the right. On upgrade, the weekly forecast starts on only if you already had weather enabled. When upgrading from a version without Marine traffic or Satellite grid, each new map initially follows your Flight grid switch.
 
 To add the time bar to any mode, open **Settings → Readings → Time and place** and enable **Date**, **Local clock** (or **UTC clock**) or **Uptime**. The fields divide the width evenly. Turn all three off to remove the bar.
 
@@ -375,7 +375,7 @@ The screenshot uses a fictional song. You can keep the strip in place with **Hol
 
 ### Weather
 
-Choose a city in **Settings → General**. The same city centers the aircraft, vessel, launch and satellite trackers. The HUD keeps your saved weather city on upgrade. The default is **Los Angeles, CA** in **°F**. Under **Readings → Environment**, use **Weather** for current conditions and **Weekly forecast** for a seven-day outlook. You can enable either one or both.
+Choose a city in **Settings → General**. The same city centers the aircraft, vessel, launch and satellite trackers. The HUD keeps your saved weather city on upgrade. The default is **Tokyo, Japan** in **°F**. Under **Readings → Environment**, use **Weather** for current conditions and **Weekly forecast** for a seven-day outlook. You can enable either one or both.
 
 | Current conditions | Weekly forecast |
 | :---: | :---: |
@@ -463,7 +463,7 @@ Data: [AISHub contributors](https://www.aishub.net/) via [Open Waters AIS](https
 
 ### Satellite grid
 
-1. Open **Settings → Readings → Space** and turn on **Satellite grid**. The filters appear below the switch. Choose your city in **General**.
+1. **Satellite grid** starts on under **Settings → Readings → Space**. The filters appear below the switch. Choose your city in **General**.
 2. **Hide Starlink** starts on. Turn it off to include Starlink satellites. Saved choices take precedence.
 3. Turn on **Hide NORAD-only satellites** to skip satellites whose purpose line would show only a NORAD catalog number. Satellites with a recognized purpose remain eligible.
 4. Click the enabled **Satellite grid** name in **Readings** to keep it in place while the blue highlight advances every three seconds.
@@ -507,7 +507,7 @@ The feed refreshes hourly. A last-minute delay may reach the HUD after the count
 
 ### Network and privacy
 
-The additional instruments have [separate feed, privacy and refresh details](INSTRUMENTS.md#privacy-and-optional-inputs). A fresh setup uses Los Angeles, CA and Fahrenheit. New installs and **Default** enable 80 readings and leave 26 off. The readings that start off are AM / FM radio, APRS traffic, Air pollution map, Airport weather, Amateur passes, Antipode, Cell towers, Coordinates, Fire hotspots, GPS week, Grid locator, HAM repeaters, HF propagation, Lightning, Ocean buoys, Parks, Power plants, Radiation, Reservoirs, Sidereal time, Starlink trains, Subsea cables, Trains, Weather radar, Weather radio and Weather stations. Review **Top processes**, **Audio spectrum**, **Network latency** and **Local inference** before sharing your screen. Saved switches take precedence when you upgrade.
+The additional instruments have [separate feed, privacy and refresh details](INSTRUMENTS.md#privacy-and-optional-inputs). A fresh setup uses Tokyo, Japan and Fahrenheit. New installs and **Default** enable Satellite grid. The readings that start off are AM / FM radio, APRS traffic, Air pollution map, Airport weather, Amateur passes, Antipode, Cell towers, Coordinates, Fire hotspots, GPS week, Grid locator, HAM repeaters, HF propagation, Highway incidents, Lightning, National economies, Ocean buoys, Parks, Power plants, Radiation, Reservoirs, Sidereal time, Starlink trains, Subsea cables, Traffic cams, Trains, Weather radar, Weather radio and Weather stations. Review **Top processes**, **Audio spectrum**, **Network latency** and **Local inference** before sharing your screen. Saved switches take precedence when you upgrade.
 
 **Network adapter** and **Public IP** start on. The HUD requests a plain-text IP address from [ipify](https://www.ipify.org/) over HTTPS when a route is available. It refreshes every 30 minutes, retries after five minutes on failure and checks again when the adapter or local address changes. The request contains no adapter name, local IP or sensor data. Addresses stay in memory and the HUD never writes them to its settings file.
 

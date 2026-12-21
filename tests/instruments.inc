@@ -462,9 +462,9 @@ static int testInstruments(){
     Config c;c.place={L"Los Angeles",34.052,-118.243};
     Tick time=unixBase+1797433951;
     Config initial;
-    CHECK(initial.place.name==L"Los Angeles" && initial.fahrenheit && !initial.tones && initial.priority);
+    CHECK(initial.place.name==L"Tokyo" && initial.fahrenheit && !initial.tones && initial.priority);
     CHECK(initial.mode==AllMode && !initial.fullMap && initial.skin==Skin::Default);
-    CHECK(initial.mask==(((1u<<Count)-1) & ~bit(Satellites)) && initial.launches && initial.graph && initial.meter && initial.nowPlaying);
+    CHECK(initial.mask==((1u<<Count)-1) && initial.launches && initial.graph && initial.meter && initial.nowPlaying);
     CHECK(wstring(modes[AllMode])==L"Default");
     CHECK(initial.enabled.count()==std::size(channels)-29);
     for(auto id:{Broadcast,Aprs,PollutionMap,Metar,HamPass,Antipode,Towers,Position,
@@ -513,7 +513,7 @@ static int testInstruments(){
         for(int j=0;j<EndMetric;j++)if(j!=Count)
             CHECK(selected.on(Metric(j))==(i==AllMode?initial.on(Metric(j)):std::count(group.begin(),group.end(),Metric(j))==1));
         CHECK(selected.timeEnabled()==(i==AllMode||i==TimeMode));
-        CHECK(selected.launches==(i==AllMode||i==SpaceMode) && selected.satelliteMap==(i==SpaceMode));
+        CHECK(selected.launches==(i==AllMode||i==SpaceMode) && selected.satelliteMap==(i==AllMode||i==SpaceMode));
         CHECK(selected.nowPlaying==(i==AllMode||i==SystemMode));
         CHECK(selected.graph==selected.nowPlaying && selected.meter==selected.nowPlaying);
         CHECK(selected.publicIp==(i==AllMode||i==NetworkMode));

@@ -161,7 +161,7 @@ constexpr Metric barGroup(Metric id){
 const wchar_t* readingName(Metric id);
 Channels defaultChannels();
 bool inMode(Mode mode,Metric id);
-constexpr unsigned defaults = ((1u<<Count)-1) & ~bit(Satellites);
+constexpr unsigned defaults = (1u<<Count)-1;
 constexpr COLORREF orange = RGB(255,135,28);
 constexpr int scales[]{75,90,100,110,125,130,150,175,200};
 constexpr int defaultScale=125; // 400 logical pixels at the default size.
@@ -252,7 +252,7 @@ bool parseSkin(const std::string& json,Skin& skin);
 
 // Compact panels keep their original limit. Only the full map is adjustable.
 constexpr size_t mapHighlightLimit=8, mapFeedLimit=64;
-constexpr int defaultDensity=40, maxDensity=512;
+constexpr int maxDensity=512, defaultDensity=maxDensity;
 inline constexpr int homeMapMiles=25, detailMapMiles=30;
 inline constexpr int defaultReportMinutes=24*60,maxReportMinutes=72*60;
 inline constexpr int reportMinutes[]{5,15,30,60,180,360,720,defaultReportMinutes,48*60,maxReportMinutes};
@@ -373,7 +373,7 @@ struct Config {
     bool spaceXOnly=false, hideEmptyLaunches=true;
     int launchRadius=500;
     wstring monitor;
-    Place place{L"Los Angeles",34.0522,-118.2437,L", California, US"};
+    Place place{L"Tokyo",35.6895,139.6917,L", JP"};
     bool hideStarlink=true,hideNorad=false;
     bool aircraftMap=true,satelliteMap=true,governmentAircraftOnly=false;
     bool marineMap=true,hideStationary=false;
@@ -468,6 +468,11 @@ struct FlightGrid {
     static constexpr Tick interval=300000,highlight=3000,burst=10000;
     static constexpr Tick windowPoll=20000,areaPoll=5000;
     static constexpr int radius=25,regionalRadius=75;
+    static constexpr int regionalReach(int density){
+        // Preserve the slider's range even when the startup density changes.
+        constexpr int baseDensity=40;
+        return std::clamp(regionalRadius+(density-baseDensity)/2,regionalRadius,250);
+    }
     static constexpr size_t limit=mapHighlightLimit,contextLimit=20;
     Place center;
     AircraftFeed feed;

@@ -677,7 +677,7 @@ std::string fetchOrbits(){
 // panel selection independent of the larger map sample.
 static int flightRadius(bool regional,int density){
     if(!regional)return FlightGrid::radius;
-    return std::clamp(FlightGrid::regionalRadius+(density-defaultDensity)/2,FlightGrid::regionalRadius,250);
+    return FlightGrid::regionalReach(density);
 }
 string search::requestData(Metric type,const wstring& path,unsigned& retry){
     return download(type==Aircraft?L"api.adsb.lol":L"ais.openwaters.io",path,false,&retry,524288,true);

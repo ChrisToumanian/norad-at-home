@@ -1811,7 +1811,9 @@ static int testMapSearch(){
 static int testMapWindow(){
     MapWindow map;
     Config source;
-    CHECK(source.windowed && !source.fullMap && source.windowDensity==40);
+    CHECK(source.windowed && !source.fullMap && source.windowDensity==512);
+    CHECK(FlightGrid::regionalReach(source.windowDensity)==250);
+    CHECK(FlightGrid::regionalReach(40)==75 && FlightGrid::regionalReach(100)==105);
     auto smallGrid=MapWindow::fitReadings(600,445,96,40,source);
     auto largeGrid=MapWindow::fitReadings(1605,1077,96,40,source);
     auto denseGrid=MapWindow::fitReadings(1605,1077,96,maxDensity,source);
@@ -2041,6 +2043,7 @@ static int testMapWindow(){
     v.advance(now+340000);
     CHECK(!v.current() && v.radius==25 && v.featured==Count && v.visible==26);
     // A dense snapshot can be thinned and expanded again without a fetch.
+    active.windowDensity=40;
     for(unsigned i=0;i<550;i++){
         plane.address=1000+i;plane.miles=5+.01*i;plane.bearing=i*137%360;
         model.air.feed.planes.push_back(plane);
@@ -4264,14 +4267,24 @@ int main(int argc,char** argv){
     std::cout<<"Launch filtering, countdowns, alerts, drive rotation and network digits passed."<<std::endl;
     Config c;
     CHECK(c.launches && !c.spaceXOnly && c.launchRadius==500 && c.hideEmptyLaunches);
-    for(int i=0;i<Count;i++)CHECK(c.on(Metric(i))==(i!=Satellites));
+    for(int i=0;i<Count;i++)CHECK(c.on(Metric(i)));
     CHECK(!c.tones);
     c.launches=true;c.spaceXOnly=true;c.launchRadius=750;c.hideEmptyLaunches=false;
-    CHECK(320*c.scale/100==400 && c.color==orange && c.place.name==L"Los Angeles" && c.on(Weather));
-    CHECK(c.place.region==L", California, US" && c.fahrenheit);
-    CHECK(distanceMiles(c.place.lat,c.place.lon,34.0522,-118.2437)<.1);
+    CHECK(320*c.scale/100==400 && c.color==orange && c.place.name==L"Tokyo" && c.on(Weather));
+    CHECK(c.place.region==L", JP" && c.fahrenheit);
+    CHECK(distanceMiles(c.place.lat,c.place.lon,35.6895,139.6917)<.1);
     CHECK(c.switchSeconds==20);
     auto path=settingsPath(false)+format(L".test-%lu",GetCurrentProcessId());
+    {
+        Config saved,restored;
+        saved.place={L"Los Angeles",34.0522,-118.2437,L", California, US"};
+        saved.windowDensity=40;
+        saved.setReading(Satellites,false);
+        CHECK(saveConfig(path,saved) && loadConfig(path,restored));
+        CHECK(restored.place.name==L"Los Angeles" && restored.windowDensity==40 && !restored.on(Satellites));
+        restored.selectMode(AllMode);
+        CHECK(restored.place.name==L"Los Angeles" && restored.windowDensity==40 && restored.on(Satellites));
+    }
     for(auto value:{24*60,48*60,72*60}){
         Config age,restored;age.windowMinutes=value;
         CHECK(saveConfig(path,age) && loadConfig(path,restored));
