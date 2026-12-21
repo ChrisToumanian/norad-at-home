@@ -173,7 +173,7 @@ void EnergyMeter::save(){
     if(saveObject(path,data))dirty=false;
 }
 
-static void loadDisplay(const Json& obj,DisplayOptions& c){
+static void loadDisplay(const Json& obj,DisplayOptions& c,int initialScale){
     auto integer=[&](const char* key,int def,int lo,int hi){
         auto val=num(obj,key,def);
         return val>=lo&&val<=hi?int(val):def;
@@ -193,8 +193,8 @@ static void loadDisplay(const Json& obj,DisplayOptions& c){
     flag("useSkinPrimary",useSkinPrimary);
     if(useSkinPrimary)c.color=c.skinPrimary();
     c.brightness=integer("brightness",100,20,100);
-    c.scale=integer("scale",defaultScale,75,200);
-    if(std::find(std::begin(scales),std::end(scales),c.scale)==std::end(scales))c.scale=defaultScale;
+    c.scale=integer("scale",initialScale,75,200);
+    if(std::find(std::begin(scales),std::end(scales),c.scale)==std::end(scales))c.scale=initialScale;
     auto interval=num(obj,"switchSeconds",defaultSwitchSeconds);
     auto match=std::find(std::begin(switchIntervals),std::end(switchIntervals),interval);
     c.switchSeconds=match==std::end(switchIntervals)?defaultSwitchSeconds:*match;
@@ -212,13 +212,14 @@ bool loadConfig(const wstring& path, Config& c){
         return val>=lo&&val<=hi?int(val):def;
     };
     auto flag=[&](const char* key,bool& v){if(obj.get(key).is<bool>())v=obj.get(key).get<bool>();};
-    loadDisplay(obj,c);
+    loadDisplay(obj,c,defaultScale);
     if(obj.get("screenSaver").is<picojson::object>()){
-        loadDisplay(obj.get("screenSaver"),c.screenSaver);
+        loadDisplay(obj.get("screenSaver"),c.screenSaver,defaultSaverScale);
     }else{
         // Import the previous monitor, brightness and timing without coupling
         // a first-time screen saver selection to the desktop skin.
         c.screenSaver=c;
+        c.screenSaver.scale=defaultSaverScale;
         if(c.skin!=Skin::Quasar){
             c.screenSaver.skin=Skin::Quasar;
             c.screenSaver.color=c.screenSaver.skinPrimary();

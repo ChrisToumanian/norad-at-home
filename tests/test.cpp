@@ -1169,6 +1169,7 @@ static int testSaver(){
     // Use only synthetic local values, even on a machine with no display sensors.
     Config c;c.setAllReadings(false);c.setReading(Weather,true);c.setReading(Moon,true);
     c.locks.set(Weather);
+    c.scale=75; // A 480-pixel portrait preview fits the two-column feature at 75%.
     Tick utc=parseLaunchTime(L"2026-12-16T23:59:59Z");
     Model m;m.viewUtc=utc;
     m.sample[Weather].digits=L"18";m.sample[Weather].unit=L"°C";m.sample[Weather].title=L"WEATHER";
@@ -1228,6 +1229,7 @@ static int testSaver(){
     // even when more map readings are enabled than can fit beside it.
     {
         Config space;space.selectMode(SpaceMode);space.shuffle=true;
+        space.scale=175; // Six columns and a launch strip at 3440 x 1440.
         Model sky;sky.viewUtc=utc;ephemeris(sky.instruments,space.place,utc);
         sky.sample.extraViews={Moon,Sun,Daylight,Planets,Meteors,StarChart,Dsn,Juno,SpaceWx,Iss};
         sky.instruments[StarChart]=starChart(space.place,utc);
@@ -1265,11 +1267,64 @@ static int testSaver(){
         CHECK(wall.featured==Moon && wall.sides.size()==8);
         {
             Config q=space;q.skin=Skin::Quasar;q.color=q.skinPrimary();
+            q.scale=125;
             SaverFrame flat;
             CHECK(flat.render(sky,q,1920,1080,utc));
             CHECK(flat.featured==Moon && flat.sides.size()>4 && flat.sides.size()<=12);
+            CHECK(flat.panelWidth==400 && flat.stripSlots.size()==1);
             for(auto id:flat.sides)CHECK(flat.displayed[id] && id!=Moon);
             CHECK(std::set<Metric>(flat.sides.begin(),flat.sides.end()).size()==flat.sides.size());
+            // UI scale changes the number of slots, never the clock raster.
+            auto clocks=vector<uint32_t>(flat.pixels.begin(),flat.pixels.begin()+1920*132);
+            q.scale=150;
+            CHECK(flat.render(sky,q,1920,1080,utc));
+            CHECK(flat.panelWidth==480 && flat.wingColumns==1 && flat.sides.size()==4);
+            CHECK(std::equal(clocks.begin(),clocks.end(),flat.pixels.begin()));
+            auto sparse=sky;
+            sparse.layout.panels.resize(2);sparse.layout.strips.clear();
+            CHECK(flat.render(sparse,q,1920,1080,utc));
+            CHECK(flat.panelWidth==480 && flat.sides.size()<=2 && flat.stripSlots.empty());
+            CHECK(std::equal(clocks.begin(),clocks.end(),flat.pixels.begin()));
+            // The ultrawide wall has room for three regular columns on
+            // either side, but the outer one belongs to Quasar's meters.
+            auto busy=sky;
+            busy.layout.strips.resize(14,busy.layout.strips.front());
+            busy.layout.strips.back()=Panel{};
+            busy.layout.strips.back().graph=Cpu;
+            busy.history[Cpu]={1,3,4,7,6,4,3,2};
+            q.shuffle=false;q.mask|=bit(Cpu);
+            CHECK(flat.render(busy,q,3440,1440,utc));
+            CHECK(flat.wingColumns==1 && flat.rowColumns()==4 && flat.displayed[Cpu]);
+            CHECK(flat.stripSlots.size()==8 && flat.bankMeters.size()==1);
+            auto first=flat.stripSlots;
+            busy.layout.held=true;
+            flat.chooseSides(busy.layout,q,utc+q.switchSeconds);
+            CHECK(flat.stripSlots==first);
+            busy.layout.held=false;
+            std::set<size_t> seen(first.begin(),first.end());
+            for(int turn=1;turn<=3;++turn){
+                auto old=flat.stripSlots;
+                flat.chooseSides(busy.layout,q,utc+turn*q.switchSeconds);
+                CHECK(flat.stripSlots.size()==8);
+                size_t changed=0;
+                for(size_t i=0;i<old.size();++i)changed+=old[i]!=flat.stripSlots[i];
+                CHECK(changed==2);
+                seen.insert(flat.stripSlots.begin(),flat.stripSlots.end());
+            }
+            CHECK(seen.size()==14);
+            // With no narrow instruments there can be two regular columns.
+            // A partly filled third band never adds height below the feature.
+            busy.history[Cpu].clear();
+            q.scale=100;
+            CHECK(flat.render(busy,q,3440,1440,utc));
+            CHECK(flat.wingColumns==2 && flat.rowColumns()==6 && flat.stripSlots.size()==12);
+            busy.layout.strips.resize(8);
+            flat.chooseSides(busy.layout,q,utc);
+            CHECK(flat.stripSlots.size()==6);
+            q.scale=150;
+            q.fullMap=true;
+            CHECK(flat.render(sky,q,1920,1080,utc));
+            CHECK(flat.survey.bars==1 && flat.survey.stripHeight==75);
         }
         CHECK(std::find(wall.sides.begin(),wall.sides.end(),wall.featured)==wall.sides.end());
         CHECK(std::set<Metric>(wall.sides.begin(),wall.sides.end()).size()==8);
@@ -1283,6 +1338,7 @@ static int testSaver(){
                                 [](auto& t){return t.kind==MotionLayer::Sweep;})==1);
         }
         space.locks.set(Iss);
+        space.scale=100; // Four columns on a 1280-pixel display.
         CHECK(wall.render(sky,space,1280,720,utc+1) && wall.sides.size()==4);
         CHECK(spacing());
         CHECK(std::find(wall.sides.begin(),wall.sides.end(),Iss)!=wall.sides.end());
@@ -1298,7 +1354,7 @@ static int testSaver(){
         std::set<Metric> plots;
         for(int i=0;i<12;i++){
             plots.insert(wall.chooseFeature(sky,space,wall.changeAt).focus);
-            wall.chooseSides(layout,space);
+            wall.chooseSides(layout,space,utc);
             CHECK(wall.sides.size()==4 && std::find(wall.sides.begin(),wall.sides.end(),wall.featured)==wall.sides.end());
         }
         for(auto id:{Daylight,Planets,Juno,Sun,Moon,StarChart,SpaceWx})CHECK(plots.count(id));
@@ -1322,6 +1378,7 @@ static int testSaver(){
     // A history strip can supply the entire feature without any large panels.
     {
         Model graph;Config pc;pc.setAllReadings(false);pc.setReading(Cpu,true);pc.graph=true;
+        pc.scale=90;
         graph.layout.grid=SaverFrame::gridFor(960,540);
         graph.layout.strips.emplace_back().graph=Cpu;graph.history[Cpu]={20,55,12,60};
         graph.sample[Cpu].digits=L"60";graph.sample[Cpu].title=L"CPU";
@@ -2335,12 +2392,30 @@ static int testHiddenSettings(){
         SendMessageW(picker,CB_SETCURSEL,1,0);
         dialog.action(GetDlgCtrlID(picker),CBN_SELCHANGE);
         CHECK(config.screenSaver.skin==Skin::Quasar && config.screenSaver.color==skins()[Skin::Quasar].colors[Skin::Primary]);
+        auto scaleControl=[&]{
+            HWND box=nullptr;
+            while((box=FindWindowExW(dialog.window,box,L"COMBOBOX",nullptr))){
+                if(SendMessageW(box,CB_FINDSTRING,-1,LPARAM(L"150%"))>=0)return box;
+            }
+            return HWND(nullptr);
+        };
+        CHECK(FindWindowExW(dialog.window,nullptr,L"STATIC",L"UI scale") && scaleControl());
+        auto selectedScale=[&]{
+            auto index=SendMessageW(scaleControl(),CB_GETCURSEL,0,0);
+            return size_t(index)<std::size(scales)?scales[index]:0;
+        };
+        CHECK(selectedScale()==(cycle?100:150));
+        SendMessageW(scaleControl(),CB_SETCURSEL,2,0);
+        dialog.action(GetDlgCtrlID(scaleControl()),CBN_SELCHANGE);
+        CHECK(config.screenSaver.scale==100 && config.scale==125);
         CHECK(config.skin==Skin::Default && config.color==config.skinPrimary());
         auto oldMap=config.screenSaver.fullMap;
         SendMessageW(button(L"Full size map"),BM_CLICK,0,0);
         CHECK(config.screenSaver.fullMap!=oldMap && !config.fullMap);
         SendMessageW(button(L"Widget"),BM_CLICK,0,0);
         CHECK(findSkin() && SendMessageW(findSkin(),CB_GETCURSEL,0,0)==0);
+        CHECK(FindWindowExW(dialog.window,nullptr,L"STATIC",L"UI scale") && scaleControl());
+        CHECK(selectedScale()==125);
         SendMessageW(button(L"Screen Saver"),BM_CLICK,0,0);
         CHECK(findSkin() && SendMessageW(findSkin(),CB_GETCURSEL,0,0)==1);
         SendMessageW(button(L"Widget"),BM_CLICK,0,0);
@@ -4437,6 +4512,7 @@ int main(int argc,char** argv){
         Config original,restored;
         CHECK(loadConfig(path,original));
         CHECK(original.screenSaver.skin==Skin::Quasar && original.screenSaver.color==original.skinPrimary());
+        CHECK(original.screenSaver.scale==150 && original.scale==125);
         original.screenSaver.skin=Skin::Default;original.screenSaver.color=original.screenSaver.skinPrimary();
         CHECK(saveConfig(path,original) && loadConfig(path,restored));
         CHECK(restored.screenSaver.skin==Skin::Default && restored.skin==Skin::Quasar);

@@ -164,7 +164,8 @@ bool inMode(Mode mode,Metric id);
 constexpr unsigned defaults = (1u<<Count)-1;
 constexpr COLORREF orange = RGB(255,135,28);
 constexpr int scales[]{75,90,100,110,125,130,150,175,200};
-constexpr int defaultScale=125; // 400 logical pixels at the default size.
+constexpr int defaultScale=125; // 400 logical pixels for the desktop widget.
+constexpr int defaultSaverScale=150; // 480 pixels for each screen saver panel.
 constexpr int maxGrid=10;
 constexpr int originalSwitchSeconds=4; // Average of the original 3–5 second grid timer.
 constexpr int switchIntervals[]{originalSwitchSeconds,5,10,15,20,30,45,60,120,300};
@@ -325,6 +326,7 @@ struct Config : DisplayOptions {
     // The widget keeps the native Default renderer. Use Quasar on the wall.
     DisplayOptions screenSaver=[]{
         DisplayOptions style;
+        style.scale=defaultSaverScale;
         style.skin=Skin::Quasar;
         style.color=style.skinPrimary();
         return style;

@@ -22,7 +22,7 @@ Windows 10 and 11 x64.
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
 
-**[Version 1.29.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.29.0)** adds the [Quasar skin](Skins/Quasar.json), separate settings for the widget and screen saver, and a manual updater in **Settings → General**. In [News mode](READINGS.md#news), pan to a town and click a newspaper to read a local headline, see when it was published and open the source. Zoom out for stories from across the map. Other readings cover global disasters, aircraft emergency signals, maritime chokepoints and California traffic cameras. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview skins](https://www.zipfx.net/norad-at-home.html#skins).
+**[Version 1.29.1 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.29.1)** adds independent **UI scale** controls for the widget and screen saver. The screen saver fits up to two columns per side, including [Quasar’s](Skins/Quasar.json) slim instruments. Extra bars rotate above the center panel. Update from **Settings → General → Check for updates**. In [News mode](READINGS.md#news), pan to a town and click a newspaper to read a local headline, see when it was published and open the source. Zoom out for stories from across the map. Other readings cover global disasters, aircraft emergency signals, maritime chokepoints and California traffic cameras. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview skins](https://www.zipfx.net/norad-at-home.html#skins).
 
 Explore the new layers in the desktop widget, screen saver or interactive map with [scrollable object details](MAP-DETAILS.md) and a **Readings** view.
 
@@ -167,12 +167,12 @@ To update manually, quit the previous version from its tray icon. Back up your e
 
 The portable build targets **Windows 10 and 11 on Intel and AMD x64 PCs**. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can emulate x64 apps, but this build hasn't been tested on Arm. [Windows in S mode](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows) requires Microsoft Store apps. [Managed PCs](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/windows-defender-application-control/feature-availability) may restrict which apps can run.
 
-**Verify your download.** The Windows package from [GitHub v1.29.0](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.29.0) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
+**Verify your download.** The Windows package from [GitHub v1.29.1](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.29.1) and [ZIPFX](https://www.zipfx.net/downloads/norad-at-home.zip) contains two signed, timestamped programs. After extracting the ZIP, right-click either file and choose **Properties → Digital Signatures**. Select **Christopher Toumanian** and open **Details**. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may still warn about new downloads.
 
 | File | SHA-256 |
 | --- | --- |
-| `norad-at-home.zip` | `01442683eb0d66e23d10990c8b3cb26e6d3efd9af82b1b63bd3498f2e86a79f1` |
-| `norad-at-home.exe` and `NORAD@home.scr` | `64c32a643679a8e6c4a1b0409e697b8e15d9dae11500637689e816458befe83a` |
+| `norad-at-home.zip` | `0b853fd092184cfb273a7f7ce48f5d045180dab8252f5498c823a918ad00cd87` |
+| `norad-at-home.exe` and `NORAD@home.scr` | `4c77a0ab7a60e4e2eb8ba4404031d816864e0eb9e044eb0e85cd919e496d623e` |
 
 1. Extract the ZIP into a folder you can write to. Keep the two programs and the `Skins` folder together. If you downloaded source code, [build it first](#build-from-source).
 2. Double-click the executable to open the map. Choose **Readings** in the sidebar to explore the widget panels in the same window.
@@ -266,9 +266,9 @@ Use **Widget mode** to switch between the desktop overlay and the window. Click 
 ![Widget settings with the skin picker, 400 px size, color, width, height and switching pace](docs/evangelion-settings.png)
 
 - Choose a monitor and one of four corners. The margin is measured from the usable desktop, clear of the taskbar.
-- At the default **125%** size, a full 1×1 grid measures **400 × 344** logical pixels. Windows display scaling applies on top of that. If you've saved a different size, choose **125% · 400 px** under **HUD size** to return to the default.
+- At the default **125%** size, a full 1×1 grid measures **400 × 344** logical pixels. Windows display scaling applies on top of that. If you've saved a different size, choose **125% · 400 px** under **UI scale** to return to the default.
 - Set **Width** and **Height** independently from **1× to 10×**. For example, choose 2× width and 1× height for two instruments side by side, or 1× width and 2× height to stack them. Each block keeps its original text size. Both sliders start at 1× and save automatically.
-- The HUD grows inward from your chosen corner. Only whole blocks that fit on the selected monitor appear. A readout like **6× → 4× · 1600 px** means the HUD saved six columns and can currently fit four. Reduce **HUD size** to fit more.
+- The HUD grows inward from your chosen corner. Only whole blocks that fit on the selected monitor appear. A readout like **6× → 4× · 1600 px** means the HUD saved six columns and can currently fit four. Reduce **UI scale** to fit more.
 - Expanded grids group each large reading with related details, such as network peaks and averages, drive space or aircraft telemetry. Groups close up when a side column is empty. Each horizontal strip stays one column wide. The date, uptime and clock share one of these strips.
 - Stacked rows share the space for meters, graphs, temperatures, fan speeds, network addresses, launches and music. **Height** sets the maximum number of instrument rows. At 400 px per block and 100% Windows scaling, a full 5×2 layout measures 2,000 × 513 px. Empty rows collapse. Any unused cells in a partial row stay transparent.
 - **Switching pace** ranges from 4 seconds to 5 minutes. At the default 20-second pace, an expanded grid swaps one pair of groups every 10–15 seconds, swaps two horizontal strips every 20–30 seconds, and cycles one large reading every 25–35 seconds if another reading is available. The meter and history graph change sources about every 40–60 and 45–65 seconds respectively. When timers coincide, the HUD spaces out the changes. Live readings keep updating on their own schedule.
@@ -541,11 +541,11 @@ Click **Test** or right-click the NORAD@home tray icon and choose **Screensaver*
 
 ![Sample full-screen view with a red world clock above curved, glowing instruments and a soft floor reflection on black](docs/screensaver.png)
 
-The full-screen view sizes and centers your enabled readings on the monitor chosen under **Screen Saver**. The clock row keeps UTC in the center and fits additional cities across the available width. The default is red on black. [Customize clock fonts, sizes, colors and the solid background](SKINS.md#screen-saver-clocks-and-background) in the skin file. Other monitors use the same background. Windows supplies the time zones, including seasonal clock changes. The screenshot uses simulated readings.
+**UI scale** sets a fixed panel size independently for the screen saver and widget. The screen saver starts at **150%** (480 pixels per panel) and the widget at **125%** (400 logical pixels). The clock row keeps its own sizing, with UTC in the center and additional cities across the available width. [Customize clock fonts, sizes, colors and the solid background](SKINS.md#screen-saver-clocks-and-background) in the skin file. Other monitors use the same background. Windows supplies the time zones, including seasonal clock changes. The screenshot uses simulated readings.
 
 One enabled map, chart, history graph or astronomy view takes the center of the screensaver. It spans two rows and two columns, including its sidebar. The plot expands while labels, borders and sidebar text keep their usual sizes. The featured reading rotates at the selected switching pace even when automatic shuffling is off. **Hold layout** keeps it in place.
 
-A 16:9 screen fits two smaller panels per side. Ultrawide screens (2:1 or wider) fit four per side. Extra readings rotate through those positions, with room for additional locked readings if needed. Only wide bars can cross above or below the feature. When no eligible plot is available, the regular layout fills the space.
+The screen saver fits up to two columns on each side of the center feature. Quasar uses the outer column for slim instruments when data is available. Long bars sit above the feature. Extra bars and panels rotate into view at the same scale, even with **Shuffle sections** off. If a two-by-two feature won’t fit between the clocks and reflections, the screen saver shows regular panels. Reduce **UI scale** to fit more readings.
 
 ### Full size map
 
@@ -553,7 +553,7 @@ A 16:9 screen fits two smaller panels per side. Ultrawide screens (2:1 or wider)
 
 [Watch the simulated map tour on ZIPFX](https://www.zipfx.net/norad-at-home.html#full-map).
 
-Full size map starts off. Enable it separately under **Settings → Widget** and **Settings → Screen Saver**. **Map bar size** adjusts the strip above the screen saver map. Only the long bars above the map rotate. Use **Hold layout** to pause bar rotation. The top row keeps the normal desktop bar sizes and columns. Without any bars the map fills the widget. Choose **Evangelion** for a sector reticle and a striped telemetry panel.
+Full size map starts off. Enable it separately under **Settings → Widget** and **Settings → Screen Saver**. **UI scale** also sets the size of the bars above the screen saver map. Only the long bars above the map rotate. Use **Hold layout** to pause bar rotation. The top row keeps the normal desktop bar sizes and columns. Without any bars the map fills the widget. Choose **Evangelion** for a sector reticle and a striped telemetry panel.
 
 The regular map stays centered on your city. It starts with the densest nearby group, then adjusts the zoom to fit the nearest highlights in each category. The camera holds steady as those highlights cycle. Enter **1–64** in **Per reading** next to **Full size map** to choose how many contacts to highlight at each stop. The default is **8**. The widget and screen saver share this setting. Each reading shows up to the chosen number of available contacts. The air pollution map gets one view. Highlights start closest to your city and work outward. Extra markers appear when they fit the view, including aircraft. They do not affect the zoom. The separate [Air Traffic panel](#flight-grid) keeps its flight priority rules. One contact gets ten seconds, two get five seconds each, and larger groups get four seconds per contact. Long APRS comments get extra time. The sidebar shows the next three categories when space allows. After the geographic stops, the map visits **Orbitals → Juno dashboard → Planets** in that order. It skips disabled or unavailable views, then starts a fresh local view without zooming back through the earlier stops.
 

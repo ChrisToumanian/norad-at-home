@@ -107,10 +107,12 @@ struct Preview {
             model.instruments[StarChart]=starChart(config.place,utc);
             refreshed=utc;
         }
-        int h=std::clamp(int(640.*bounds.bottom/bounds.right),240,800);
-        model.layout.grid=SaverFrame::gridFor(640,h);
+        // Lay out the preview like a real monitor, then shrink the entire
+        // scene once for the small Windows control-panel preview.
+        int h=std::clamp(int(1920.*bounds.bottom/bounds.right),720,2160);
+        model.layout.grid=SaverFrame::gridFor(1920,h);
         model.update(config,Sample{},GetTickCount64(),false,false);
-        if(frame.render(model,config,640,h,utc))InvalidateRect(window,nullptr,FALSE);
+        if(frame.render(model,config,1920,h,utc))InvalidateRect(window,nullptr,FALSE);
     }
     static LRESULT CALLBACK proc(HWND w,UINT m,WPARAM wp,LPARAM lp){
         if(m==WM_NCCREATE)

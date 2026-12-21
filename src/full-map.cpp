@@ -858,8 +858,8 @@ void FullMapView::resize(int w,int h,int stripCount,int cell,bool multipleRows){
     unit=std::max(.28f,std::min(h/526.f,w/(w>=h*2?1920.f:1280.f)));
     if(w<h*1.35)unit=std::max(.28f,std::min(w/820.f,h/600.f));
     // Wide screens can fit more normal-size strips below the clocks.
-    const float band=cell>0?std::min(unit,cell/320.f):unit;
-    bars=std::min(stripCount,std::clamp(int(w*.95f/(320*band)),1,maxGrid));
+    const float band=cell>0?cell/320.f:unit;
+    bars=std::min(stripCount,std::clamp(int(w/(320*band)),0,maxGrid));
     stripHeight=50*band;
     left=int(w*.027f);
     top=int(h*.114f+(bars?stripHeight+2*unit:0));

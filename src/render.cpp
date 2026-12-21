@@ -1273,31 +1273,22 @@ struct Painter {
 
 void drawQuasarBanks(Gdiplus::Graphics& g,SaverFrame& f,const Model& model,const Config& config,
                      const Panel& panel,float margin,float top,float height,float unit){
-    const float scale=std::min(unit,margin/186.f);
-    if(scale<.8f || height/scale<245)return;
+    const float scale=unit;
+    if(margin<186*scale || height/scale<245)return;
     Painter p(g,f.atlas,model,config,panel);
-    auto visible=[&](Metric id){return config.on(id) && (id==panel.focus ||
-        std::find(f.sides.begin(),f.sides.end(),id)!=f.sides.end());};
-    vector<Metric> contacts,meters;
-    if(visible(Aircraft) && !model.cardFlights().empty())contacts.push_back(Aircraft);
-    if(visible(Marine) && !model.cardShips().empty())contacts.push_back(Marine);
-    if(visible(Satellites) && !model.cardSatellites().empty())contacts.push_back(Satellites);
-    for(auto& bar:model.layout.strips){
-        Metric id=bar.graph!=Count?bar.graph:bar.meter;
-        if(id<Count && id!=panel.focus && config.on(id) && model.history[id].size()>=8 &&
-           std::find(meters.begin(),meters.end(),id)==meters.end())meters.push_back(id);
-    }
-    for(auto list:{&contacts,&meters}){
-        bool left=list==&contacts;
+    for(auto list:{&f.bankContacts,&f.bankMeters}){
+        bool left=list==&f.bankContacts;
         int n=std::min(int(list->size()),int(height/scale/(left?225:156)));
         if(n==0)continue;
         float step=std::min(left?269.f:221.f,height/scale/n);
         auto saved=g.Save();
-        float offset=(margin-166*scale)/2;
-        g.TranslateTransform(left?offset:f.width-margin+offset,top+(height-step*scale*n)/2);
+        // Keep the narrow bank in the adjacent column on very wide displays.
+        const float gap=(std::min(margin,320*scale)-166*scale)/2;
+        g.TranslateTransform(left?margin-gap-166*scale:f.width-margin+gap,top+(height-step*scale*n)/2);
         g.ScaleTransform(scale,scale);
         for(int i=0;i<n;i++){
             Metric id=(*list)[i];
+            f.displayed.set(id);
             float y=i*step,h=step-8;
             switch(id){
             case Aircraft:p.qRegister(id,model.cardFlights(),model.air.index,y,h);break;

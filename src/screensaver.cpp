@@ -19,123 +19,85 @@ namespace {
 // displays and apply the same budget to the source atlas and final image.
 constexpr int maxFramePixels=3840*2160;
 // The flat Quasar grid fits between the clocks and a narrow strip of floor.
-constexpr float quasarWallHeight=.72f;
+int wallRoom(int height,float cell,const Config& config){
+    // Express available height in the same 320-unit coordinates as a panel.
+    const float fraction=config.selectedSkin().quasar?.72f:.694f;
+    return int(height*fraction*320/cell);
+}
 
 // The screen is one gently concave wall. Each reading is a crop of the
 // normal HUD render, so it shares telemetry, localization and map caches.
 struct Tile {int x,y,w,h;};
 struct Row {
     vector<Tile> tiles;
-    int width=0,height=0;
-    void add(Tile t){tiles.push_back(t);width+=t.w;height=std::max(height,t.h);}
+    void add(Tile t){tiles.push_back(t);}
 };
 
-// Balance the rows by physical width. A map without its sidebar is narrower.
-vector<Row> split(const vector<Tile>& tiles,int count){
-    vector<Row> rows(count);
-    int left=0;
-    for(auto& t:tiles)left+=t.w;
-    size_t i=0;
-    for(int j=0;j<count;j++){
-        auto& row=rows[j];
-        double target=double(left)/(count-j);
-        while(i<tiles.size() && tiles.size()-i>size_t(count-1-j)){
-            if(!row.tiles.empty() && j+1<count && row.width+.5*tiles[i].w>target)break;
-            row.add(tiles[i++]);
-        }
-        left-=row.width;
-    }
-    return rows;
-}
 struct Wall {
     vector<Row> panels,bars;
-    float scale=0,height=0,barScale=1;
     std::array<Row,2> left,right;
+    float height=0;
 };
-// The center always spans both rows. Surrounding panels can only occupy
-// the left and right banks. Quasar can also carry two extra instrument rows.
-Wall featureFit(const vector<Tile>& tiles,const vector<Tile>& bars,const Grid& grid,int w,int h,bool quasar){
-    Wall best;
-    const float cell=float(grid.cell);
-    const int count=int(bars.size());
-    int span=0;
-    const int columns=w>=2*h?6:4;
-    size_t banks=quasar?std::min<size_t>(tiles.size(),2*(columns-2)):tiles.size();
-    if(banks<tiles.size()){
-        vector<Tile> extra(tiles.begin()+banks,tiles.end());
-        best.panels=split(extra,int((extra.size()+columns-1)/columns));
-    }
-    for(size_t i=0;i<banks;i++){
-        auto& side=i%2?best.right:best.left;
-        auto& row=side[i/2%2];
-        row.add(tiles[i]);
-        span=std::max(span,row.width);
-    }
-    float bodyWidth=2*(cell+span);
-    for(auto& row:best.panels)bodyWidth=std::max(bodyWidth,float(row.width));
-    for(int b=count?1:0;b<=count;++b){
-        float stripWidth=b?cell*((count+b-1)/b):0.f;
-        // Fit both bands inside the instrument banks. Break into another
-        // row before the smaller captions would become hard to read.
-        float ratio=quasar && stripWidth>bodyWidth?bodyWidth/stripWidth:1.f;
-        if(ratio<.78f)continue;
-        float width=std::max(bodyWidth,stripWidth*ratio);
-        float height=cell*(352+176*best.panels.size()+50*b*ratio)/320;
-        float scale=std::min((quasar?.965f:.942f)*w/width,(quasar?quasarWallHeight:.694f)*h/height);
-        if(scale<=best.scale)continue;
-        best.scale=scale;best.height=height*scale;best.barScale=ratio;
-        best.bars=split(bars,b);
-    }
-    return best;
-}
+
 Metric plotId(const Panel& p){
     if(p.focus!=Count)return p.focus;
     if(p.auxiliary!=Count)return p.auxiliary;
     return p.graph!=Count?p.graph:p.meter;
 }
-Wall fit(const Layout& layout,const Grid& grid,int w,int h,const SaverFrame& frame,bool quasar){
-    Metric feature=frame.featured;
-    vector<Tile> panels,bars;
-    auto add=[&](size_t i){
-        const auto& p=layout.panels[i];
-        if(p.focus==Count || p.focus==feature)return;
-        int inset=(p.sideCount()||p.widePlot)?0:55;
-        int top=grid.bodyTop(int(i)/grid.columns);
-        panels.push_back({int(i%grid.columns)*grid.cell+grid.px(inset),grid.px(top),
-                          grid.cell-2*grid.px(inset),grid.px(top+176)-grid.px(top)});
+
+// Decide which narrow instruments have data before allocating regular
+// columns. A register can stay on screen when its full panel rotates out.
+void chooseBanks(SaverFrame& f,const Model& model,const Config& config){
+    auto& contacts=f.bankContacts;
+    auto& meters=f.bankMeters;
+    contacts.clear();meters.clear();
+    if(f.featured==Count || !config.selectedSkin().quasar)return;
+    auto enabled=[&](Metric id){
+        const auto& panels=model.layout.panels;
+        return config.on(id) && (id==f.featured ||
+            std::any_of(panels.begin(),panels.end(),[&](const Panel& p){return p.focus==id;}));
     };
-    if(feature==Count){
-        for(size_t i=0;i<layout.panels.size();i++)add(i);
-    }else for(auto id:frame.sides){
+    if(enabled(Aircraft) && !model.cardFlights().empty())contacts.push_back(Aircraft);
+    if(enabled(Marine) && !model.cardShips().empty())contacts.push_back(Marine);
+    if(enabled(Satellites) && !model.cardSatellites().empty())contacts.push_back(Satellites);
+    for(auto& bar:model.layout.strips){
+        Metric id=bar.graph!=Count?bar.graph:bar.meter;
+        if(id<Count && id!=f.featured && config.on(id) && model.history[id].size()>=8 &&
+           std::find(meters.begin(),meters.end(),id)==meters.end())meters.push_back(id);
+    }
+    if(!contacts.empty() || !meters.empty())f.wingColumns=std::min(1,f.wingColumns);
+}
+
+// The atlas is just a source of pixels. Every regular slot has the same
+// footprint, even when its instrument has no sidebar or is the only one.
+Wall packWall(const Layout& layout,const Grid& grid,const SaverFrame& frame){
+    Wall wall;
+    auto append=[](vector<Row>& rows,Tile tile,int columns){
+        if(rows.empty() || int(rows.back().tiles.size())==columns)rows.emplace_back();
+        rows.back().add(tile);
+    };
+    const int columns=frame.rowColumns();
+    size_t placed=0;
+    for(auto id:frame.sides){
         auto it=std::find_if(layout.panels.begin(),layout.panels.end(),[&](auto& p){return p.focus==id;});
-        if(it!=layout.panels.end())add(it-layout.panels.begin());
+        if(it==layout.panels.end())continue;
+        int index=int(it-layout.panels.begin());
+        int top=grid.bodyTop(index/grid.columns);
+        Tile tile{index%grid.columns*grid.cell,grid.px(top),grid.cell,grid.px(top+176)-grid.px(top)};
+        if(frame.featured!=Count && placed<size_t(4*frame.wingColumns)){
+            auto& side=placed%2?wall.right:wall.left;
+            side[placed/2%2].add(tile);
+        }else append(wall.panels,tile,columns);
+        ++placed;
     }
-    for(size_t i=0;i<layout.strips.size();i++){
-        if(feature!=Count && plotId(layout.strips[i])==feature)continue;
-        int col=int(i)%grid.columns,lane=int(i)/grid.columns;
+    for(int index:frame.stripSlots){
+        int col=index%grid.columns,lane=index/grid.columns;
         int top=grid.px(grid.laneTop(lane,col));
-        bars.push_back({col*grid.cell,top,grid.cell,grid.px(grid.laneBottom(lane,col))-top});
+        append(wall.bars,{col*grid.cell,top,grid.cell,grid.px(grid.laneBottom(lane,col))-top},columns);
     }
-    if(feature!=Count)return featureFit(panels,bars,grid,w,h,quasar);
-    // Choose the packing with the largest uniform, legible scale. Never
-    // create placeholder panels to fill the end of a short row.
-    Wall best;
-    for(int p=panels.empty()?0:1;p<=std::min(12,int(panels.size()));p++){
-        auto bodies=split(panels,p);
-        for(int b=bars.empty()?0:1;b<=int(bars.size());b++){
-            auto strips=split(bars,b);
-            int width=0,height=0;
-            for(auto& r:bodies){width=std::max(width,r.width);height+=r.height;}
-            if(quasar && width && !strips.empty() && strips.front().width>std::max(width,grid.cell))continue;
-            for(auto& r:strips){width=std::max(width,r.width);height+=r.height;}
-            if(!width || !height)continue;
-            float scale=std::min(w*(quasar?.965f:.942f)/width,h*(quasar?quasarWallHeight:.694f)/height);
-            // A single line of numbers needn't become a billboard.
-            scale=std::min(scale,std::min(.89f*w,.995f*h)/grid.cell);
-            if(scale>best.scale)best={bodies,strips,scale,height*scale,1,{},{}};
-        }
-    }
-    return best;
+    const int rows=int(wall.panels.size())+(frame.featured==Count?0:2);
+    wall.height=(176*rows+50*int(wall.bars.size()))*frame.panelWidth/320;
+    return wall;
 }
 
 // Seven-segment LED strokes with beveled ends. No display font dependency.
@@ -311,7 +273,7 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
     g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
     g.SetPixelOffsetMode(PixelOffsetModeHalf);
     bool quasar=config.selectedSkin().quasar;
-    auto packed=fit(m.layout,source.grid,w,h,f,quasar);
+    auto packed=packWall(m.layout,source.grid,f);
     if(config.selectedSkin().aero)aero::sky(g,float(w),float(h),Color(GetRValue(config.color),GetGValue(config.color),GetBValue(config.color)));
     clockRow(g,w,quasar && packed.height?int(.76f*h):h,utc,packed.height==0,config);
     if(!packed.height)return {float(h),float(h)};
@@ -321,10 +283,10 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
     // available clearance and limit the shift on sparse, short walls.
     const float lift=std::round(std::min(.092f*h,(centeredTop-.125f*h)*2/3));
     float top=quasar?centeredTop:centeredTop-lift;
-    const float unit=source.grid.cell*packed.scale/320,step=176*unit;
-    auto drawRow=[&](const Row& row,float left,float y,float height,float ratio=1){
+    const float unit=f.panelWidth/320,step=176*unit;
+    auto drawRow=[&](const Row& row,float left,float y,float height){
         for(auto& t:row.tiles){
-            RectF dest(left,y,t.w*packed.scale*ratio,height);
+            RectF dest(left,y,f.panelWidth,height);
             g.DrawImage(&texture,dest,REAL(t.x),REAL(t.y),REAL(t.w),REAL(t.h),UnitPixel);
             for(auto& track:source.motion.tracks){
                 auto p=track.path.front();
@@ -336,29 +298,31 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
             left+=dest.Width;
         }
     };
-    auto paint=[&](const Row& row,float height,float ratio=1){
-        drawRow(row,(w-row.width*packed.scale*ratio)*.5f,top,height*ratio,ratio);
-        top+=height*ratio;
+    auto rowWidth=[&](const Row& row){return row.tiles.size()*f.panelWidth;};
+    auto paint=[&](const Row& row,float height){
+        drawRow(row,(w-rowWidth(row))*.5f,top,height);
+        top+=height;
     };
     if(feature.focus!=Count){
         if(quasar){
             float span=320*unit;
-            for(auto& row:packed.left)span=std::max(span,320*unit+row.width*packed.scale);
-            for(auto& row:packed.right)span=std::max(span,320*unit+row.width*packed.scale);
-            for(auto& row:packed.panels)span=std::max(span,row.width*packed.scale*.5f);
+            for(auto& row:packed.left)span=std::max(span,320*unit+rowWidth(row));
+            for(auto& row:packed.right)span=std::max(span,320*unit+rowWidth(row));
+            for(auto& row:packed.panels)span=std::max(span,rowWidth(row)*.5f);
+            for(auto& row:packed.bars)span=std::max(span,rowWidth(row)*.5f);
             drawQuasarBanks(g,f,m,config,feature,w*.5f-span,top,packed.height,unit);
         }
         const float height=step*2;
-        size_t upper=(packed.bars.size()+1)/2,rows=(packed.panels.size()+1)/2;
+        size_t rows=(packed.panels.size()+1)/2;
         for(size_t i=0;i<rows;i++)paint(packed.panels[i],step);
-        for(size_t i=0;i<upper;i++)paint(packed.bars[i],50*unit,packed.barScale);
+        for(const auto& row:packed.bars)paint(row,50*unit);
         float left=w*.5f-320*unit;
         auto flank=[&](const std::array<Row,2>& wing,bool right){
             int count=0;
-            for(auto& row:wing)if(row.width)++count;
+            for(auto& row:wing)if(!row.tiles.empty())++count;
             float y=top+(height-count*step)*.5f;
-            for(auto& row:wing)if(row.width){
-                drawRow(row,right?w-left:left-row.width*packed.scale,y,step);
+            for(auto& row:wing)if(!row.tiles.empty()){
+                drawRow(row,right?w-left:left-rowWidth(row),y,step);
                 y+=step;
             }
         };
@@ -375,9 +339,8 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
         tracks.resize(first);
         g.Restore(saved);
         top+=height;
-        for(size_t i=upper;i<packed.bars.size();i++)paint(packed.bars[i],50*unit,packed.barScale);
         for(size_t i=rows;i<packed.panels.size();i++)paint(packed.panels[i],step);
-        f.bandSlot=0;f.lastStripAt=0;
+        f.bandSlot=0;f.lastStripAt=m.layout.stripAt;
         return {top,floor};
     }
     // Start a lone band below the clocks. Move it only on a strip shuffle,
@@ -398,9 +361,9 @@ WallEdges compose(SaverFrame& f,const Model& m,const Config& config,const Panel&
     for(int i=0;i<=rows;i++){
         while(next<bars && (bars==1?f.bandSlot:next*slots/bars)==i){
             auto& band=packed.bars[next++];
-            paint(band,band.height*packed.scale);
+            paint(band,50*unit);
         }
-        if(i<rows)paint(packed.panels[i],packed.panels[i].height*packed.scale);
+        if(i<rows)paint(packed.panels[i],step);
     }
     return {top,floor};
 }
@@ -607,8 +570,7 @@ Panel SaverFrame::chooseFeature(const Model& m,const Config& c,Tick utc){
     return panel;
 }
 
-void SaverFrame::chooseSides(const Layout& layout,const Config& c){
-    if(featured==Count){sides.clear();lastMoveAt=0;return;}
+void SaverFrame::chooseSides(const Layout& layout,const Config& c,Tick utc){
     vector<Metric> pool;
     Channels pinned;
     for(auto& p:layout.panels){
@@ -617,14 +579,43 @@ void SaverFrame::chooseSides(const Layout& layout,const Config& c){
         if(c.locks[p.focus] || std::any_of(p.side.begin(),p.side.end(),[&](Metric id){return c.locks[id];}))
             pinned.set(p.focus);
     }
-    // One column at each side on 16:9, two on ultrawides. Honor existing
-    // locks even if the user has pinned more than that many instruments.
-    size_t capacity=width>=2*height?8:4;
-    if(c.selectedSkin().quasar)capacity+=width>=2*height?12:8;
-    capacity=std::max(capacity,pinned.count());
+    // Reserve whole slots at the chosen size. A strip never gets squeezed
+    // between two rows, and a short last row never changes the scale.
+    const int cols=rowColumns();
+    const int centerRows=featured==Count?0:2;
+    const int flanks=featured==Count?0:4*wingColumns;
+    const int room=wallRoom(height,panelWidth,c);
+    const int minimum=centerRows?352:pool.empty()?0:176;
+    stripSlots.clear();
+    for(size_t i=0;i<layout.strips.size();++i)
+        if(featured==Count || plotId(layout.strips[i])!=featured)stripSlots.push_back(i);
+    const int band=!stripSlots.empty() && room>=minimum+50?50:0;
+    int rows=std::max(0,(room-band)/176-centerRows);
+    int required=(std::max(0,int(pool.size())-flanks)+cols-1)/cols;
+    rows=std::min(rows,required);
+    const size_t capacity=flanks+rows*cols;
+    // A second band earns its space only when every slot is populated.
+    // Keep a single band on plain grids with only one row of instruments.
+    const int bands=stripSlots.size()>=size_t(2*cols) && (centerRows || rows!=1)?2:1;
+    const size_t strips=cols*std::clamp((room-176*(rows+centerRows))/50,0,bands);
     const Tick deadline=c.shuffle?layout.moveAt:layout.focusAt;
-    bool move=!layout.held && lastMoveAt && lastMoveAt!=deadline;
+    const bool move=!layout.held && lastMoveAt && lastMoveAt!=deadline;
     lastMoveAt=deadline;
+    if(strips && stripSlots.size()>strips){
+        // Exchange at most two bars per turn, even with section shuffle off.
+        // Counter-rotate the visible row so the other bars stay in their slots.
+        if(!layout.held && utc>=nextStripChange){
+            if(nextStripChange)stripStart+=std::min({size_t(2),strips,stripSlots.size()-strips});
+            nextStripChange=utc+std::max(1,c.switchSeconds);
+        }
+        std::rotate(stripSlots.begin(),stripSlots.begin()+stripStart%stripSlots.size(),stripSlots.end());
+        stripSlots.resize(strips);
+        std::rotate(stripSlots.rbegin(),stripSlots.rbegin()+stripStart%strips,stripSlots.rend());
+    }else{
+        if(!strips)stripSlots.clear();
+        stripStart=nextStripChange=0;
+    }
+    if(!capacity){sides.clear();return;}
     if(pool.size()<=capacity){sides=std::move(pool);return;}
     auto contains=[](const vector<Metric>& v,Metric id){
         return std::find(v.begin(),v.end(),id)!=v.end();
@@ -675,6 +666,12 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
         return true;
     }
     if(width<64 || height<64)return false;
+    // On displays above 4K the bounded render buffer is stretched once
+    // at presentation. Compensate here to keep the requested physical size.
+    panelWidth=MulDiv(320,config.scale,100)*float(width)/w;
+    // A double-width center plus at most two columns on either side.
+    columns=std::clamp(int(width/panelWidth),1,6);
+    wingColumns=std::max(0,(columns-2)/2);
     auto& layout=model.layout;
     // The saver owns its layout. Remove desktop offsets while extracting the tiles.
     layout.grid.stacks={};
@@ -703,7 +700,7 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
                 bar.meter!=Count && config.meter && config.on(bar.meter);
             if(enabled)allowed.push_back(bar);
         }
-        const int cell=widget?std::clamp(layout.grid.cell>0?layout.grid.cell:width,1,width):MulDiv(320,config.scale,100);
+        const int cell=widget?std::clamp(layout.grid.cell>0?layout.grid.cell:width,1,width):int(std::round(panelWidth));
         survey.resize(width,height,int(allowed.size()),cell,layout.grid.rows>1);
         survey.collect(model,config,utc,now);
         {
@@ -748,7 +745,7 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
                 }else{
                     Bitmap texture(grid.width(),grid.height(),grid.width()*4,PixelFormat32bppPARGB,
                                    reinterpret_cast<BYTE*>(atlas.pixels));
-                    float w=std::min(width*.96f,survey.bars*6.4f*survey.stripHeight);
+                    float w=survey.bars*6.4f*survey.stripHeight;
                     g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
                     g.DrawImage(&texture,RectF((width-w)/2,height*.114f,w,survey.stripHeight),
                                 0.f,float(grid.px(atlas.grid.laneTop(0))),float(grid.width()),float(grid.px(50)),UnitPixel);
@@ -760,18 +757,25 @@ bool SaverFrame::render(Model& model,const Config& config,int w,int h,Tick utc,T
         return true;
     }
     if(!atlas.resize(layout.grid))return false;
-    auto feature=chooseFeature(model,config,utc);
-    chooseSides(layout,config);
+    const int room=wallRoom(height,panelWidth,config);
+    // A two-by-two feature is optional. On a narrow display give the
+    // other readings their own turn if no regular panel fits beside it.
+    const bool needsPage=(!wingColumns && room<3*176 && layout.panels.size()>1) ||
+                         (room<2*176+50 && !layout.strips.empty());
+    if(!layout.held)regularPage=needsPage && (utc/std::max(1,config.switchSeconds))%2;
+    Panel feature;
+    if(columns>=2 && room>=352 && !regularPage)feature=chooseFeature(model,config,utc);
+    else featured=Count;
+    chooseBanks(*this,model,config);
+    chooseSides(layout,config,utc);
     if(featured!=Count)displayed.set(featured);
     for(auto id:sides)displayed.set(id);
-    for(auto& bar:layout.strips)markBar(bar);
-    // An empty layout still contains one placeholder cell.
-    if(featured==Count)for(auto& p:layout.panels)if(p.focus!=Count)displayed.set(p.focus);
+    for(auto i:stripSlots)markBar(layout.strips[i]);
     // Leave the center out of the small tile atlas. Avoid rendering hidden
     // panels or preparing their map caches until they actually rotate in.
     Channels visible;
     for(auto id:sides)visible.set(id);
-    atlas.render(model,config,nullptr,false,featured==Count?nullptr:&visible,featured);
+    atlas.render(model,config,nullptr,false,&visible,featured);
     flat.resize(size_t(width)*height);pixels.resize(flat.size());
     auto edges=compose(*this,model,config,feature,utc);
     const auto bg=config.saverStyle().background;

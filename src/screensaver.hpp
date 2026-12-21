@@ -23,14 +23,20 @@ struct SaverImage {
 // Keep layout history, cached maps and GDI handles with the renderer.
 struct SaverFrame : SaverImage {
     bool widget=false;
-    Tick lastStripAt=0;
+    Tick lastStripAt=0,nextStripChange=0;
     int bandSlot=0;
-    size_t mapBarStart=0;
+    size_t mapBarStart=0,stripStart=0;
+    // Atlas resolution and the number of live feeds never set the display size.
+    float panelWidth=0;
+    int columns=0,wingColumns=0;
+    bool regularPage=false;
+    vector<size_t> stripSlots;
     Metric featured=Count;
-    vector<Metric> sides;
+    vector<Metric> sides,bankContacts,bankMeters;
     Tick lastMoveAt=0;
     unsigned sideTurn=0;
-    void chooseSides(const Layout& layout,const Config& settings);
+    int rowColumns()const{return featured==Count?columns:2+2*wingColumns;}
+    void chooseSides(const Layout& layout,const Config& settings,Tick utc);
     Tick changeAt=0;
     std::array<unsigned,EndMetric> lastShown{};
     unsigned sequence=0;

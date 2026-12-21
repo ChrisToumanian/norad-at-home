@@ -621,7 +621,7 @@ void Settings::build(){
             auto corner=combo(Corner,245,138,195);
             for(auto label:corners)populate(corner,tr(label));
             choose(corner,cfg->corner);
-            text(tr(L"HUD size"),20,169,180);text(tr(L"Edge margin"),245,169,182);
+            text(tr(L"UI scale"),20,169,180);text(tr(L"Edge margin"),245,169,182);
             auto margin=combo(Margin,245,189,195);
             for(int v=0;v<=120;v+=5)populate(margin,format(L"%d px",v));
             choose(margin,cfg->margin/5);
@@ -675,7 +675,7 @@ void Settings::build(){
         SendMessageW(count,EM_SETLIMITTEXT,2,0);
         if(saver){
             offset=0;
-            text(tr(L"Map bar size"),20,419,204);
+            text(tr(L"UI scale"),20,419,204);
             addScale(245,414,195);
             offset=50;
         }

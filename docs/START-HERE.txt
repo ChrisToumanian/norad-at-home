@@ -49,6 +49,9 @@ by default, open Settings > Widget and turn Widget mode off.
 WINDOWS SCREEN SAVER
 New setups use Quasar for the screen saver and Default for the widget.
 Choose a separate skin, monitor and brightness in Settings > Screen Saver.
+UI scale starts at 150% for the screen saver and 125% for the widget.
+The center panel spans two rows and columns. Clock sizes stay independent.
+Each side fits up to two columns. Extra panels and bars rotate into view.
 Click Test to try it, then press Esc to return. To enable it in Windows,
 follow these steps.
 

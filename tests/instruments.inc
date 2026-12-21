@@ -598,7 +598,13 @@ static int testInstruments(){
             first.swap(image);
             city.layout.grid=SaverFrame::gridFor(960,540);city.arrange(air);
             SaverFrame wall;
-            CHECK(wall.render(city,air,960,540,time) && wall.featured==PollutionMap);
+            // A large setting should fall back to a regular panel instead of
+            // shrinking the two-row map to fit this small preview.
+            auto display=air;display.scale=150;
+            CHECK(wall.render(city,display,960,540,time) && wall.featured==Count);
+            CHECK(wall.panelWidth==480 && wall.displayed[PollutionMap]);
+            display.scale=90;
+            CHECK(wall.render(city,display,960,540,time) && wall.featured==PollutionMap);
             CHECK(wall.featureMap.airField==region.airField && wall.featureMap.width>wall.featureMap.height);
         }
         auto& map=canvas.regionalMaps.at(PollutionMap);
