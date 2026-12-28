@@ -4,7 +4,7 @@
 namespace hud {
 #ifdef __APPLE__
 // AppKit schedules frames on the render queue, including tile completions.
-using MapHost=std::nullptr_t;
+using MapHost=void*;
 #else
 using MapHost=HWND;
 #endif

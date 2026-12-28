@@ -1,4 +1,4 @@
-#include "engine.hpp"
+#import "window.hpp"
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #include <curl/curl.h>
@@ -19,12 +19,14 @@ static NSString* label(const std::wstring& text){
 - (BOOL)canBecomeKeyWindow {return !self.ignoresMouseEvents;}
 @end
 
-@interface Controller : NSObject <NSApplicationDelegate,NSMenuDelegate,HUDSettingsOwner>
+@interface Controller : NSObject <NSApplicationDelegate,NSMenuDelegate,HUDSettingsOwner,MapOwner>
 @end
 @implementation Controller {
     NSStatusItem* status;
     HUDWindow* window;
     HUDSettings* settings;
+    MapController* map;
+    BOOL browsing;
     CALayer* canvas;
     int testStage;
     dispatch_queue_t renderer;
@@ -42,9 +44,9 @@ static NSString* label(const std::wstring& text){
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     if([NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]){
         // Exercise the real menu, window and saver without any external feeds.
-        testStage=1;
+        testStage=-1;
         fprintf(stderr,"Starting with default readings and offline feeds.\n");
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             if(testStage)abort();
         });
     }else hud::loadConfig(hud::settingsPath(false),config);
@@ -64,19 +66,24 @@ static NSString* label(const std::wstring& text){
     canvas=[CALayer layer];
     canvas.contentsGravity=kCAGravityResize;
     [window.contentView.layer addSublayer:canvas];
+    map=[[MapController alloc] initWithConfig:&config owner:self engine:engine.get() queue:renderer];
+    browsing=config.windowed;
     [self configure];
+    if(browsing)[map present];
     __weak Controller* app=self;
     monitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown|NSEventMaskLeftMouseDown|
             NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown|NSEventMaskScrollWheel handler:^NSEvent*(NSEvent* event){
         Controller* target=app;
         if(target && target->saver){[target leaveSaver];return nil;}
+        if(target && event.type==NSEventTypeKeyDown && target->browsing && [target->map key:event])return nil;
         return event;
     }];
     [self tick];
 }
 - (NSScreen*)screen {
+    auto& name=saver?config.screenSaver.monitor:config.monitor;
     for(NSScreen* screen in NSScreen.screens)
-        if(config.monitor==mac::wide(screen.localizedName.UTF8String))return screen;
+        if(name==mac::wide(screen.localizedName.UTF8String))return screen;
     return NSScreen.screens.firstObject;
 }
 - (void)configure {
@@ -96,12 +103,13 @@ static NSString* label(const std::wstring& text){
     [timer invalidate];
     if(hidden && !saver)return;
     // Idle layouts only wake once a second. Faster ticks never trigger new network requests.
-    BOOL moving=saver || config.fullMap || (config.animate && config.theme());
+    BOOL moving=browsing || saver || config.fullMap || (config.animate && config.theme());
     timer=[NSTimer timerWithTimeInterval:moving?.04:1 target:self selector:@selector(tickTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
 }
 - (void)startSaver {
     [settings.window makeFirstResponder:nil];
+    if(saver)return;
     saver=YES;origin=NSEvent.mouseLocation;
     [self configure];
     canvas.contents=nil;
@@ -136,7 +144,7 @@ static NSString* label(const std::wstring& text){
         assert(window.ignoresMouseEvents && !window.opaque);
         [self menuNeedsUpdate:status.menu];
         auto entry=[status.menu itemWithTitle:@"Settings…"];
-        assert(entry && !entry.submenu && status.menu.numberOfItems<=8);
+        assert(entry && !entry.submenu);
         [status.menu performActionForItemAtIndex:[status.menu indexOfItem:entry]];
         testStage=2;
         fprintf(stderr,"Switching on Full size map from the running app.\n");
@@ -152,7 +160,7 @@ static NSString* label(const std::wstring& text){
     }else if(testStage==4){
         assert(!window.ignoresMouseEvents && window.opaque && NSEqualRects(window.frame,display));
         assert(!config.screenSaver.fullMap && engine->wall && !engine->wall->widget);
-        fprintf(stderr,"Received screen saver map.\n");
+        fprintf(stderr,"Received independent screen saver.\n");
         testStage=5;
         [self leaveSaver];
     }else if(testStage==5){
@@ -163,9 +171,21 @@ static NSString* label(const std::wstring& text){
         assert(window.ignoresMouseEvents && !saver && !engine->wall);
         [settings close];
         testStage=0;
-        fprintf(stderr,"Passed AppKit menu, full size widget map, screen saver map and return to desktop.\n");
+        fprintf(stderr,"Passed map, Readings, AppKit menu, full size widget map, screen saver and return to desktop.\n");
         [NSApp terminate:nil];
     }
+}
+- (void)redraw {
+    ++revision;dirty=YES;
+    [self tick];
+}
+- (void)showWidget {
+    browsing=hidden=NO;config.windowed=false;
+    [map.window orderOut:nil];[self save];[settings reload];
+}
+- (void)showMap:(id)sender {
+    browsing=YES;hidden=NO;config.windowed=true;
+    [window orderOut:nil];[self save];[map present];[settings reload];
 }
 - (void)tickTimer:(NSTimer*)sender {[self tick];}
 - (void)tick {
@@ -174,17 +194,25 @@ static NSString* label(const std::wstring& text){
         if(hypot(mouse.x-origin.x,mouse.y-origin.y)>3){[self leaveSaver];return;}
     }
     if(busy || (!saver && hidden) || display.size.width<64 || display.size.height<64)return;
+    const bool mapping=browsing && !saver;
+    if(mapping && map.window.miniaturized)return;
     busy=YES;
     const auto serial=revision;
     const bool full=saver,changed=dirty,hold=held,randomize=shuffle;
     const int requested=reveal;
     reveal=hud::Count;
     dirty=shuffle=NO;
-    const int w=int(display.size.width*density),h=int(display.size.height*density);
-    auto active=full?config.saverView():config.active();
+    auto size=mapping?map.size:display.size;
+    CGFloat dpi=mapping?map.window.backingScaleFactor:density;
+    const int w=int(size.width*dpi),h=int(size.height*dpi);
+    auto active=full?config.saverView():mapping?[map selection]:config.active();
     for(int i=0;i<hud::ReadingEnd;++i)if(!hud::macSupported(hud::Metric(i)))active.setReading(hud::Metric(i),false);
-    const auto grid=full?hud::SaverFrame::gridFor(w,h):
-        hud::fitGrid({L"",{0,0,w,h},unsigned(density*96),true},active);
+    auto camera=active.browsingMap?[map camera]:hud::ManualMap{};
+    camera.dpi=dpi;
+    const auto grid=full || active.browsingMap?hud::SaverFrame::gridFor(w,h):
+        mapping?hud::windowView::fitReadings(w,h,int(dpi*96),active.windowDensity,active):
+        hud::fitGrid({L"",{0,0,w,h},unsigned(dpi*96),true},active);
+    if(mapping && !active.browsingMap){active.columns=grid.columns;active.rows=grid.rows;}
     dispatch_async(renderer,^{
         @autoreleasepool {
             auto& model=engine->model;
@@ -196,11 +224,26 @@ static NSString* label(const std::wstring& text){
                 else model.layout.reveal(metric,GetTickCount64());
             }
             if(randomize)model.shuffleOnce(active);
-            auto frame=engine->draw(active,grid,full,w,h,changed);
-            auto image=snapshot(frame,full);
+            auto frame=engine->draw(active,grid,full,w,h,changed,active.browsingMap?&camera:nullptr);
+            auto image=snapshot(frame,full || active.browsingMap);
+            std::shared_ptr<hud::WindowFrame> data;
+            if(image && !full){
+                data=std::make_shared<hud::WindowFrame>();
+                data->collect(*engine,frame,active);
+            }
             dispatch_async(dispatch_get_main_queue(),^{
                 busy=NO;
-                if(image && serial==revision && (!hidden||saver)){
+                if(image && serial==revision && mapping){
+                    [map showFrame:image data:data];
+                    if(testStage<0){
+                        if(testStage==-3){testStage=1;[self showWidget];}
+                        else{
+                            int step=-testStage;
+                            --testStage;
+                            [map exercise:step];
+                        }
+                    }
+                }else if(image && serial==revision && (!hidden||saver)){
                     NSRect rect=display;
                     if(!full){
                         CGFloat width=frame.w/density,height=frame.h/density;
@@ -225,6 +268,7 @@ static NSString* label(const std::wstring& text){
     });
 }
 - (void)save {
+    [map refresh];
     if(!hud::saveConfig(hud::settingsPath(false),config)){
         NSAlert* alert=[NSAlert new];alert.messageText=@"Couldn’t save NORAD@home settings.";
         alert.informativeText=@"Your changes will last until you quit the app.";[alert runModal];
@@ -317,10 +361,11 @@ static NSString* label(const std::wstring& text){
     [settings present];
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible {
-    if(!saver)[self openSettings:nil];
+    if(!saver){if(browsing)[map present];else [self openSettings:nil];}
     return YES;
 }
 - (void)screenSaver:(id)sender {[self startSaver];}
+- (void)widgetMode:(id)sender{[self showWidget];}
 - (void)toggleWidget:(id)sender {
     hidden=!hidden;
     if(hidden)[window orderOut:nil];
@@ -339,7 +384,11 @@ static NSString* label(const std::wstring& text){
     item([label(config.tr(L"Settings")) stringByAppendingString:@"…"],@selector(openSettings:),@",");
     [root addItem:NSMenuItem.separatorItem];
     item(@"Start screen saver",@selector(screenSaver:));
-    item(hidden?@"Show widget":@"Hide widget",@selector(toggleWidget:));
+    if(browsing)item(@"Widget mode",@selector(widgetMode:));
+    else{
+        item(@"Map window",@selector(showMap:));
+        item(hidden?@"Show widget":@"Hide widget",@selector(toggleWidget:));
+    }
     item(@"Hold layout",@selector(holdLayout:)).state=held?NSControlStateValueOn:NSControlStateValueOff;
     item(@"Shuffle now",@selector(shuffleNow:));
     [root addItem:NSMenuItem.separatorItem];
