@@ -36,6 +36,23 @@ int previews(){
     // No provider calls or personal settings in test renders. Reuse a short
     // flight fixture so the map is reproducible even on an offline laptop.
     Config c;
+    assert(c.windowed && c.screenSaver.skin==Skin::Quasar && c.skin==Skin::Default);
+    for(int id=2;id<=23;++id)assert(!mac::resource(id).empty());
+    assert(search::fold(L"São Paulo")==L"SAOPAULO");
+    assert(!reportUrl(L"file:///tmp/example") && reportUrl(L"https://example.org/test"));
+    {
+        auto area=c;area.selectMode(NewsMode);area.browsingMap=area.fullMap=true;
+        auto rss=[](const wchar_t* host,const wstring&)->string{
+            if(wstring(host)!=L"news.google.com")return {};
+            return R"(<rss><channel><item><title><![CDATA[The city opens a new park in Tokyo - Paper]]></title>
+                <pubDate>Sun, 20 Dec 2026 10:00:00 GMT</pubDate><source>Paper</source>
+                <link>https://news.google.com/rss/articles/72</link></item></channel></rss>)";
+        };
+        auto news=getViews(GoogleNews,area,parseLaunchTime(L"2026-12-20T12:00:00Z"),rss);
+        auto& articles=news.at(GoogleNews).points;
+        assert(articles.size()==1 && articles.front().hasPin && articles.front().sources.front().title==L"Paper");
+        fprintf(stderr,"Verified offline resources, Unicode search, RSS and source validation.\n");
+    }
     assert(skins().size()>Skin::Quasar && skins()[Skin::Quasar].quasar && skins()[Skin::Amp].amp && skins()[Skin::Jet].scope);
     assert(!tile('e').empty() && !continents().empty());
     assert(mac::wide(mac::utf8(L"東京 / São Paulo"))==L"東京 / São Paulo");
@@ -142,9 +159,13 @@ int previews(){
     assert(wall->render(m,c,1920,1080,utc,now));
     save("wall",{wall->pixels.data(),wall->width,wall->height},true);
     auto file=mac::wide(NSTemporaryDirectory().fileSystemRepresentation)+mac::wide(NSUUID.UUID.UUIDString.UTF8String);
+    c.windowMinutes=15;c.windowDensity=318;c.alertsOnly=true;
+    c.screenSaver.fullMap=true;c.screenSaver.scale=175;
     assert(saveConfig(file,c));
     Config restored;
     assert(loadConfig(file,restored) && restored.skin==c.skin && restored.mask==c.mask);
+    assert(restored.screenSaver.scale==175 && restored.saverView().fullMap && !restored.fullMap);
+    assert(restored.windowMinutes==15 && restored.windowDensity==318 && restored.alertsOnly);
     std::filesystem::remove(mac::path(file));
     return 0;
 }

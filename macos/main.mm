@@ -28,6 +28,11 @@ static NSString* label(const std::wstring& text){
     MapController* map;
     BOOL browsing;
     CALayer* canvas;
+    NSPanel* citation;
+    NSButton* source;
+    NSTimer* hoverTimer;
+    std::shared_ptr<hud::WindowFrame> widgetFrame;
+    std::wstring link;
     int testStage;
     dispatch_queue_t renderer;
     std::unique_ptr<hud::Engine> engine;
@@ -68,6 +73,16 @@ static NSString* label(const std::wstring& text){
     [window.contentView.layer addSublayer:canvas];
     map=[[MapController alloc] initWithConfig:&config owner:self engine:engine.get() queue:renderer];
     browsing=config.windowed;
+    citation=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,1,1)
+        styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    citation.releasedWhenClosed=NO;citation.hasShadow=NO;citation.hidesOnDeactivate=NO;
+    citation.backgroundColor=NSColor.controlBackgroundColor;
+    citation.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    source=[NSButton buttonWithTitle:@"" target:self action:@selector(openCitation:)];
+    source.bordered=NO;source.lineBreakMode=NSLineBreakByTruncatingMiddle;
+    source.font=[NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    citation.contentView=source;
     [self configure];
     if(browsing)[map present];
     __weak Controller* app=self;
@@ -86,6 +101,31 @@ static NSString* label(const std::wstring& text){
         if(name==mac::wide(screen.localizedName.UTF8String))return screen;
     return NSScreen.screens.firstObject;
 }
+// Only the source strip receives clicks. The rest of the widget stays transparent to input.
+- (void)openCitation:(id)sender {
+    if(!hud::reportUrl(link))return;
+    auto url=[NSURL URLWithString:label(link)];
+    if(url)[NSWorkspace.sharedWorkspace openURL:url];
+}
+- (void)checkPointer:(NSTimer*)sender {
+    NSPoint p=NSEvent.mouseLocation;
+    if(window.visible && widgetFrame && NSPointInRect(p,window.frame)){
+        auto r=window.frame;
+        POINT hit{int((p.x-NSMinX(r))*density),int((NSMaxY(r)-p.y)*density)};
+        for(auto& row:widgetFrame->links)if(PtInRect(&row.bounds,hit)){
+            if(NSEvent.pressedMouseButtons && citation.visible)return;
+            auto b=row.footer();
+            link=row.source.url;
+            source.title=[label(row.source.title) stringByAppendingString:@"  ↗"];
+            source.toolTip=label(link);
+            [citation setFrame:NSMakeRect(NSMinX(r)+b.left/density,NSMaxY(r)-b.bottom/density,
+                (b.right-b.left)/density,(b.bottom-b.top)/density) display:YES];
+            if(!citation.visible)[citation orderFrontRegardless];
+            return;
+        }
+    }
+    [citation orderOut:nil];link.clear();
+}
 - (void)configure {
     ++revision;
     dirty=YES;
@@ -101,6 +141,11 @@ static NSString* label(const std::wstring& text){
     canvas.contentsScale=density;
     window.alphaValue=saver?1:config.brightness/100.;
     [timer invalidate];
+    [hoverTimer invalidate];widgetFrame.reset();[citation orderOut:nil];
+    if(!saver && !browsing && !hidden && !config.fullMap){
+        citation.level=window.level+1;citation.collectionBehavior=window.collectionBehavior;
+        hoverTimer=[NSTimer scheduledTimerWithTimeInterval:.12 target:self selector:@selector(checkPointer:) userInfo:nil repeats:YES];
+    }
     if(hidden && !saver)return;
     // Idle layouts only wake once a second. Faster ticks never trigger new network requests.
     BOOL moving=browsing || saver || config.fullMap || (config.animate && config.theme());
@@ -133,7 +178,7 @@ static NSString* label(const std::wstring& text){
 }
 - (void)applicationWillTerminate:(NSNotification*)note {
     if(saver)[NSCursor unhide];
-    [timer invalidate];
+    [timer invalidate];[hoverTimer invalidate];
     if(monitor)[NSEvent removeMonitor:monitor];
 }
 // A GUI smoke run must exercise the window server, including an actual
@@ -244,6 +289,7 @@ static NSString* label(const std::wstring& text){
                         }
                     }
                 }else if(image && serial==revision && (!hidden||saver)){
+                    widgetFrame=data;
                     NSRect rect=display;
                     if(!full){
                         CGFloat width=frame.w/density,height=frame.h/density;

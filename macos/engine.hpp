@@ -197,9 +197,9 @@ struct Engine {
     }
     void update(const Config& c,const wstring& resolution,Tick now,bool record){
         auto utc=utcSeconds();
+        if(record)sampled=now;
         if(record && !c.browsingMap){
             current=sampler.poll(c.mask,resolution);
-            sampled=now;
         }
         board.update(model,c,reports,now,orbitPath,false,wall?&wall->displayed:nullptr);
         refresh(c,now,utc);
@@ -278,6 +278,7 @@ struct Engine {
             model.layout.grid=grid;
             if(previous.columns==grid.columns && previous.rows==grid.rows)
                 model.layout.grid.stacks=previous.stacks;
+            if(wall && wall->survey.windowed!=bool(camera))sample=true;
             if(!full && !c.fullMap)wall.reset();
             else if(!wall || wall->widget!=(!full && !camera) || wall->survey.windowed!=bool(camera)){
                 wall=std::make_unique<SaverFrame>();

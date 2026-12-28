@@ -21,13 +21,13 @@
 @end
 
 namespace {
-enum Tab { General, Appearance, Readings, Traffic };
+enum Tab { General, Appearance, Readings, Traffic, Saver };
 enum Action {
     FullMap=1, Highlights, HighlightStep, Shuffle, Pace, Animate, Language,
     Units, Utc, Login, City, Tones, Priority, PublicIp, Updates,
     Skin, Tint, ResetColor, Brightness, AlertsOnly, Display, Corner, Margin,
     Columns, Rows, Scale, Mode, All, Gov, Ships, Starlink, Norad, AirMap,
-    SeaMap, SatMap, SpaceX, Radius, HideEmpty, Search,
+    SeaMap, SatMap, SpaceX, Radius, HideEmpty, Search, WidgetMode, TestSaver,
     Reading=100, Lock=Reading+hud::ReadingEnd, Show=Lock+hud::ReadingEnd
 };
 NSString* text(const std::wstring& value){
@@ -113,7 +113,7 @@ bool fileSource(hud::Metric metric){
         auto name=[[NSMutableAttributedString alloc] initWithAttributedString:brand.attributedStringValue];
         [name addAttribute:NSForegroundColorAttributeName value:NSColor.systemOrangeColor range:NSMakeRange(5,5)];
         brand.attributedStringValue=name;
-        tabs=[NSSegmentedControl segmentedControlWithLabels:@[@"",@"",@"",@""]
+        tabs=[NSSegmentedControl segmentedControlWithLabels:@[@"",@"",@"",@"",@""]
                 trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabChanged:)];
         tabs.frame=NSMakeRect(204,5,470,30);
         tabs.segmentStyle=NSSegmentStyleRounded;
@@ -137,7 +137,7 @@ bool fileSource(hud::Metric metric){
 - (void)reload {
     self.window.title=[@"NORAD@home · " stringByAppendingString:[self tr:L"Settings"]];
     int i=0;
-    for(auto title:{L"General",L"Appearance",L"Readings",L"Traffic"})
+    for(auto title:{L"General",L"Widget",L"Readings",L"Traffic",L"Screen Saver"})
         [tabs setLabel:[self tr:title] forSegment:i++];
     [page removeFromSuperview];
     scroll=nil;search=nil;count=nil;step=nil;fullMap=nil;bulk=nil;skinPicker=nil;
@@ -145,7 +145,7 @@ bool fileSource(hud::Metric metric){
     [self.window.contentView addSubview:page];
     switch(tabs.selectedSegment){
         case General:[self general];break;
-        case Appearance:[self appearance];break;
+        case Appearance:case Saver:[self appearance];break;
         case Readings:[self readings];break;
         case Traffic:[self traffic];break;
     }
@@ -181,23 +181,36 @@ bool fileSource(hud::Metric metric){
     [self add:button to:view key:key label:title];
     return button;
 }
-- (void)general {
-    section(page,"map",@"Widget and screen saver",0,0);
-    auto map=card(page,0,26,648,76);
-    fullMap=[self toggle:map y:1 title:L"Full size map" key:FullMap on:c->fullMap];
-    caption(map,@"Use the entire widget and screen saver for one map.",14,43,345).textColor=NSColor.secondaryLabelColor;
+- (void)mapOptions:(NSView*)map style:(hud::DisplayOptions&)style {
+    fullMap=[self toggle:map y:1 title:L"Full size map" key:FullMap on:style.fullMap];
+    caption(map,@"Use the available space for a single map.",14,43,345).textColor=NSColor.secondaryLabelColor;
     caption(map,c->language==hud::Language::English?@"Highlights per reading":[self tr:L"Per reading"],360,43,169).alignment=NSTextAlignmentRight;
     count=[[NSTextField alloc] initWithFrame:NSMakeRect(540,39,52,24)];
     count.alignment=NSTextAlignmentCenter;
     [(NSTextFieldCell*)count.cell setSendsActionOnEndEditing:YES];
     count.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightRegular];
-    count.integerValue=c->mapStopLimit();
+    count.integerValue=style.mapStopLimit();
     count.toolTip=@"Highlights per category (1–64)";
     [self add:count to:map key:Highlights label:count.toolTip];
     step=[[NSStepper alloc] initWithFrame:NSMakeRect(596,37,22,28)];
     step.minValue=1;step.maxValue=hud::mapFeedLimit;step.integerValue=count.integerValue;
     step.valueWraps=NO;
     [self add:step to:map key:HighlightStep label:count.toolTip];
+}
+- (void)rotation:(NSView*)rotation style:(hud::DisplayOptions&)style {
+    auto pace=[self choice:rotation y:1 title:L"Switching pace" key:Pace];
+    for(int seconds:hud::switchIntervals){
+        [pace addItemWithTitle:seconds<60?[NSString stringWithFormat:@"%d s",seconds]:
+                                      [NSString stringWithFormat:@"%d min",seconds/60]];
+        if(seconds==style.switchSeconds)[pace selectItemAtIndex:pace.numberOfItems-1];
+    }
+    [self toggle:rotation y:39 title:L"Automatic shuffle" key:Shuffle on:style.shuffle];
+    [self toggle:rotation y:77 title:L"Animations" key:Animate on:style.animate];
+}
+- (void)general {
+    section(page,"map",[self tr:L"Widget"],0,0);
+    auto map=card(page,0,26,648,76);
+    [self mapOptions:map style:*c];
 
     section(page,"location",[self tr:L"Location"],0,119);
     auto place=card(page,0,145,315,155);
@@ -213,14 +226,7 @@ bool fileSource(hud::Metric metric){
 
     section(page,"arrow.triangle.2.circlepath",[self tr:L"Shuffle sections"],333,119);
     auto rotation=card(page,333,145,315,155);
-    auto pace=[self choice:rotation y:1 title:L"Switching pace" key:Pace];
-    for(int seconds:hud::switchIntervals){
-        [pace addItemWithTitle:seconds<60?[NSString stringWithFormat:@"%d s",seconds]:
-                                      [NSString stringWithFormat:@"%d min",seconds/60]];
-        if(seconds==c->switchSeconds)[pace selectItemAtIndex:pace.numberOfItems-1];
-    }
-    [self toggle:rotation y:39 title:L"Automatic shuffle" key:Shuffle on:c->shuffle];
-    [self toggle:rotation y:77 title:L"Animations" key:Animate on:c->animate];
+    [self rotation:rotation style:*c];
     [self toggle:rotation y:115 title:L"Event priority" key:Priority on:c->priority];
 
     section(page,"gearshape",[self tr:L"System"],0,316);
@@ -233,6 +239,7 @@ bool fileSource(hud::Metric metric){
     section(page,"map",[self tr:L"Map"],333,316);
     auto options=card(page,333,342,315,119);
     [self toggle:options y:2 title:L"Alerts only" key:AlertsOnly on:c->alertsOnly];
+    [self toggle:options y:38 title:L"Widget mode" key:WidgetMode on:!c->windowed];
     [self button:options rect:NSMakeRect(8,72,299,30) title:[self tr:L"Check for updates"] key:Updates];
 }
 
@@ -256,18 +263,20 @@ bool fileSource(hud::Metric metric){
     [self add:slider to:view key:key label:label];
 }
 - (void)appearance {
+    bool saver=tabs.selectedSegment==Saver;
+    hud::DisplayOptions& style=saver?c->screenSaver:*c;
     section(page,"paintpalette",[self tr:L"Appearance"],0,0);
     auto theme=card(page,0,26,315,205);
     skinPicker=[self choice:theme y:3 title:L"Skin" key:Skin];
     for(auto& skin:hud::skins())[skinPicker addItemWithTitle:text(skin.name)];
-    [skinPicker selectItemAtIndex:c->skin];
+    [skinPicker selectItemAtIndex:style.skin];
     caption(theme,[self tr:L"Primary color"],14,55,136);
     NSColorWell* well=[[NSColorWell alloc] initWithFrame:NSMakeRect(152,49,47,28)];
-    well.color=tint(c->color);
+    well.color=tint(style.color);
     [self add:well to:theme key:Tint label:[self tr:L"Primary color"]];
     [self button:theme rect:NSMakeRect(201,48,105,30) title:[self tr:L"Reset"] key:ResetColor];
     divider(theme,87);
-    [self slider:theme y:100 title:L"Brightness" key:Brightness value:c->brightness];
+    [self slider:theme y:100 title:L"Brightness" key:Brightness value:style.brightness];
 
     section(page,"display",[self tr:L"Monitor"],333,0);
     auto screen=card(page,333,26,315,205);
@@ -276,16 +285,28 @@ bool fileSource(hud::Metric metric){
     for(NSScreen* monitor in NSScreen.screens){
         auto item=[displays.menu addItemWithTitle:monitor.localizedName action:nil keyEquivalent:@""];
         item.representedObject=monitor.localizedName;
-        if(mac::wide(monitor.localizedName.UTF8String)==c->monitor)[displays selectItem:item];
+        if(mac::wide(monitor.localizedName.UTF8String)==style.monitor)[displays selectItem:item];
     }
-    auto corners=[self choice:screen y:45 title:L"Anchor corner" key:Corner];
-    for(auto corner:hud::corners)[corners addItemWithTitle:[self tr:corner]];
-    [corners selectItemAtIndex:c->corner];
-    auto scale=[self choice:screen y:86 title:L"HUD size" key:Scale];
+    if(saver){
+        [self button:theme rect:NSMakeRect(9,160,297,30) title:[self tr:L"Start screen saver"] key:TestSaver];
+        [self toggle:screen y:118 title:L"Event priority" key:Priority on:c->priority];
+        auto rotation=card(page,333,247,315,121);
+        [self rotation:rotation style:style];
+        [self mapOptions:card(page,0,383,648,76) style:style];
+        auto hint=[NSTextField wrappingLabelWithString:@"The screen saver uses your readings and location. Choose its own skin, display, scale and timing. Move the pointer or press a key to return."];
+        hint.frame=NSMakeRect(10,259,292,100);hint.textColor=NSColor.secondaryLabelColor;
+        [page addSubview:hint];
+    }else{
+        auto corners=[self choice:screen y:45 title:L"Anchor corner" key:Corner];
+        for(auto corner:hud::corners)[corners addItemWithTitle:[self tr:corner]];
+        [corners selectItemAtIndex:c->corner];
+    }
+    auto scale=[self choice:screen y:(saver?52:86) title:L"UI scale" key:Scale];
     for(auto size:hud::scales){
         [scale addItemWithTitle:[NSString stringWithFormat:@"%d%%  ·  %d px",size,320*size/100]];
-        if(size==c->scale)[scale selectItemAtIndex:scale.numberOfItems-1];
+        if(size==style.scale)[scale selectItemAtIndex:scale.numberOfItems-1];
     }
+    if(saver)return;
     [self slider:screen y:139 title:L"Edge margin" key:Margin value:c->margin];
 
     section(page,"square.grid.2x2",@"Widget grid",0,250);
@@ -321,14 +342,15 @@ bool fileSource(hud::Metric metric){
     }
     [self toggle:launches y:45 title:L"SpaceX only" key:SpaceX on:c->spaceXOnly];
     [self toggle:launches y:83 title:L"Hide when empty" key:HideEmpty on:c->hideEmptyLaunches];
-    section(page,"location",[self tr:L"Current location"],0,318);
-    auto location=card(page,0,344,648,105);
-    caption(location,text(c->place.name),14,14,343,true);
-    [self button:location rect:NSMakeRect(385,7,252,32) title:[self tr:L"Change location"] key:City];
-    auto note=[NSTextField wrappingLabelWithString:[self tr:L"Weather, launches, aircraft, satellites and vessels share this location."]];
-    note.frame=NSMakeRect(14,50,615,44);
-    note.textColor=NSColor.secondaryLabelColor;
-    [location addSubview:note];
+    section(page,"antenna.radiowaves.left.and.right",[self tr:L"Repeater filters"],0,318);
+    auto filters=card(page,0,344,648,105);
+    const wchar_t* labels[]={L"FM",L"DMR",L"D-STAR",L"Fusion",L"2 m",L"70 cm",L"Other"};
+    for(int i=0;i<7;++i){
+        auto cell=[[HUDPage alloc] initWithFrame:NSMakeRect((i%4)*162,9+44*(i/4),162,42)];
+        [filters addSubview:cell];
+        unsigned bits=i<4?c->radioModes:c->radioBands;
+        [self toggle:cell y:0 title:labels[i] key:70+i on:bits&(1u<<(i%4))];
+    }
 }
 - (void)readings {
     auto mode=[self choice:card(page,0,0,315,41) y:1 title:L"Operating mode" key:Mode];
@@ -388,7 +410,7 @@ bool fileSource(hud::Metric metric){
                                       accessibilityDescription:nil] target:nil action:nil];
             pin.frame=NSMakeRect(x+w/2-93,row+4,26,25);
             pin.bordered=NO;
-            pin.enabled=on;
+            pin.enabled=on && !hud::mapOnly(metric);
             pin.contentTintColor=c->locks[i]?NSColor.systemOrangeColor:NSColor.secondaryLabelColor;
             pin.toolTip=[(c->locks[i]?@"Unlock ":@"Lock ") stringByAppendingString:name];
             [self add:pin to:block key:Lock+i label:pin.toolTip];
@@ -417,18 +439,25 @@ bool fileSource(hud::Metric metric){
 - (void)change:(NSControl*)sender {
     NSInteger key=sender.tag;
     if(key==Search){[self refreshReadings:NO];return;}
+    if(key>=70 && key<77){
+        auto& bits=key<74?c->radioModes:c->radioBands;
+        unsigned bit=1u<<((key-70)%4);
+        if(bits!=bit){bits^=bit;[owner save];}
+        else [(NSSwitch*)sender setState:NSControlStateValueOn];
+        return;
+    }
     if(key>=Reading){
         // Clicking the name enables a reading, then pins or unpins it.
         // Turning a reading off always requires its own switch.
         bool title=key>=Show;
         auto metric=hud::Metric(key-(title?Show:key>=Lock?Lock:Reading));
-        bool lock=title?c->readingOn(metric):key>=Lock;
+        bool lock=!hud::mapOnly(metric) && (title?c->readingOn(metric):key>=Lock);
         if(lock){
             auto grid=[owner widgetGrid];
             if(!c->toggleLock(metric,grid.capacity(),grid.columns*grid.lanes())){
                 NSAlert* alert=[NSAlert new];
                 alert.messageText=@"No free slots for this reading";
-                alert.informativeText=@"Unlock another reading or increase the widget grid in Appearance.";
+                alert.informativeText=@"Unlock another reading or increase the widget grid in Widget.";
                 [alert beginSheetModalForWindow:self.window completionHandler:nil];
                 return;
             }
@@ -444,20 +473,23 @@ bool fileSource(hud::Metric metric){
     if(popup && index<0)return;
     bool on=[sender isKindOfClass:NSSwitch.class] && [(NSSwitch*)sender state]==NSControlStateValueOn;
     bool rebuild=false;
+    hud::DisplayOptions& style=tabs.selectedSegment==Saver?c->screenSaver:*c;
     switch(key){
-        case FullMap:c->fullMap=on;break;
+        case WidgetMode:if(on)[owner showWidget];else [owner showMap:nil];return;
+        case TestSaver:[owner screenSaver:nil];return;
+        case FullMap:style.fullMap=on;break;
         case Highlights:case HighlightStep:{
             int value=sender.intValue;
             if(value<1 || value>int(hud::mapFeedLimit)){
-                NSBeep();count.integerValue=c->mapStopLimit();return;
+                NSBeep();count.integerValue=style.mapStopLimit();return;
             }
             count.integerValue=step.integerValue=value;
-            c->mapHighlights=value;
+            style.mapHighlights=value;
             break;
         }
-        case Shuffle:c->shuffle=on;break;
-        case Animate:c->animate=on;break;
-        case Pace:c->switchSeconds=hud::switchIntervals[index];break;
+        case Shuffle:style.shuffle=on;break;
+        case Animate:style.animate=on;break;
+        case Pace:style.switchSeconds=hud::switchIntervals[index];break;
         case Language:c->language=hud::Language(index);rebuild=true;break;
         case Units:c->fahrenheit=index==1;break;
         case Utc:c->useUtc=on;break;
@@ -474,18 +506,18 @@ bool fileSource(hud::Metric metric){
             else if(service.status==SMAppServiceStatusRequiresApproval)[SMAppService openSystemSettingsLoginItems];
             [self reload];return;
         }
-        case Skin:c->skin=index;[[NSColorPanel sharedColorPanel] orderOut:nil];[[fallthrough]];
-        case ResetColor:c->color=c->skinPrimary();rebuild=true;break;
+        case Skin:style.skin=index;[[NSColorPanel sharedColorPanel] orderOut:nil];[[fallthrough]];
+        case ResetColor:style.color=style.skinPrimary();rebuild=true;break;
         case Tint:{
             auto rgb=[[(NSColorWell*)sender color] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
             if(!rgb)return;
-            c->color=RGB(lround(rgb.redComponent*255),lround(rgb.greenComponent*255),lround(rgb.blueComponent*255));
+            style.color=RGB(lround(rgb.redComponent*255),lround(rgb.greenComponent*255),lround(rgb.blueComponent*255));
             break;
         }
         case AlertsOnly:c->alertsOnly=on;break;
-        case Display:c->monitor=index?mac::wide(popup.selectedItem.title.UTF8String):L"";break;
+        case Display:style.monitor=index?mac::wide(popup.selectedItem.title.UTF8String):L"";break;
         case Corner:c->corner=int(index);break;
-        case Scale:c->scale=hud::scales[index];break;
+        case Scale:style.scale=hud::scales[index];break;
         case Margin:case Columns:case Rows:case Brightness:{
             int value=int(lround(sender.doubleValue));
             auto field=(NSTextField*)[sender.superview viewWithTag:1000+key];
@@ -493,7 +525,7 @@ bool fileSource(hud::Metric metric){
             if(key==Columns)c->columns=value;
             if(key==Rows)c->rows=value;
             if(key==Margin)c->margin=value;
-            if(key==Brightness)c->brightness=value;
+            if(key==Brightness)style.brightness=value;
             break;
         }
         case Mode:c->selectMode(hud::Mode(index));[self refreshReadings:NO];break;
@@ -530,6 +562,12 @@ bool fileSource(hud::Metric metric){
     [self tabChanged:tabs];
     assert(skinPicker.numberOfItems>=7);
     [self capture:@"appearance.png"];
+    tabs.selectedSegment=Saver;
+    [self tabChanged:tabs];
+    [self exerciseMapSwitch:YES];
+    assert(!c->fullMap && c->screenSaver.fullMap);
+    [self capture:@"screen-saver.png"];
+    [self exerciseMapSwitch:NO];
     tabs.selectedSegment=Traffic;
     [self tabChanged:tabs];
     [self capture:@"traffic.png"];
@@ -566,8 +604,9 @@ bool fileSource(hud::Metric metric){
 - (void)exerciseMapSwitch:(BOOL)on {
     fullMap.state=on?NSControlStateValueOn:NSControlStateValueOff;
     [fullMap sendAction:fullMap.action to:fullMap.target];
-    assert(c->fullMap==bool(on));
+    bool saver=tabs.selectedSegment==Saver;
+    assert((saver?c->screenSaver.fullMap:c->fullMap)==bool(on));
     hud::Config loaded;
-    assert(hud::loadConfig(hud::settingsPath(false),loaded) && loaded.fullMap==bool(on));
+    assert(hud::loadConfig(hud::settingsPath(false),loaded) && (saver?loaded.screenSaver.fullMap:loaded.fullMap)==bool(on));
 }
 @end

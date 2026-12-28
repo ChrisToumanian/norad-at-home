@@ -74,6 +74,13 @@ constexpr CGFloat rail=216,bar=48;
 @end
 @implementation FlippedView
 - (BOOL)isFlipped{return YES;}
+- (void)drawRect:(NSRect)dirty {
+    if(self==self.window.contentView){
+        [self.window.backgroundColor setFill];NSRectFill(dirty);
+        [[NSColor colorWithWhite:.13 alpha:1] setFill];NSRectFill(NSMakeRect(0,0,rail,self.bounds.size.height));
+        [[NSColor colorWithWhite:.23 alpha:1] setFill];NSRectFill(NSMakeRect(rail,0,1,self.bounds.size.height));
+    }
+}
 @end
 @interface MapCanvas : FlippedView
 @property(weak) MapController* delegate;
@@ -604,6 +611,16 @@ constexpr CGFloat rail=216,bar=48;
     assert([data writeToFile:(stage==1?@"build/previews/window-map.png":@"build/previews/window-readings.png") atomically:YES]);
     if(stage==1){
         assert(!self.readings && frame->picks.plot.right>0);
+        hud::search::Atlas local;
+        hud::search::addPlaces(local,origin);
+        rows=hud::search::localPlaces(local,origin,L"London");
+        assert(!rows.empty());
+        auto first=[NSButton new];first.tag=0;[self choose:first];
+        auto view=[self selection];
+        assert(view.mapPanned && view.place.name!=origin.name && prefs->place.name==origin.name);
+        [self recenter:nil];
+        assert(![self selection].mapPanned);
+        fprintf(stderr,"Passed local map search, selection and home.\n");
         pages.selectedSegment=1;[self switchPage:nil];
     }else{
         assert(self.readings);

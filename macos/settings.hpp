@@ -8,6 +8,9 @@
 - (void)save;
 - (void)location;
 - (void)checkUpdates;
+- (void)screenSaver:(id)sender;
+- (void)showMap:(id)sender;
+- (void)showWidget;
 - (void)revealReading:(hud::Metric)metric;
 - (hud::Grid)widgetGrid;
 @end
