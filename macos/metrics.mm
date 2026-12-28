@@ -1,5 +1,10 @@
 #include "instruments.hpp"
 #import <Cocoa/Cocoa.h>
+#include <picojson.h>
+#include <fstream>
+#include <sstream>
+#include <mutex>
+#include <IOKit/IOKitLib.h>
 #include <CoreAudio/CoreAudio.h>
 #include <IOKit/ps/IOPowerSources.h>
 #include <mach/mach.h>
@@ -12,8 +17,69 @@
 #include <arpa/inet.h>
 
 namespace hud {
+Song nowPlaying();
+void readSpectrum(Instrument&,bool);
 #include "readings.inc"
 namespace {
+string localRequest(int port,const wchar_t* path){return mac::loopback(port,path);}
+#include "local-inference.inc"
+#include "ping-history.inc"
+
+// Some drivers publish no performance data. Never turn a missing property into a zero.
+template<class Visit> void devices(const char* name,NSString* property,Visit visit){
+    io_iterator_t entries=IO_OBJECT_NULL;
+    if(IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching(name),&entries)!=KERN_SUCCESS)return;
+    while(auto device=IOIteratorNext(entries)){
+        id value=CFBridgingRelease(IORegistryEntryCreateCFProperty(device,(__bridge CFStringRef)property,kCFAllocatorDefault,0));
+        if([value isKindOfClass:NSDictionary.class])visit((NSDictionary*)value);
+        IOObjectRelease(device);
+    }
+    IOObjectRelease(entries);
+}
+void gpu(Reading& reading){
+    double usage=-1;
+    devices("IOAccelerator",@"PerformanceStatistics",[&](NSDictionary* values){
+        NSNumber* percent=values[@"Device Utilization %"]?:values[@"GPU Activity(%)"];
+        if([percent isKindOfClass:NSNumber.class] && percent.doubleValue>=0 && percent.doubleValue<=100)
+            usage=std::max(usage,percent.doubleValue);
+    });
+    if(usage>=0)percent(reading,usage,L"GPU LOAD",L"GPU",L"DEVICE",L"IOKIT");
+}
+// External sensors may export fresh measurements without a privileged helper.
+void cooling(Cooling& values,unsigned mask,Tick utc){
+    auto file=mac::path(telemetryPath()+L"cooling.csv");
+    struct stat info{};
+    if(lstat(file.c_str(),&info) || !S_ISREG(info.st_mode) || info.st_size>65536)return;
+    std::ifstream input(file);
+    string line;
+    for(int i=0;i<65 && std::getline(input,line);++i){
+        auto row=columns(line);
+        if(row.size()!=4 || row[1].empty())continue;
+        auto stamp=parseLaunchTime(fromBytes(row[0]));
+        if(!stamp || stamp>utc+60 || stamp+300<utc)continue;
+        char* end=nullptr;
+        double n=strtod(row[2].c_str(),&end);
+        if(end==row[2].c_str() || *end || !std::isfinite(n))continue;
+        auto name=fromBytes(row[1]).substr(0,25);
+        if(row[3]=="C" && n>=-20 && n<=150)values.temps.push_back({name,int(lround(n)),Sensor::Celsius});
+        if(row[3]=="RPM" && n>=0 && n<=50000)values.fans.push_back({name,int(lround(n)),Sensor::RPM});
+    }
+    values.filter(mask);
+}
+double latency(){
+    if(mac::offline())return -1;
+    // Only the same literal destination as the Windows ICMP reading is probed.
+    FILE* pipe=popen("/sbin/ping -n -c 1 -W 750 -t 2 1.1.1.1 2>/dev/null","r");
+    if(!pipe)return -1;
+    char line[512];double value=-1;
+    while(fgets(line,sizeof(line),pipe)){
+        auto match=strstr(line,"time=");
+        double ms=0;
+        if(match && sscanf(match,"time=%lf",&ms)==1 && ms>=0 && ms<=750)value=ms;
+    }
+    pclose(pipe);
+    return value;
+}
 constexpr double GiB=1073741824.;
 wstring systemString(const char* key){
     char buffer[256]{};
@@ -112,7 +178,7 @@ struct Sampler::Impl {
 };
 Sampler::Sampler():impl(new Impl){}
 Sampler::~Sampler()=default;
-Sample Sampler::poll(unsigned mask,const wstring& resolution,bool,bool){
+Sample Sampler::poll(unsigned mask,const wstring& resolution,bool,bool playing){
     auto& previous=*impl;
     auto now=GetTickCount64();
     Sample sample;
@@ -169,6 +235,9 @@ Sample Sampler::poll(unsigned mask,const wstring& resolution,bool,bool){
         previous.link=current;
         previous.sampled=now;
     }
+    if(playing)sample.song=nowPlaying();
+    if(mask&bit(Gpu))gpu(sample[Gpu]);
+    if(mask&(bit(Temperatures)|bit(Fans)))cooling(sample.cooling,mask,utcSeconds());
     if(mask&bit(Battery))battery(sample[Battery]);
     if(mask&bit(Audio))audio(sample[Audio]);
     if(mask&bit(Processes)){
@@ -192,6 +261,26 @@ Sample Sampler::poll(unsigned mask,const wstring& resolution,bool,bool){
 struct LocalReader::Impl {
     std::array<Tick,EndMetric> due{};
     EnergyMeter energy;
+    vector<double> pingHistory,reads,writes;
+    Tick diskAt=0,readCount=0,writeCount=0;
+    void disk(Instrument& v){
+        Tick now=GetTickCount64(),rd=0,wr=0;
+        devices("IOBlockStorageDriver",@"Statistics",[&](NSDictionary* stats){
+            rd+=[stats[@"Bytes (Read)"] unsignedLongLongValue];
+            wr+=[stats[@"Bytes (Write)"] unsignedLongLongValue];
+        });
+        if(!rd && !wr)return;
+        if(diskAt && now>diskAt && now-diskAt<10000 && rd>=readCount && wr>=writeCount){
+            double factor=1000./((now-diskAt)*1048576.);
+            double r=(rd-readCount)*factor,w=(wr-writeCount)*factor;
+            reads.push_back(r);writes.push_back(w);
+            if(reads.size()>32){reads.erase(reads.begin());writes.erase(writes.begin());}
+            v.kind=Instrument::Chart;v.headline=format(L"%.1f",r+w);v.unit=L"MiB/s";
+            v.trace=reads;v.second=writes;v.caption=L"READ / WRITE";v.legend=L"I/O";
+            v.add(L"READ",format(L"%.2f",r),L"MiB/s");v.add(L"WRITE",format(L"%.2f",w),L"MiB/s");
+        }
+        diskAt=now;readCount=rd;writeCount=wr;
+    }
     Tick lastProcesses=0;
     struct Usage {uint64_t start,cpu;};
     std::map<int,Usage> previous;
@@ -244,19 +333,23 @@ struct LocalReader::Impl {
 };
 LocalReader::LocalReader():impl(new Impl){}
 LocalReader::~LocalReader()=default;
-Series LocalReader::read(const Config& c,Tick utc,Metric,const ReadingSet* demand){
+Series LocalReader::read(const Config& c,Tick utc,Metric selected,const ReadingSet* demand){
     @autoreleasepool {
         Series out;
         auto due=[&](Metric id){
             if(!c.on(id) || utc<impl->due[id])return false;
-            if(demand && (id==Ups || id==LocalAI) && !(*demand)[id])return false;
+            if(demand && (id==Ups || id==Latency || id==LocalAI) && !(*demand)[id])return false;
             impl->due[id]=utc+channel(id).seconds;
             return true;
         };
+        if(due(Spectrum))readSpectrum(out[Spectrum],selected==Spectrum);
+        if(due(DiskIO))impl->disk(out[DiskIO]);
+        if(due(Latency))recordPing(out[Latency],impl->pingHistory,latency());
         if(due(TopApps))impl->topProcesses(out[TopApps]);
         for(auto [feed,file]:{std::pair{Health,L"health.csv"},{LocalAI,L"ai.csv"},{Ups,L"ups.csv"}}){
             if(!due(feed))continue;
-            if(feed==Ups)readUps(out[Ups]);
+            if(feed==Ups && !mac::offline())readUps(out[Ups]);
+            if(feed==LocalAI)inference(out[LocalAI],utc);
             auto local=parseTelemetry(telemetryPath()+file,feed,c,utc);
             if(local.count(feed))out[feed]=std::move(local[feed]);
         }

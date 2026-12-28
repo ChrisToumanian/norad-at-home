@@ -87,6 +87,8 @@ std::wstring language(const std::wstring&);
 std::wstring decompose(const std::wstring&);
 std::vector<uint32_t> radarImage(const std::string&);
 void play(const void*,size_t);
+bool offline();
+std::string loopback(int port,const wchar_t* path);
 }
 inline FILE* _wfopen(const wchar_t* file,const wchar_t* mode){
     return fopen(mac::path(file).c_str(),mac::utf8(mode).c_str());

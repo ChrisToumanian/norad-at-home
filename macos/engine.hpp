@@ -7,14 +7,11 @@
 // The serial renderer owns all mutable data. Only a finished image crosses
 // to the AppKit thread, so a slow feed cannot block the menu or input.
 namespace hud {
-// Unavailable host sensors never occupy a slot or create an empty poll.
-inline bool macSupported(Metric id){
-    switch(id){
-        case Gpu:case Temperatures:case Fans:case MusicBar:case DiskIO:
-        case Latency:case Spectrum:return false;
-        default:return true;
-    }
-}
+bool supportsSpectrum();
+bool confirmSpectrum();
+void observePlayers();
+void testSpectrum();
+inline bool macSupported(Metric id){return id!=Spectrum || supportsSpectrum();}
 template<class T> bool ready(std::future<T>& task){
     return task.valid() && task.wait_for(std::chrono::seconds(0))==std::future_status::ready;
 }
@@ -199,7 +196,7 @@ struct Engine {
         auto utc=utcSeconds();
         if(record)sampled=now;
         if(record && !c.browsingMap){
-            current=sampler.poll(c.mask,resolution);
+            current=sampler.poll(c.mask,resolution,false,c.nowPlaying);
         }
         board.update(model,c,reports,now,orbitPath,false,wall?&wall->displayed:nullptr);
         refresh(c,now,utc);
@@ -218,6 +215,8 @@ struct Engine {
     }
     void updatePanels(const Config& c,Tick now,Tick utc,bool record){
         auto input=current;
+        if(!c.nowPlaying)input.song={};
+        input.cooling.filter(c.mask);
         if(c.wantsWeather()){
             applyWeather(input,weather.data,c,utc);
             input.weatherUnavailable=weather.failed()&&!forecastTask.valid();
@@ -235,7 +234,12 @@ struct Engine {
         model.update(c,std::move(input),now,record);
         bool single=model.layout.grid.capacity()==1 && !model.customBars(c);
         model.strip=launches.display(c,now,utc,single && model.layout.graph!=Count,model.layout.held,
-                                     false,false,single && model.sample.adapter.available(),single && c.timeEnabled());
+                                     single && model.sample.song.available(),single && model.sample.cooling.available(),
+                                     single && model.sample.adapter.available(),single && c.timeEnabled());
+        model.showCooling=single && launches.band==LaunchTracker::Band::Cooling;
+        bool music=single?launches.band==LaunchTracker::Band::Music:model.sample.song.available();
+        if(music && !model.showSong)model.songSince=now;
+        model.showSong=music;
         model.showTime=single && launches.band==LaunchTracker::Band::Time;
         model.showNetwork=single && launches.band==LaunchTracker::Band::Network;
         if(!single)model.arrange(c,now);

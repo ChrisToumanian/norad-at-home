@@ -221,8 +221,7 @@ struct ProcessesReader {
     }
 };
 
-constexpr unsigned samples=2048;
-using Complex=std::complex<double>;
+#include "spectrum.inc"
 void spectrum(Instrument& v){
     Ref<IMMDeviceEnumerator> devices;Ref<IMMDevice> endpoint;Ref<IAudioClient> audio;Ref<IAudioCaptureClient> loop;
     struct Format {WAVEFORMATEX* p=nullptr;~Format(){CoTaskMemFree(p);}} format;
@@ -256,33 +255,7 @@ void spectrum(Instrument& v){
         loop->ReleaseBuffer(frames);
     }
     audio->Stop();
-    for(unsigned i=1,j=0;i<samples;++i){
-        unsigned bit=samples>>1;
-        for(;j&bit;bit>>=1)j^=bit;
-        j^=bit;if(i<j)std::swap(fft[i],fft[j]);
-    }
-    for(unsigned len=2;len<=samples;len*=2){
-        Complex step=std::polar(1.,-360*deg/len);
-        for(unsigned i=0;i<samples;i+=len){
-            Complex w=1.;
-            for(unsigned j=0;j<len/2;j++){
-                auto a=fft[i+j],b=w*fft[i+j+len/2];
-                fft[i+j]=a+b;fft[i+j+len/2]=a-b;w*=step;
-            }
-        }
-    }
-    v.kind=Instrument::Equalizer;v.trace.assign(28,0);v.caption=L"LOOPBACK";v.legend=L"FFT 2048";
-    double peak=0,hz=0;
-    for(unsigned j=1;j<samples/2;j++){
-        double freq=double(j)*f->nSamplesPerSec/samples,amp=abs(fft[j])*4/samples;
-        if(freq<30 || freq>16000 || !(amp>1e-6))continue;
-        auto k=std::clamp(int(log(freq/30)/log(16000./30)*28),0,27);
-        v.trace[k]=std::max(v.trace[k],std::clamp(1.+20*log10(amp)/75,0.,1.));
-        if(amp>peak){peak=amp;hz=freq;}
-    }
-    if(peak>1e-5){
-        v.headline=hud::format(L"%.0f",hz);v.unit=L"Hz";v.add(L"PEAK",hud::format(L"%.1f",20*log10(peak)),L"dBFS");
-    }else v.headline=L"IDLE";
+    analyzeSpectrum(v,fft,f->nSamplesPerSec);
 }
 string localRequest(int port,const wchar_t* path){
     // Local inference APIs are loopback-only. No proxy, redirects or authentication.
@@ -309,34 +282,8 @@ string localRequest(int port,const wchar_t* path){
     }
     return {};
 }
-void inference(Instrument& v,Tick utc){
-    using J=picojson::value;
-    auto get=[](const J& a,const char* key)->const J&{static const J empty;return a.is<picojson::object>()?a.get(key):empty;};
-    J ollama,comfy;
-    if(picojson::parse(ollama,localRequest(11434,L"/api/ps")).empty()){
-        auto& models=get(ollama,"models");
-        if(models.is<picojson::array>() && !models.get<picojson::array>().empty()){
-            auto& model=models.get<picojson::array>().front();
-            auto& name=get(model,"name");auto& bytes=get(model,"size_vram");
-            if(name.is<string>()){v.headline=fromBytes(name.get<string>());v.caption=L"OLLAMA";}
-            if(bytes.is<double>())v.add(L"VRAM",format(L"%.1f",bytes.get<double>()/1073741824.),L"GiB");
-        }
-    }
-    if(picojson::parse(comfy,localRequest(8188,L"/prompt")).empty()){
-        auto& n=get(get(comfy,"exec_info"),"queue_remaining");
-        if(n.is<double>()){
-            if(v.headline.empty()){v.headline=L"ComfyUI";v.caption=L"QUEUE";}
-            v.add(L"COMFYUI",format(L"%.0f",n.get<double>()));
-            if(n.get<double>()>0){v.event=L"COMFYUI";v.alertUntil=utc+15;}
-        }
-    }
-    std::istringstream metrics(localRequest(8080,L"/metrics"));
-    string line;
-    while(std::getline(metrics,line))if(line.rfind("llamacpp:predicted_tokens_seconds ",0)==0){
-        double rate=0;if(sscanf(line.c_str(),"llamacpp:predicted_tokens_seconds %lf",&rate)!=1||!(rate>0))continue;
-        v.add(L"LLAMA.CPP",format(L"%.1f",rate),L"t/s");if(v.headline.empty())v.headline=L"llama.cpp";
-    }
-}
+#include "local-inference.inc"
+#include "ping-history.inc"
 struct Link {
     int online=-1;
     Tick since=0,lastGap=0;
@@ -363,17 +310,7 @@ struct Link {
         IcmpCloseHandle(h);
         auto reply=reinterpret_cast<ICMP_ECHO_REPLY*>(buffer);
         double ms=n && reply->Status==IP_SUCCESS?double(reply->RoundTripTime):-1.;
-        history.push_back(ms);if(history.size()>30)history.erase(history.begin());
-        int lost=0,diffs=0;double jitter=0,prev=-1;
-        for(auto x:history){
-            if(x<0){lost++;continue;}
-            if(prev>=0){jitter+=std::abs(x-prev);diffs++;}
-            prev=x;v.trace.push_back(x);
-        }
-        v.kind=Instrument::Chart;v.headline=ms<0?L"TIMEOUT":format(L"%.0f",ms);v.unit=ms<0?L"":L"ms";
-        v.caption=L"1.1.1.1";v.legend=L"ICMP";
-        if(diffs)v.add(L"JITTER",format(L"%.1f",jitter/diffs),L"ms");
-        v.add(L"LOSS",format(L"%.1f",100.*lost/history.size()),L"%");v.add(L"PROBES",std::to_wstring(history.size()));
+        recordPing(v,history,ms);
     }
 };
 } // namespace

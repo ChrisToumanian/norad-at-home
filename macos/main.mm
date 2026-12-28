@@ -55,6 +55,9 @@ static NSString* label(const std::wstring& text){
             if(testStage)abort();
         });
     }else hud::loadConfig(hud::settingsPath(false),config);
+    hud::observePlayers();
+    if(!hud::supportsSpectrum() || ![NSUserDefaults.standardUserDefaults boolForKey:@"UseOutputSpectrum"] || mac::offline())
+        config.setReading(hud::Spectrum,false);
     status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     status.button.title=@"N@";
     status.button.toolTip=@"NORAD@home";
@@ -314,6 +317,11 @@ static NSString* label(const std::wstring& text){
     });
 }
 - (void)save {
+    // A preset or category action must never start audio capture on its own.
+    if(![NSUserDefaults.standardUserDefaults boolForKey:@"UseOutputSpectrum"] || mac::offline())
+        config.setReading(hud::Spectrum,false);
+    if(!config.on(hud::Spectrum) && !mac::offline())
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"UseOutputSpectrum"];
     [map refresh];
     if(!hud::saveConfig(hud::settingsPath(false),config)){
         NSAlert* alert=[NSAlert new];alert.messageText=@"Couldn’t save NORAD@home settings.";

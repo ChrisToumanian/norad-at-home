@@ -34,13 +34,13 @@ std::string path(std::wstring_view name){
     return p;
 }
 // The GUI test exercises a cold start without touching real feeds or preferences.
-static bool smokeTest(){
+bool offline(){
     static bool testing=[NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] ||
                         [NSProcessInfo.processInfo.arguments containsObject:@"--test"];
     return testing;
 }
 static NSString* support(){
-    if(smokeTest()){
+    if(offline()){
         static NSString* scratch=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         [NSFileManager.defaultManager createDirectoryAtPath:scratch withIntermediateDirectories:YES attributes:nil error:nil];
         return scratch;
@@ -107,8 +107,29 @@ struct Response {
         return n;
     }
 };
+std::string loopback(int port,const wchar_t* path){
+    if(offline())return {};
+    auto handle=curl_easy_init();
+    if(!handle)return {};
+    auto url="http://127.0.0.1:"+std::to_string(port)+utf8(path);
+    Response result{131072,{}};
+    curl_easy_setopt(handle,CURLOPT_URL,url.c_str());
+    curl_easy_setopt(handle,CURLOPT_PROXY,"");
+    curl_easy_setopt(handle,CURLOPT_FOLLOWLOCATION,0L);
+    curl_easy_setopt(handle,CURLOPT_NOSIGNAL,1L);
+    curl_easy_setopt(handle,CURLOPT_TIMEOUT_MS,500L);
+    curl_easy_setopt(handle,CURLOPT_WRITEFUNCTION,Response::append);
+    curl_easy_setopt(handle,CURLOPT_WRITEDATA,&result);
+    auto status=curl_easy_perform(handle);
+    long code=0;
+    curl_easy_getinfo(handle,CURLINFO_RESPONSE_CODE,&code);
+    curl_easy_cleanup(handle);
+    if(status!=CURLE_OK || code!=200)return {};
+    hud::recordReceipt(L"local",path,result.body.size());
+    return std::move(result.body);
+}
 std::string download(const wchar_t* host,const std::wstring& suffix,size_t limit,bool schedule,unsigned* retry,bool quick){
-    if(smokeTest())return {};
+    if(offline())return {};
     // Keep the same provider allowlist, timeout bounds and no-redirect rule.
     auto url="https://"+utf8(host)+utf8(suffix);
     Response response{limit,{}};

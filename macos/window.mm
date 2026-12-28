@@ -302,6 +302,9 @@ constexpr CGFloat rail=216,bar=48;
     else if(key==water)prefs->waterways=!prefs->waterways;
     else{
         auto metric=hud::Metric(key);
+        if(metric==hud::Spectrum && !prefs->on(metric) && !hud::confirmSpectrum()){
+            [self refresh];return;
+        }
         if([sender isKindOfClass:NSSwitch.class])prefs->setReading(metric,!prefs->readingOn(metric));
         else {
             prefs->setReading(metric,true);

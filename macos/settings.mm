@@ -4,6 +4,17 @@
 #import <ServiceManagement/ServiceManagement.h>
 #include <cassert>
 
+bool hud::confirmSpectrum(){
+    if(!supportsSpectrum() || mac::offline())return false;
+    NSAlert* dialog=[NSAlert new];
+    dialog.messageText=@"Enable the audio spectrum?";
+    dialog.informativeText=@"When the reading is visible, NORAD@home samples system output to draw frequency bars. Samples stay in memory and are discarded. macOS may ask for audio access.";
+    [dialog addButtonWithTitle:@"Enable"];[dialog addButtonWithTitle:@"Cancel"];
+    if([dialog runModal]!=NSAlertFirstButtonReturn)return false;
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"UseOutputSpectrum"];
+    return true;
+}
+
 // Lay out controls from the top down. A flipped document also starts the
 // Readings scroll view at the first category, regardless of content height.
 @interface HUDPage : NSView
@@ -73,7 +84,7 @@ void section(NSView* parent,const char* symbol,NSString* title,int x,int y){
 bool fileSource(hud::Metric metric){
     switch(metric){
         case hud::GpuWatts:case hud::CpuWatts:case hud::Vram:case hud::Health:
-        case hud::LocalAI:case hud::PcPower:case hud::EnergyUse:return true;
+        case hud::Temperatures:case hud::Fans:case hud::PcPower:case hud::EnergyUse:return true;
         default:return false;
     }
 }
@@ -349,7 +360,7 @@ bool fileSource(hud::Metric metric){
         auto cell=[[HUDPage alloc] initWithFrame:NSMakeRect((i%4)*162,9+44*(i/4),162,42)];
         [filters addSubview:cell];
         unsigned bits=i<4?c->radioModes:c->radioBands;
-        [self toggle:cell y:0 title:labels[i] key:70+i on:bits&(1u<<(i%4))];
+        [self toggle:cell y:0 title:labels[i] key:70+i on:bool(bits&(1u<<(i%4)))];
     }
 }
 - (void)readings {
@@ -387,7 +398,7 @@ bool fileSource(hud::Metric metric){
             if(metric>hud::EndMetric?group!=barGroup:!hud::inMode(hud::Mode(group),metric))continue;
             bool supported=hud::macSupported(metric);
             bool on=supported && c->readingOn(metric);
-            if(supported && !on)all=false;
+            if(supported && metric!=hud::Spectrum && !on)all=false;
             NSString* name=[self tr:hud::readingName(metric)];
             auto alias=metric==hud::Aircraft?[self tr:L"Aircraft"]:metric==hud::Satellites?[self tr:L"Satellites"]:@"";
             if(query.length && ![name localizedCaseInsensitiveContainsString:query] &&
@@ -451,6 +462,9 @@ bool fileSource(hud::Metric metric){
         // Turning a reading off always requires its own switch.
         bool title=key>=Show;
         auto metric=hud::Metric(key-(title?Show:key>=Lock?Lock:Reading));
+        if(metric==hud::Spectrum && !c->on(metric) && !hud::confirmSpectrum()){
+            [self refreshReadings:YES];return;
+        }
         bool lock=!hud::mapOnly(metric) && (title?c->readingOn(metric):key>=Lock);
         if(lock){
             auto grid=[owner widgetGrid];

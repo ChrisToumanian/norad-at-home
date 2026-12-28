@@ -36,6 +36,7 @@ int previews(){
     // No provider calls or personal settings in test renders. Reuse a short
     // flight fixture so the map is reproducible even on an offline laptop.
     Config c;
+    testSpectrum();
     assert(c.windowed && c.screenSaver.skin==Skin::Quasar && c.skin==Skin::Default);
     for(int id=2;id<=23;++id)assert(!mac::resource(id).empty());
     assert(search::fold(L"São Paulo")==L"SAOPAULO");

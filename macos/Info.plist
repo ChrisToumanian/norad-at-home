@@ -11,6 +11,7 @@
   <key>CFBundleIconFile</key><string>NORAD.icns</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSAudioCaptureUsageDescription</key><string>Display the frequency spectrum of system audio. Samples stay in memory and are discarded after each measurement.</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
