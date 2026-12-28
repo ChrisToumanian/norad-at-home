@@ -68,6 +68,7 @@ bool SystemTimeToFileTime(const SYSTEMTIME*,FILETIME*);
 bool SystemTimeToTzSpecificLocalTimeEx(const ZoneId*,const SYSTEMTIME*,SYSTEMTIME*);
 void GetSystemTimeAsFileTime(FILETIME*);
 int GetDateFormatEx(const wchar_t*,int,const SYSTEMTIME*,const wchar_t*,wchar_t*,int,void*);
+inline DWORD GetCurrentProcessId(){return DWORD(getpid());}
 inline ULONGLONG GetTickCount64(){
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();

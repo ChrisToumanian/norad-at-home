@@ -231,6 +231,42 @@ static NSString* label(const std::wstring& text){
     }
     [self configure];[self tick];
 }
+- (void)checkUpdates {
+    if(searching){NSBeep();return;}
+    searching=YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        @autoreleasepool {
+            auto body=mac::download(L"api.github.com",L"/repos/ChrisToumanian/norad-at-home/releases?per_page=30",
+                                    2*1024*1024,false,nullptr);
+            NSData* data=[NSData dataWithBytes:body.data() length:body.size()];
+            id list=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSString* installed=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+            NSString* latest=nil;
+            if([list isKindOfClass:NSArray.class])for(NSDictionary* release in list){
+                if(![release isKindOfClass:NSDictionary.class] || [release[@"draft"] boolValue] || [release[@"prerelease"] boolValue])continue;
+                NSString* tag=release[@"tag_name"];
+                if(![tag isKindOfClass:NSString.class] || ![tag hasPrefix:@"mac-v"])continue;
+                NSString* version=[tag substringFromIndex:5];
+                if([version rangeOfString:@"^[0-9]+[.][0-9]+[.][0-9]+$" options:NSRegularExpressionSearch].location==NSNotFound)continue;
+                if(!latest || [latest compare:version options:NSNumericSearch]==NSOrderedAscending)latest=version;
+            }
+            dispatch_async(dispatch_get_main_queue(),^{
+                searching=NO;
+                BOOL newer=latest && [installed compare:latest options:NSNumericSearch]==NSOrderedAscending;
+                NSAlert* alert=[NSAlert new];
+                alert.messageText=!latest?@"Couldn’t check for Mac updates":newer?@"A Mac update is available":@"NORAD@home is up to date";
+                alert.informativeText=[@"Installed version " stringByAppendingString:installed];
+                if(newer){
+                    [alert addButtonWithTitle:[@"View release " stringByAppendingString:latest]];
+                    [alert addButtonWithTitle:@"Later"];
+                }
+                if([alert runModal]==NSAlertFirstButtonReturn && newer)
+                    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
+                        [@"https://github.com/ChrisToumanian/norad-at-home/releases/tag/mac-v" stringByAppendingString:latest]]];
+            });
+        }
+    });
+}
 - (void)location {
     if(searching){NSBeep();return;}
     [NSApp activateIgnoringOtherApps:YES];

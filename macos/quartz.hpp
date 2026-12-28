@@ -17,7 +17,7 @@ enum {Ok,UnitPixel,CoordinateSpaceDevice,CoordinateSpaceWorld,CombineModeInterse
       SmoothingModeAntiAlias,SmoothingModeNone,CompositingModeSourceCopy,CompositingModeSourceOver,
       InterpolationModeHighQualityBilinear,InterpolationModeHighQualityBicubic,
       InterpolationModeBilinear,PixelOffsetModeHalf,WrapModeTileFlipXY,FlushIntentionSync,
-      StringTrimmingEllipsisCharacter,StringTrimmingNone};
+      StringTrimmingEllipsisCharacter,StringTrimmingEllipsisWord,StringTrimmingNone};
 enum {FontStyleRegular,FontStyleBold,FontStyleItalic,FontStyleBoldItalic};
 enum {StringFormatFlagsLineLimit=8,StringFormatFlagsNoWrap=1,StringFormatFlagsNoClip=2,StringFormatFlagsMeasureTrailingSpaces=4};
 enum StringAlignment {StringAlignmentNear,StringAlignmentCenter,StringAlignmentFar};
@@ -107,14 +107,13 @@ struct LinearGradientBrush:Brush {
     }
 };
 struct StringFormat {
-    int horizontal=0,vertical=0;
+    int horizontal=0,vertical=0,flags=0;
     static const StringFormat* GenericTypographic(){static StringFormat fmt;return &fmt;}
     StringFormat()=default;
     StringFormat(const StringFormat* f):StringFormat(*f){}
     void SetAlignment(int a){horizontal=a;}
     void SetLineAlignment(int a){vertical=a;}
-    // Every HUD label is single-line. Core Text handles overflow below.
-    void SetFormatFlags(int){}
+    void SetFormatFlags(int value){flags=value;}
     void SetTrimming(int){}
 };
 struct FontFamily {
@@ -205,11 +204,12 @@ public:
     void TranslateTransform(float x,float y){CGContextTranslateCTM(c,x,y);}
     void ScaleTransform(float x,float y){CGContextScaleCTM(c,x,y);}
     void RotateTransform(float degrees){CGContextRotateCTM(c,degrees*M_PI/180);}
-    void TransformPoints(int,int,PointF* p,int n){
+    int TransformPoints(int,int,PointF* p,int n){
         for(int i=0;i<n;++i){
             auto q=CGContextConvertPointToDeviceSpace(c,p[i]);
             p[i]=PointF(q.x,height-q.y);
         }
+        return Ok;
     }
     void SetClip(RectF r,int=0){CGContextClipToRect(c,r);}
     void SetClip(const GraphicsPath* p,int=0){
@@ -249,6 +249,12 @@ public:
     void DrawPolygon(const Pen* p,const PointF* pts,int n){lines(pts,n);CGContextClosePath(c);stroke(p);}
     void FillPolygon(const Brush* b,const PointF* pts,int n,int mode=FillModeAlternate){
         lines(pts,n);CGContextClosePath(c);b->paint(c,mode==FillModeAlternate);
+    }
+    void FillPie(const Brush* b,float x,float y,float w,float h,float a,float arc){
+        GraphicsPath wedge;
+        wedge.connect({x+w*.5f,y+h*.5f});
+        wedge.AddArc(x,y,w,h,a,arc);wedge.CloseFigure();
+        FillPath(b,&wedge);
     }
     void DrawArc(const Pen* p,float x,float y,float w,float h,float a,float arc){
         GraphicsPath path;path.AddArc(x,y,w,h,a,arc);DrawPath(p,&path);

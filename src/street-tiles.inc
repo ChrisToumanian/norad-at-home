@@ -303,15 +303,15 @@ struct StreetLoader {
     }
 };
 
-void MapDetails::stopStreets(HWND window,ManualMap& manual){
-    if(window)KillTimer(window,5);
+void MapDetails::stopStreets(MapHost window,ManualMap& manual){
+    timer(window,5);
     manual.streets.reset();
     if(streets && streets->active){
         ++streets->generation;streets->active=false;
         std::atomic_store(&streets->result,std::shared_ptr<const StreetRaster>{});
     }
 }
-void MapDetails::updateStreets(HWND window,ManualMap& manual,const Config& c,int w,int h){
+void MapDetails::updateStreets(MapHost window,ManualMap& manual,const Config& c,int w,int h){
     bool roads=c.on(Roads) && manual.miles<=detailMapMiles;
     bool water=c.waterways && manual.miles<=detailMapMiles;
     if((!roads && !water) || !c.place.valid() ||
@@ -330,7 +330,7 @@ void MapDetails::updateStreets(HWND window,ManualMap& manual,const Config& c,int
            (manual.streets && !manual.streets->overlaps(c.place,manual.miles)))manual.streets.reset();
         ++loader.generation;loader.active=true;loader.camera=next;
         loader.settle=now+180; // Wheel and pan gestures often cross several tile levels.
-        if(window)SetTimer(window,5,80,nullptr);
+        timer(window,5,80);
     }
     if(loader.settle){
         if(now<loader.settle || loader.busy())return;
@@ -341,12 +341,12 @@ void MapDetails::updateStreets(HWND window,ManualMap& manual,const Config& c,int
         try{
             loader.worker=std::async(std::launch::async,&StreetLoader::render,&loader,next,
                                      loader.generation.load(),bool(manual.streets));
-        }catch(...){if(window)KillTimer(window,5);}
+        }catch(...){timer(window,5);}
     }
     bool done=!loader.busy();
     manual.streets=std::atomic_load(&loader.result);
     if(done){
-        if(window)KillTimer(window,5);
+        timer(window,5);
         if(loader.worker.valid())try{loader.worker.get();}catch(...){}
     }
 }
