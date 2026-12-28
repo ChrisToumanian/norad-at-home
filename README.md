@@ -1,6 +1,6 @@
 # NORAD@home
 
-NORAD@home is a **free, open-source OSINT tool** for Windows. Our mission is to make live data feeds about our world easy for anyone to explore, from the aircraft overhead to the spacecraft talking to Earth.
+NORAD@home is a **free, open-source OSINT tool** for Windows and macOS. Our mission is to make live data feeds about our world easy for anyone to explore, from the aircraft overhead to the spacecraft talking to Earth.
 
 Open-source intelligence (OSINT) starts with a question you can investigate using public information. Which ship is passing the harbor? How far away was that earthquake? Which spacecraft is NASA tracking right now? NORAD@home brings those public feeds together in one lightweight desktop widget.
 
@@ -8,9 +8,9 @@ Choose a location and the readings you care about. Each feed has its own update 
 
 **NORAD@home is an independent ZIPFX project.** It has no affiliation with or endorsement from the North American Aerospace Defense Command (NORAD).
 
-**[Download for Windows](https://www.zipfx.net/downloads/norad-at-home.zip)** · [Preview NORAD@home](https://www.zipfx.net/norad-at-home.html)
+**[Download for Windows](https://www.zipfx.net/downloads/norad-at-home.zip)** · **[Download for Mac](https://github.com/ChrisToumanian/norad-at-home/releases/download/mac-v1.30.0/norad-at-home-mac.zip)** · [Preview NORAD@home](https://www.zipfx.net/norad-at-home.html)
 
-Windows 10 and 11 x64.
+Windows 10 and 11 x64. The [Mac edition](macos/README.md) supports macOS 13 or later on Apple silicon and Intel. The Mac download is ad hoc signed and has no Apple notarization. See the [Mac installation guide](macos/README.md#install-or-upgrade) for verification and build instructions.
 
 [Quick start](#start-here) · [Windowed map](#windowed-map-on-windows) · [Skins](#choose-a-skin) · [Screensaver](#screensaver) · [Infrastructure](#infrastructure) · [Stations and stars](#space-stations-and-star-chart) · [Planets](#planets) · [Juno dashboard](#juno-dashboard) · [Deep Space Network](#deep-space-network) · [Run at startup](#run-at-startup) · [Temperatures and fans](#temperatures-and-fans) · [Network adapter](#network-adapter) · [Now playing](#now-playing) · [Flight grid](#flight-grid) · [Marine traffic](#marine-traffic) · [Satellite grid](#satellite-grid) · [Nearby launches](#nearby-launches) · [System info](#system-info) · [Language and units](#language-and-temperature-units) · [Readings](#readings) · [Weather](#weather) · [Build from source](#build-from-source) · [Troubleshooting](#troubleshooting) · [Sources and credits](#sources-and-credits)
 
@@ -21,6 +21,8 @@ Windows 10 and 11 x64.
 **Track upcoming rocket launches** in **Settings → Readings → Space**. Select a city or ZIP code in **General**. The default search radius is 500 miles. A confirmed countdown turns red in the final ten minutes. The screenshot uses a simulated schedule.
 
 [Watch the 38-second demo](docs/demo.gif) to see the station tracker, star chart, moving time bar, flight telemetry and launch alerts with sample data. The previews use a dark backdrop for readability. On the desktop, the spaces around and between the instruments are transparent.
+
+**[Version 1.30.0 for macOS](https://github.com/ChrisToumanian/norad-at-home/releases/tag/mac-v1.30.0)** brings the interactive Map and Readings window to the Mac, alongside the desktop widget and in-app screen saver. Use **N@** in the menu bar for settings, view controls and Quit. [Mac shortcuts and permissions](macos/README.md) · [Mac release notes](macos/RELEASE-NOTES.md)
 
 **[Version 1.30.0 for Windows](https://github.com/ChrisToumanian/norad-at-home/releases/tag/v1.30.0)** adds source links to Readings and the desktop widget. Open the article behind a headline, check an earthquake report or explore the data behind a chart. Two shortcuts beside Settings switch to Widget mode or start the screen saver. Update from **Settings → General → Check for updates**. [Watch the demo](https://www.zipfx.net/norad-at-home.html#windowed-mode) · [Preview skins](https://www.zipfx.net/norad-at-home.html#skins).
 
@@ -613,7 +615,9 @@ Preferences are saved in `norad-at-home.json` beside the executable after a chan
 
 ## Build from source
 
-Use PowerShell and a **64-bit MinGW-w64 GCC toolchain with POSIX threads**. The build was tested with GCC 12.2. Put the toolchain's `bin` folder on `PATH` so that `gcc`, `g++`, `windres` and `objdump` are available. Run these commands in the project root.
+On **macOS**, run `bash macos/build.sh --test` from the project root. The universal app is in `build/NORAD@home.app`. See [Mac build and test instructions](macos/README.md#build-and-test) for prerequisites and AppKit tests.
+
+On **Windows**, use PowerShell and a **64-bit MinGW-w64 GCC toolchain with POSIX threads**. The build was tested with GCC 12.2. Put the toolchain's `bin` folder on `PATH` so that `gcc`, `g++`, `windres` and `objdump` are available. Run these commands in the project root.
 
 ```powershell
 .\build.ps1 -Test

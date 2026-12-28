@@ -1,15 +1,15 @@
 # Make a NORAD@home skin
 
-Choose **Settings → Widget → Skin** for the desktop and **Settings → Screen Saver → Skin** for the screen saver. Use **Test** to see the screen saver full screen. Windows Map and Readings use their own neutral theme. All eight designs are built into the executable. **Default** keeps the original HUD. **Evangelion** is the working example of a JSON skin, with original vector graphics and typography inspired by [sudoStef’s reference compilation](https://www.youtube.com/watch?v=k0oQr7ZVtBQ).
+Choose **Settings → Widget → Skin** for the desktop and **Settings → Screen Saver → Skin** for the screen saver. Use **Test** to see the screen saver full screen. Map and Readings use their own neutral theme. All eight designs are included with the app. **Default** keeps the original HUD. **Evangelion** is the working example of a JSON skin, with original vector graphics and typography inspired by [sudoStef’s reference compilation](https://www.youtube.com/watch?v=k0oQr7ZVtBQ).
 
 ![Sample desktop with two full-width maps and two split instruments](docs/evangelion.png)
 
 ## Try a change
 
-1. Create a folder called `Skins` beside the copy of `norad-at-home.exe` you run. For a local build this is usually `build\Skins`.
+1. On macOS, use `~/Library/Application Support/NORAD@home/Skins/`. On Windows, create a folder called `Skins` beside the copy of `norad-at-home.exe` you run. For a local build this is usually `build\Skins`.
 2. Copy [Evangelion.json](Skins/Evangelion.json) into it as `MyConsole.json`. Change its `name` to `My Console`. Every name must be unique.
 3. Change `layouts` → `Flight grid` from `"track"` to `"stack"`. Remove the `Flight grid` entry under `blocks` to use the standard stacked fields. Or keep the wide map and edit just the `TRACK` dial.
-4. Quit the tray app, start it again and choose **My Console**. The app remembers the filename. If that file disappears or does not load, it falls back to **Default**.
+4. Quit NORAD@home, start it again and choose **My Console**. The app remembers the filename. If that file disappears or does not load, it falls back to **Default**.
 
 The ZIP includes [Default.json](Skins/Default.json), [Evangelion.json](Skins/Evangelion.json), [Polar.json](Skins/Polar.json), [Techtronic.json](Skins/Techtronic.json), [Frutiger Aero.json](Skins/Frutiger%20Aero.json), [Amp.json](Skins/Amp.json), [Jet.json](Skins/Jet.json) and [Quasar.json](Skins/Quasar.json). Edit a file in place, keeping its filename and display name, then restart the widget and screen saver. A missing or invalid file falls back to the corresponding built-in design. **Default** keeps the native layout and accepts only the primary color and screen saver overrides. Make a backup before extracting a newer ZIP.
 
