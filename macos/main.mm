@@ -93,7 +93,22 @@ static NSString* label(const std::wstring& text){
             NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown|NSEventMaskScrollWheel handler:^NSEvent*(NSEvent* event){
         Controller* target=app;
         if(target && target->saver){[target leaveSaver];return nil;}
-        if(target && event.type==NSEventTypeKeyDown && target->browsing && [target->map key:event])return nil;
+        if(target && event.type==NSEventTypeKeyDown){
+            // Menu-bar apps have no standard Edit menu to dispatch these shortcuts.
+            if(event.modifierFlags&NSEventModifierFlagCommand){
+                NSString* key=event.charactersIgnoringModifiers.lowercaseString;
+                if([key isEqual:@"q"]){[NSApp terminate:nil];return nil;}
+                if([event.window.firstResponder isKindOfClass:NSTextView.class]){
+                    SEL action=nullptr;
+                    if([key isEqual:@"a"])action=@selector(selectAll:);
+                    if([key isEqual:@"c"])action=@selector(copy:);
+                    if([key isEqual:@"v"])action=@selector(paste:);
+                    if([key isEqual:@"x"])action=@selector(cut:);
+                    if(action && [NSApp sendAction:action to:event.window.firstResponder from:nil])return nil;
+                }
+            }
+            if(target->browsing && [target->map key:event])return nil;
+        }
         return event;
     }];
     [self tick];
@@ -224,7 +239,9 @@ static NSString* label(const std::wstring& text){
     }
 }
 - (void)redraw {
-    ++revision;dirty=YES;
+    // Present intermediate frames while panning. Only configuration or page
+    // changes invalidate an entire render already in flight.
+    dirty=YES;
     [self tick];
 }
 - (void)showWidget {
@@ -255,6 +272,7 @@ static NSString* label(const std::wstring& text){
     const int w=int(size.width*dpi),h=int(size.height*dpi);
     auto active=full?config.saverView():mapping?[map selection]:config.active();
     for(int i=0;i<hud::ReadingEnd;++i)if(!hud::macSupported(hud::Metric(i)))active.setReading(hud::Metric(i),false);
+    const bool readingsPage=mapping && !active.browsingMap;
     auto camera=active.browsingMap?[map camera]:hud::ManualMap{};
     camera.dpi=dpi;
     const auto grid=full || active.browsingMap?hud::SaverFrame::gridFor(w,h):
@@ -282,7 +300,7 @@ static NSString* label(const std::wstring& text){
             dispatch_async(dispatch_get_main_queue(),^{
                 busy=NO;
                 if(image && serial==revision && mapping){
-                    [map showFrame:image data:data];
+                    if(map.readings==readingsPage)[map showFrame:image data:data];
                     if(testStage<0){
                         if(testStage==-3){testStage=1;[self showWidget];}
                         else{

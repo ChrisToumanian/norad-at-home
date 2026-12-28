@@ -542,8 +542,8 @@ bool fileSource(hud::Metric metric){
             if(key==Brightness)style.brightness=value;
             break;
         }
-        case Mode:c->selectMode(hud::Mode(index));[self refreshReadings:NO];break;
-        case All:c->setAllReadings(!allEnabled);[self refreshReadings:YES];break;
+        case Mode:c->selectMode(hud::Mode(index));break;
+        case All:c->setAllReadings(!allEnabled);break;
         case Gov:c->governmentAircraftOnly=on;break;
         case Ships:c->hideStationary=on;break;
         case Starlink:c->hideStarlink=on;break;
@@ -557,6 +557,7 @@ bool fileSource(hud::Metric metric){
         default:return;
     }
     [owner save];
+    if(key==Mode || key==All)[self refreshReadings:key==All];
     if(rebuild)[self reload];
 }
 

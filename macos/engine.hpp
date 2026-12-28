@@ -294,7 +294,9 @@ struct Engine {
                 if(camera){
                     auto& view=wall->survey;
                     auto streets=view.manual.streets,contours=view.manual.contours;
+                    auto recent=view.manual.recent;
                     view.manual=*camera;
+                    view.manual.recent=std::move(recent);
                     view.manual.streets=streets;view.manual.contours=contours;
                     history.refresh(model,c,view.manual,model.viewUtc);
                     if(wall->picks.selected==camera->selected || camera->namedPin.valid())

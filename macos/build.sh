@@ -1,13 +1,14 @@
 #!/bin/bash
 # Everything needed to build the app ships with Apple's command line tools.
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=13.0
-# Build the same app for both generations of MacBook Air.
+# One download for Apple silicon and Intel Macs.
 export ARCH_FLAGS="-arch arm64 -arch x86_64"
 app="build/NORAD@home.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS" build/obj
+plutil -lint macos/Info.plist
 cp macos/Info.plist "$app/Contents/"
 cp -R Skins "$resources/"
 # Reuse the Windows artwork without checking in a second set of icons.
@@ -40,7 +41,7 @@ exe="$app/Contents/MacOS/NORAD"
 clang++ $ARCH_FLAGS "${objects[@]}" -o "$exe" -framework NaturalLanguage -framework Cocoa -framework QuartzCore -framework ServiceManagement -framework CoreText -framework IOKit -framework ImageIO -framework CoreAudio -lcurl -lxml2
 lipo "$exe" -verify_arch arm64 x86_64
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --all-architectures "$app"
 if [[ ${1:-} = --test ]]; then
     mkdir -p build/previews
     "$exe" --test

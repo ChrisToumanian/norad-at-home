@@ -173,14 +173,16 @@ constexpr CGFloat rail=216,bar=48;
         [content addSubview:search];
         age=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(rail+250,11,148,27) pullsDown:NO];
         for(int minutes:hud::reportMinutes)
-            [age addItemWithTitle:[NSString stringWithFormat:@"Last %d %@",minutes<60?minutes:minutes/60,minutes<60?@"min":@"hours"]];
+            [age addItemWithTitle:[NSString stringWithFormat:@"Last %d %@",minutes<60?minutes:minutes/60,minutes<60?@"min":minutes==60?@"hour":@"hours"]];
         age.target=self;age.action=@selector(changeAge:);[content addSubview:age];
         auto title=[NSTextField labelWithString:@"Density"];
         title.frame=NSMakeRect(rail+412,15,58,21);[content addSubview:title];
         density=[NSSlider sliderWithValue:config->windowDensity minValue:10 maxValue:hud::maxDensity
                                  target:self action:@selector(changeDensity:)];
         density.frame=NSMakeRect(rail+470,12,100,24);
-        density.continuous=NO;[content addSubview:density];
+        density.continuous=NO;
+    [density setAccessibilityLabel:@"Density"];
+    [content addSubview:density];
         home=button(content,@"",NSMakeRect(rail+580,10,393,28),self,@selector(recenter:));
         home.autoresizingMask=NSViewWidthSizable;
         canvas=[[MapCanvas alloc] initWithFrame:NSMakeRect(rail+8,bar,1200-rail-20,746-bar-10)];
@@ -229,6 +231,7 @@ constexpr CGFloat rail=216,bar=48;
     prefs->windowTop=int(r.origin.y-screen.visibleFrame.origin.y);
     hud::saveConfig(hud::settingsPath(false),*prefs);
 }
+- (void)windowDidResignKey:(NSNotification*)n{[self dismissSearch];}
 - (void)windowDidMove:(NSNotification*)n{[self remember];}
 - (void)windowDidEndLiveResize:(NSNotification*)n{[self remember];[owner redraw];}
 - (void)windowDidResize:(NSNotification*)n{if(!restoring)[owner redraw];}
@@ -262,6 +265,7 @@ constexpr CGFloat rail=216,bar=48;
     return c;
 }
 - (void)recenter:(id)sender {
+    [self dismissSearch];
     location={};newsTown={};manual.setSelection();manual.miles=hud::homeMapMiles;
     [owner redraw];
 }
@@ -269,7 +273,7 @@ constexpr CGFloat rail=216,bar=48;
 - (void)changeDensity:(id)sender{prefs->windowDensity=density.intValue;[owner save];}
 - (void)switchPage:(id)sender {
     [self dismissSearch];manual.layer=hud::Count;manual.setSelection();
-    frame.reset();imageView.image=nil;
+    frame.reset();imageView.image=nil;hover.hidden=YES;imageView.toolTip=nil;
     [self refresh];[owner redraw];
 }
 - (void)mode:(id)sender {
