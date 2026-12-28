@@ -1,5 +1,7 @@
 #include "instruments.hpp"
+#ifndef __APPLE__
 #include <shellscalingapi.h>
+#endif
 #include <numeric>
 
 namespace hud {
@@ -905,6 +907,7 @@ RECT anchor(RECT work,int width,int height,int corner,int margin){
     int y=(corner&2)?work.bottom-my-height:work.top+my;
     return {x,y,x+width,y+height};
 }
+#ifndef __APPLE__
 static BOOL CALLBACK monitorCallback(HMONITOR m,HDC,LPRECT,LPARAM ptr){
     MONITORINFOEXW info{};
     info.cbSize=sizeof(info);
@@ -921,4 +924,5 @@ vector<Screen> screens(){
     std::stable_partition(list.begin(),list.end(),[](auto& m){return m.primary;});
     return list;
 }
+#endif
 }

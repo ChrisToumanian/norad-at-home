@@ -3,12 +3,16 @@
 #include <cstring>
 #include <picojson.h>
 #include <sstream>
+#ifdef __APPLE__
+#include "xml.hpp"
+#else
 #include <objidl.h>
 #include <gdiplus.h>
 #include <shlwapi.h>
 #include <xmllite.h>
 #include <elscore.h>
 #include <elssrvc.h>
+#endif
 #include <set>
 #include <mutex>
 namespace hud {
@@ -487,6 +491,9 @@ void air(Series& out,Load get,const Place& p,Tick utc){
 vector<uint32_t> pixels(const string& body){
     static const unsigned char header[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,1,0,0,0,1,0};
     if(body.size()<33 || body.size()>1024*1024 || memcmp(body.data(),header,sizeof(header)))return {};
+#ifdef __APPLE__
+    return mac::radarImage(body);
+#else
     auto* stream=SHCreateMemStream(reinterpret_cast<const BYTE*>(body.data()),UINT(body.size()));
     if(!stream)return {};
     vector<uint32_t> rgba;
@@ -503,6 +510,7 @@ vector<uint32_t> pixels(const string& body){
     }
     stream->Release();
     return rgba;
+#endif
 }
 void radar(Series& out,Load get,const Place& p,Tick utc){
     if(std::abs(p.lat)>83)return;
@@ -1269,9 +1277,17 @@ Series getViews(Metric id,const Config& c,Tick utc,Load get){
     case Aprs:{
         if(!c.on(Aprs))break;
         auto path=telemetryPath();
+#ifdef __APPLE__
+        if(get==downloadFeed && std::filesystem::exists(mac::path(path+L"aprs-call.txt")))
+#else
         if(get==downloadFeed && GetFileAttributesW((path+L"aprs-call.txt").c_str())!=INVALID_FILE_ATTRIBUTES)
+#endif
             out[Aprs]=readAprs(c,utc);
+#ifdef __APPLE__
+        else if(get!=downloadFeed || !std::filesystem::exists(mac::path(path+L"aprs.csv")))
+#else
         else if(get!=downloadFeed || GetFileAttributesW((path+L"aprs.csv").c_str())==INVALID_FILE_ATTRIBUTES)
+#endif
             out[Aprs]=publicAprs(p,utc,get,c.extraCapacity());
         break;
     }

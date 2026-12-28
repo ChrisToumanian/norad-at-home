@@ -1,5 +1,7 @@
 #include "instruments.hpp"
+#ifndef __APPLE__
 #include <mmsystem.h>
+#endif
 #include <mutex>
 #include <set>
 
@@ -313,7 +315,11 @@ void sound(int kind){
         }
         return out;
     }();
+#ifdef __APPLE__
+    mac::play(&tones[kind],sizeof(Wave));
+#else
     PlaySoundW(reinterpret_cast<LPCWSTR>(&tones[kind]),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT|SND_NOSTOP);
+#endif
 }
 #include "receipts.inc"
 void Instruments::show(Model& m,Metric id,Tick tick){
@@ -939,8 +945,13 @@ void Instruments::update(Model& m,const Config& c,Settings& s,Tick tick,const ws
             sweeps[target].next(c,target,12450); // Remember the local catalog footprint for zoom changes.
         if(c.browsingMap && sampleReach(target)>0){
             bool privateRadio=target==Aprs &&
+#ifdef __APPLE__
+                (std::filesystem::exists(mac::path(telemetryPath()+L"aprs-call.txt")) ||
+                 std::filesystem::exists(mac::path(telemetryPath()+L"aprs.csv")));
+#else
                 (GetFileAttributesW((telemetryPath()+L"aprs-call.txt").c_str())!=INVALID_FILE_ATTRIBUTES ||
                  GetFileAttributesW((telemetryPath()+L"aprs.csv").c_str())!=INVALID_FILE_ATTRIBUTES);
+#endif
             if(!privateRadio)request.place=sweeps[target].next(c,target,sampleReach(target));
         }
         request.newsSweep=sweep;

@@ -47,6 +47,17 @@ double magnetic(double lat,double lon,double year){
     double delta=phi+theta-90*deg;
     return atan2(east,north*cos(delta)+down*sin(delta))/deg;
 }
+#ifdef __APPLE__
+// Ask the OS for daylight saving rules at the instant being displayed.
+struct Zone {wstring city;ZoneId info;};
+vector<Zone> zones(){
+    return {{L"Tokyo",{"Asia/Tokyo"}},{L"London",{"Europe/London"}},
+            {L"New York",{"America/New_York"}},{L"Los Angeles",{"America/Los_Angeles"}},
+            {L"Berlin",{"Europe/Berlin"}},{L"Sydney",{"Australia/Sydney"}},
+            {L"Singapore",{"Asia/Singapore"}},{L"Mumbai",{"Asia/Kolkata"}},
+            {L"São Paulo",{"America/Sao_Paulo"}},{L"Cape Town",{"Africa/Johannesburg"}}};
+}
+#else
 struct Zone {wstring city;DYNAMIC_TIME_ZONE_INFORMATION info;};
 vector<Zone> zones(){
     struct City {const wchar_t* zone;const wchar_t* city;};
@@ -61,6 +72,7 @@ vector<Zone> zones(){
         for(auto& city:choices)if(!wcscmp(city.zone,info.TimeZoneKeyName))result.push_back({city.city,info});
     return result;
 }
+#endif
 }
 namespace {
     struct SkyStar {int ra,dec,mag;const wchar_t* name;};

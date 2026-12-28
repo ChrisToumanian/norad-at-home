@@ -1,7 +1,9 @@
 #include "map-search.hpp"
+#ifndef __APPLE__
 #include <shlobj.h>
 #include <shellapi.h>
 #include <winhttp.h>
+#endif
 #include <mutex>
 #include <picojson.h>
 
@@ -25,9 +27,11 @@ bool reportUrl(const wstring& url){
     }
     return true;
 }
+#ifndef __APPLE__
 void openReport(HWND owner,const wstring& url){
     if(reportUrl(url))ShellExecuteW(owner,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
 }
+#endif
 // Keep persisted IDs independent of category order, including the old themed presets.
 static constexpr int modeIds[]{0,1,15,11,6,7,2,4,14,16,17};
 static_assert(std::size(modeIds)==ModeCount);
@@ -71,6 +75,7 @@ static wstring str(const Json& obj,const char* key){
 static Place location(const Json& obj){
     return {str(obj,"name"), num(obj,"latitude",999),num(obj,"longitude",999),str(obj,"region")};
 }
+#ifndef __APPLE__
 wstring settingsPath(bool fallback){
     if(fallback) {
         wchar_t folder[MAX_PATH]{};
@@ -118,10 +123,13 @@ static bool retryFileAccess(DWORD error,unsigned attempt){
     Sleep(5u<<attempt);
     return true;
 }
+#endif
 static bool loadObject(const wstring& path,Json& obj){
     FILE* f=_wfopen(path.c_str(),L"rb");
+#ifndef __APPLE__
     for(unsigned i=0;!f && retryFileAccess(GetLastError(),i);++i)
         f=_wfopen(path.c_str(),L"rb");
+#endif
     if(!f)return false;
     // Allow settings saved by v1.5.0 with ten fully populated mode selections.
     string bytes(65536,'\0');
@@ -134,6 +142,9 @@ static bool loadObject(const wstring& path,Json& obj){
 static bool saveObject(const wstring& path,const picojson::object& obj){
     if(path.empty())return false;
     auto encoded=Json(obj).serialize(true);
+#ifdef __APPLE__
+    return mac::writeFile(path,encoded);
+#else
     auto tmp=path+format(L".%lu.tmp",GetCurrentProcessId());
     HANDLE f=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f==INVALID_HANDLE_VALUE)return false;
@@ -145,6 +156,7 @@ static bool saveObject(const wstring& path,const picojson::object& obj){
         if(!retryFileAccess(GetLastError(),i))break;
     }
     DeleteFileW(tmp.c_str());return false;
+#endif
 }
 
 void EnergyMeter::load(const wstring& file){
@@ -595,6 +607,17 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
         }
     }
     const size_t limit=cap?cap:orbit?8*1024*1024:marine?4*1024*1024:schedule?3*1024*1024:retrySeconds?1024*1024:262144;
+#ifdef __APPLE__
+    unsigned retry=0;
+    auto data=mac::download(host,path,limit,schedule,&retry,quick);
+    if(retry){
+        if(retrySeconds)*retrySeconds=retry;
+        std::lock_guard<std::mutex> lock(gate);
+        blocked[host]=std::max(blocked[host],utcSeconds()+retry);
+    }
+    if(!data.empty())recordReceipt(host,path,data.size());
+    return data;
+#else
     using Handle=std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
     Handle session(WinHttpOpen(L"norad-at-home/1.11 (https://github.com/ChrisToumanian/norad-at-home)",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0),WinHttpCloseHandle);
     if(!session)return {};
@@ -655,6 +678,7 @@ static string download(const wchar_t* host,const wstring& path,bool schedule=fal
         data.append(block,n);
     }
     return {};
+#endif
 }
 string wikiData(const wstring& path,unsigned& retry){
     return download(L"www.wikidata.org",path,false,&retry,3*1024*1024,true);

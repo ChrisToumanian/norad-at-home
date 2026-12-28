@@ -1,15 +1,38 @@
 #include "instruments.hpp"
+#ifdef __APPLE__
+#include <netdb.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+using SOCKET=int;
+using WSAPOLLFD=pollfd;
+constexpr int INVALID_SOCKET=-1,SOCKET_ERROR=-1;
+inline int closesocket(int s){return close(s);}
+inline int ioctlsocket(int s,unsigned long op,u_long* value){
+    int on=1;
+    setsockopt(s,SOL_SOCKET,SO_NOSIGPIPE,&on,sizeof(on));
+    return ioctl(s,op,value);
+}
+constexpr int WSAEWOULDBLOCK=EINPROGRESS;
+inline int WSAGetLastError(){return errno;}
+inline int WSAPoll(pollfd* f,int n,int ms){return poll(f,n,ms);}
+#else
 #include <ws2tcpip.h>
+#endif
 #include <fstream>
 #include <filesystem>
 #include <sstream>
 namespace hud {
 namespace {
+#ifdef __APPLE__
+struct Network {bool ok=true;};
+#else
 struct Network {
     WSADATA wsa{};
     bool ok=WSAStartup(MAKEWORD(2,2),&wsa)==0;
     ~Network(){if(ok)WSACleanup();}
 };
+#endif
 struct Session {
     Network net;
     SOCKET s=INVALID_SOCKET;

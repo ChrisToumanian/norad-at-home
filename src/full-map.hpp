@@ -126,7 +126,9 @@ struct MapPicks {
         MapKey key;
         bool responder=false,unmeasuredFire=false;
         Glyph glyph=Glyph::Generic;
+#ifndef __APPLE__
         void highlight(HDC dc,float x,float y,float size,bool scope) const;
+#endif
     };
     vector<Mark> marks;
     vector<std::pair<RECT,Mark>> callouts;

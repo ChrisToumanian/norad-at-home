@@ -10,6 +10,14 @@ Tick flightAllowance(const wstring& ledger,Tick utc,unsigned retrySeconds){
         Tick next=0,blocked=0;
         std::array<Tick,480> sent{};
     };
+#ifdef __APPLE__
+    int file=open(mac::path(ledger).c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(file<0)return 60;
+    if(flock(file,LOCK_EX|LOCK_NB)){close(file);return 60;}
+    Times times{};
+    auto n=pread(file,&times,sizeof(times),0);
+    if(n && n!=sizeof(times) && n!=2*sizeof(Tick)){close(file);return 60;}
+#else
     HANDLE file=CreateFileW(ledger.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,
                             OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(file==INVALID_HANDLE_VALUE)return 60;
@@ -18,6 +26,7 @@ Tick flightAllowance(const wstring& ledger,Tick utc,unsigned retrySeconds){
     if(!ReadFile(file,&times,sizeof(times),&n,nullptr) || (n && n!=sizeof(times) && n!=2*sizeof(Tick))){
         CloseHandle(file);return 60;
     }
+#endif
     if(n==2*sizeof(Tick)){
         // Migrate any unrefilled debt from the previous 200-second bucket.
         auto debt=times.next>utc?std::min<Tick>(16,(times.next-utc+199)/200):0;
@@ -46,10 +55,18 @@ Tick flightAllowance(const wstring& ledger,Tick utc,unsigned retrySeconds){
             times.next=std::max(utc,times.next)+refill;
             *end=utc;
         }
+#ifdef __APPLE__
+        if(pwrite(file,&times,sizeof(times),0)!=sizeof(times))wait=60;
+#else
         if(SetFilePointer(file,0,nullptr,FILE_BEGIN)==INVALID_SET_FILE_POINTER ||
            !WriteFile(file,&times,sizeof(times),&n,nullptr) || n!=sizeof(times))wait=60;
+#endif
     }
+#ifdef __APPLE__
+    close(file);
+#else
     CloseHandle(file);
+#endif
     return wait;
 }
 

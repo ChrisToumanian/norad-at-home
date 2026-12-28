@@ -1,7 +1,11 @@
 #include "instruments.hpp"
 #include <picojson.h>
+#ifdef __APPLE__
+#include "xml.hpp"
+#else
 #include <shlwapi.h>
 #include <xmllite.h>
+#endif
 #include <mutex>
 
 namespace hud {
@@ -12,7 +16,9 @@ struct Schedule {
     vector<Window> slots;
     wstring altitude;
 };
+#ifndef __APPLE__
 struct Release {void operator()(IUnknown* p) const {p->Release();}};
+#endif
 Tick instant(wstring value){
     // FAA effective times are UTC. The named zones are for local presentation.
     if(value.size()==19)value+=L'Z';
@@ -55,6 +61,9 @@ void appendWindow(Schedule& result,Tags& notice,Tags& area,Tags& schedule){
 }
 std::optional<Schedule> readSchedule(const string& xml,const wstring& id){
     if(xml.empty() || xml.size()>4*1024*1024)return {};
+#ifdef __APPLE__
+    auto reader=std::make_unique<IXmlReader>(xml,32);
+#else
     std::unique_ptr<IStream,Release> stream(SHCreateMemStream(reinterpret_cast<const BYTE*>(xml.data()),UINT(xml.size())));
     IXmlReader* raw=nullptr;
     if(!stream || FAILED(CreateXmlReader(__uuidof(IXmlReader),reinterpret_cast<void**>(&raw),nullptr)))return {};
@@ -62,6 +71,7 @@ std::optional<Schedule> readSchedule(const string& xml,const wstring& id){
     if(FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing,DtdProcessing_Prohibit)) ||
        FAILED(reader->SetProperty(XmlReaderProperty_MaxElementDepth,32)) ||
        FAILED(reader->SetInput(stream.get())))return {};
+#endif
     Schedule result;
     Tags notice,area,schedule;
     std::array<wstring,33> path;

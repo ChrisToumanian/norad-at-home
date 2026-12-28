@@ -1,7 +1,12 @@
 #include "full-map.hpp"
 #include "phosphor.hpp"
+#ifdef __APPLE__
+#include "quartz.hpp"
+#include <dispatch/dispatch.h>
+#else
 #include <objidl.h>
 #include <gdiplus.h>
+#endif
 #include "map-symbols.hpp"
 #include "counter.hpp"
 #include "aero.hpp"
@@ -2936,12 +2941,14 @@ void MapPicks::drawNeighbors(vector<uint32_t>& pixels,double scale)const{
 }
 // Redraw just the hovered glyph over the completed frame. Pointer motion
 // does not enqueue a model copy, a new atlas, or a network request.
+#ifndef __APPLE__
 void MapPicks::Mark::highlight(HDC dc,float x,float y,float size,bool scope)const{
     Gdiplus::Graphics g(dc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Plot::marker(g,scope,unmeasuredFire?Fires:key.type,x,y,heading,
                  responder || unmeasuredFire?Gdiplus::Color(255,61,51):Gdiplus::Color(250,250,250),size,glyph);
 }
+#endif
 
 void drawOrbitals(Gdiplus::Graphics& g,Surface& surface,const Model& model,const Config& c,
                   unsigned station,float width,float height){
@@ -3074,6 +3081,10 @@ static void terrain(const FullMapView& view,vector<uint32_t>& pixels){
             }
         }
     } job{view,pixels};
+#ifdef __APPLE__
+    dispatch_apply_f(bands,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),&job,
+                     [](void* state,size_t){static_cast<Job*>(state)->run();});
+#else
     auto work=CreateThreadpoolWork([](PTP_CALLBACK_INSTANCE,void* state,PTP_WORK){
         static_cast<Job*>(state)->run();
     },&job,nullptr);
@@ -3083,6 +3094,7 @@ static void terrain(const FullMapView& view,vector<uint32_t>& pixels){
         WaitForThreadpoolWorkCallbacks(work,FALSE);
         CloseThreadpoolWork(work);
     }
+#endif
 }
 
 // Project one scale ahead on a worker. A job owns its input and bitmap,

@@ -58,12 +58,19 @@ void EnergyMeter::update(Series& out,const Config& c,Tick utc,double cpu,double 
 
 Instrument powerPlants(const Place& p,MapArea capacity){
     Instrument v;
+#ifdef __APPLE__
+    if(!p.valid())return v;
+    auto blob=mac::resource(7);
+    auto bytes=reinterpret_cast<const BYTE*>(blob.data());
+    size_t size=blob.size();
+#else
     auto module=GetModuleHandleW(nullptr);
     auto res=FindResourceW(module,MAKEINTRESOURCEW(7),RT_RCDATA);
     if(!res || !p.valid())return v;
     auto bytes=static_cast<const unsigned char*>(LockResource(LoadResource(module,res)));
     if(!bytes)return v;
     size_t size=SizeofResource(module,res);
+#endif
     constexpr const wchar_t* fuels[]{L"Solar",L"Wind",L"Hydro",L"Gas",L"Nuclear",L"Coal",L"Oil",
                                     L"Biomass",L"Geothermal",L"Waste",L"Storage"};
     for(size_t i=0;i+14<=size;){

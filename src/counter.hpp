@@ -1,5 +1,9 @@
 #pragma once
+#ifdef __APPLE__
+#include "quartz.hpp"
+#else
 #include <gdiplus.h>
+#endif
 #include <algorithm>
 #include <map>
 #include <optional>

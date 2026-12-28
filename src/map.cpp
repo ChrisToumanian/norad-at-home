@@ -3,8 +3,12 @@
 #include <mutex>
 #include <cstdlib>
 #include <cstring>
+#ifdef __APPLE__
+#include "quartz.hpp"
+#else
 #include <objidl.h>
 #include <gdiplus.h>
+#endif
 
 namespace hud {
 namespace {
@@ -36,12 +40,19 @@ struct Atlas {
     const BYTE* data=nullptr;
     size_t size=0;
     Atlas(int id=3,const char* magic="HUD1"){
+#ifdef __APPLE__
+        auto blob=mac::resource(id);
+        constexpr size_t header=4+4*(rows*cols+1);
+        auto bytes=blob.size();
+        auto base=reinterpret_cast<const BYTE*>(blob.data());
+#else
         auto module=GetModuleHandleW(nullptr);
         auto resource=FindResourceW(module,MAKEINTRESOURCEW(id),RT_RCDATA);
         if(!resource)return;
         constexpr size_t header=4+4*(rows*cols+1);
         auto bytes=SizeofResource(module,resource);
         auto base=static_cast<const BYTE*>(LockResource(LoadResource(module,resource)));
+#endif
         if(!base || bytes<header || std::memcmp(base,magic,4))return;
         index=base+4;data=base+header;size=bytes-header;
     }

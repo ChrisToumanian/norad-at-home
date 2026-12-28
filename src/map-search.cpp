@@ -6,11 +6,15 @@ wstring fold(const wstring& value){
     // before comparing so "Sao Paulo" also matches "SÃO PAULO".
     wstring s=value;
     if(std::any_of(s.begin(),s.end(),[](wchar_t ch){return ch>=128;})){
+#ifdef __APPLE__
+        s=mac::decompose(s);
+#else
         int n=FoldStringW(MAP_COMPOSITE,s.data(),int(s.size()),nullptr,0);
         if(n>0){
             wstring decomposed(n,0);
             if(FoldStringW(MAP_COMPOSITE,s.data(),int(s.size()),decomposed.data(),n))s=std::move(decomposed);
         }
+#endif
     }
     CharUpperBuffW(s.data(),DWORD(s.size()));
     s.erase(std::remove_if(s.begin(),s.end(),[](wchar_t ch){

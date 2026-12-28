@@ -1,6 +1,10 @@
 #pragma once
 #include <algorithm>
+#ifdef __APPLE__
+#include "quartz.hpp"
+#else
 #include <gdiplus.h>
+#endif
 
 namespace hud {
 // Lift only lettering. The sampled plot palette, fade opacity and font metrics

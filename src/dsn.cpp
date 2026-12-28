@@ -1,12 +1,18 @@
 #include "instruments.hpp"
+#ifdef __APPLE__
+#include "xml.hpp"
+#else
 #include <shlwapi.h>
 #include <xmllite.h>
+#endif
 
 namespace hud {
 namespace {
+#ifndef __APPLE__
 struct Release {
     void operator()(IUnknown* p) const {p->Release();}
 };
+#endif
 wstring value(IXmlReader* reader){
     const wchar_t* s=nullptr;
     UINT n=0;
@@ -20,6 +26,10 @@ double number(const wstring& s){
 }
 Instrument readDsn(const string& xml,Tick utc){
     if(xml.empty() || xml.size()>256*1024)return {};
+#ifdef __APPLE__
+    auto reader=std::make_unique<IXmlReader>(xml,8);
+    auto raw=reader.get();
+#else
     std::unique_ptr<IStream,Release> input(SHCreateMemStream(
         reinterpret_cast<const BYTE*>(xml.data()),UINT(xml.size())));
     IXmlReader* raw=nullptr;
@@ -28,6 +38,7 @@ Instrument readDsn(const string& xml,Tick utc){
     if(FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing,DtdProcessing_Prohibit)) ||
        FAILED(reader->SetProperty(XmlReaderProperty_MaxElementDepth,8)) ||
        FAILED(reader->SetInput(input.get())))return {};
+#endif
     auto attribute=[&](const wchar_t* key){
         if(reader->MoveToAttributeByName(key,nullptr)!=S_OK)return wstring();
         auto text=value(raw);

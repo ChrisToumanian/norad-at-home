@@ -1,5 +1,9 @@
 #pragma once
+#ifdef __APPLE__
+#include "quartz.hpp"
+#else
 #include <gdiplus.h>
+#endif
 
 // A molded transparent rim, a curved reflection and a soft caustic at the
 // bottom edge. All paths are in the caller's coordinate space.
