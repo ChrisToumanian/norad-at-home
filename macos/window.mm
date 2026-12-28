@@ -424,10 +424,10 @@ constexpr CGFloat rail=216,bar=48;
         if(type==NSEventTypeScrollWheel && PtInRect(&picks.inspector,point)){
             int delta=int(std::round(dy*(event.hasPreciseScrollingDeltas?1:30)*manual.dpi));
             manual.scroll=std::clamp(manual.scroll-delta,0,picks.maxScroll);
-            [owner redraw];return;
+            [owner continueMotion];return;
         }else if(type==NSEventTypeScrollWheel && event.hasPreciseScrollingDeltas)dy/=65;
         manual.zoom(std::clamp(dy,-3.,3.),hud::ManualMap::limit(picks.plot.right-picks.plot.left,picks.plot.bottom-picks.plot.top));
-        [owner redraw];return;
+        [owner continueMotion];return;
     }
     if(type==NSEventTypeLeftMouseDown){
         [self dismissSearch];
@@ -436,7 +436,7 @@ constexpr CGFloat rail=216,bar=48;
         if(scrolling && !PtInRect(&picks.scrollThumb,point)){
             int delta=point.y<picks.scrollThumb.top?-picks.scrollPage:picks.scrollPage;
             manual.scroll=std::clamp(manual.scroll+delta,0,picks.maxScroll);
-            [owner redraw];
+            [owner continueMotion];
         }
         scrollStart=manual.scroll;
         return;
@@ -451,7 +451,7 @@ constexpr CGFloat rail=216,bar=48;
             double factor=2*manual.miles/(picks.plot.bottom-picks.plot.top);
             location=hud::offsetPlace(dragOrigin,(start.x-point.x)*factor,(point.y-start.y)*factor);
         }else return;
-        [owner redraw];return;
+        [owner continueMotion];return;
     }
     if(type==NSEventTypeLeftMouseUp && (dragging || scrolling)){dragging=scrolling=NO;return;}
     auto hit=picks.nearest(point.x,point.y,std::max(6.f,picks.unit*10));

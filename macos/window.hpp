@@ -14,6 +14,7 @@ struct WindowFrame {
 @protocol MapOwner <NSObject>
 - (void)save;
 - (void)redraw;
+- (void)continueMotion;
 - (void)showWidget;
 - (void)openSettings:(id)sender;
 - (void)screenSaver:(id)sender;

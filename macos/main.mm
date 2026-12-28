@@ -239,8 +239,12 @@ static NSString* label(const std::wstring& text){
     }
 }
 - (void)redraw {
-    // Present intermediate frames while panning. Only configuration or page
-    // changes invalidate an entire render already in flight.
+    ++revision;
+    [self continueMotion];
+}
+- (void)continueMotion {
+    // Keep presenting intermediate frames during a drag or pinch. Discrete
+    // changes such as switching pages still invalidate the queued frame.
     dirty=YES;
     [self tick];
 }
@@ -272,7 +276,6 @@ static NSString* label(const std::wstring& text){
     const int w=int(size.width*dpi),h=int(size.height*dpi);
     auto active=full?config.saverView():mapping?[map selection]:config.active();
     for(int i=0;i<hud::ReadingEnd;++i)if(!hud::macSupported(hud::Metric(i)))active.setReading(hud::Metric(i),false);
-    const bool readingsPage=mapping && !active.browsingMap;
     auto camera=active.browsingMap?[map camera]:hud::ManualMap{};
     camera.dpi=dpi;
     const auto grid=full || active.browsingMap?hud::SaverFrame::gridFor(w,h):
@@ -300,7 +303,7 @@ static NSString* label(const std::wstring& text){
             dispatch_async(dispatch_get_main_queue(),^{
                 busy=NO;
                 if(image && serial==revision && mapping){
-                    if(map.readings==readingsPage)[map showFrame:image data:data];
+                    [map showFrame:image data:data];
                     if(testStage<0){
                         if(testStage==-3){testStage=1;[self showWidget];}
                         else{
